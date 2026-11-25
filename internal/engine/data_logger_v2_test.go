@@ -115,10 +115,10 @@ func bars(tf proto.Timeframe, from int64, n int) []proto.Candle {
 // col is the 5m-grid column a candle closing at closeTs lands in.
 func col(closeTs int64) int64 { return (closeTs + fiveMinMs - 1) / fiveMinMs }
 
-// record is one export: its market data and a copy of its snapshot.
+// record is one export: its market data and a copy of its features.
 type record struct {
-	md   proto.MarketData
-	snap map[string]any
+	md       proto.MarketData
+	features map[string]any
 }
 
 // recordingExporter keeps every export, and counts Init and Close.
@@ -139,10 +139,10 @@ func (x *recordingExporter) Init() error {
 	return x.initErr
 }
 
-func (x *recordingExporter) Export(md proto.MarketData, snap *proto.Snapshot) error {
+func (x *recordingExporter) Export(md proto.MarketData, features map[string]any) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.records = append(x.records, record{md: md, snap: maps.Clone(snap.Data())})
+	x.records = append(x.records, record{md: md, features: maps.Clone(features)})
 	return nil
 }
 
@@ -379,7 +379,7 @@ func TestDataLoggerV2Exports(t *testing.T) {
 
 	// 5m: the mean of the last three 5m closes
 	for i, r := range r5m {
-		got, ok := r.snap["sma_3"]
+		got, ok := r.features["sma_3"]
 		if i < 2 {
 			if ok {
 				t.Errorf("5m record %d: sma_3 = %v with fewer than three bars", i, got)
@@ -400,7 +400,7 @@ func TestDataLoggerV2Exports(t *testing.T) {
 	checked := 0
 	for _, r := range rRolling {
 		c := col(r.md.Candle.CloseTs)
-		got, ok := r.snap["sma_3"]
+		got, ok := r.features["sma_3"]
 		c0, ok0 := rolling[c-12]
 		c1, ok1 := rolling[c-24]
 		if !ok0 || !ok1 {

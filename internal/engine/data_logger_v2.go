@@ -211,7 +211,7 @@ func (e *DataLoggerV2) consume(ctx context.Context, dp *data.DataPipeline, pacer
 			}
 
 			snap := e.chain.Evaluate(st.Sub, view.Data(s, lookback, history))
-			if err := e.exporter.Export(proto.MarketData{Subscription: st.Sub, Candle: c}, &snap); err != nil {
+			if err := e.exporter.Export(proto.MarketData{Subscription: st.Sub, Candle: c}, snap.Data()); err != nil {
 				e.logger.Error(err, "exporter error")
 			}
 		}

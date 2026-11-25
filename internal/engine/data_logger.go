@@ -180,7 +180,11 @@ func (e *DataLogger) Run(ctx context.Context) error {
 					continue // forward-filled leg
 				}
 				if e.exporter != nil {
-					if err := e.exporter.Export(emd.MarketData, emd.Indicators); err != nil {
+					var features map[string]any
+					if emd.Indicators != nil {
+						features = emd.Indicators.Data()
+					}
+					if err := e.exporter.Export(emd.MarketData, features); err != nil {
 						e.logger.Error(err, "exporter error")
 					}
 				}
