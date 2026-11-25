@@ -43,6 +43,16 @@ func mustView[T any](t *testing.T, v feature.FeaturesView, id string) frame.View
 	return out
 }
 
+// mustPairView is PairViewOf, failing the test on an error.
+func mustPairView[T any](t *testing.T, v feature.FeaturesView, id string) frame.View[T] {
+	t.Helper()
+	out, err := feature.PairViewOf[T](v, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
 // TestEngineFrame covers one frame end to end on every stream: a dependent reads its dependency's
 // result at the same column, consumers read both through ViewOf, and no read sees a later column.
 func TestEngineFrame(t *testing.T) {
@@ -166,6 +176,9 @@ func TestEnginePairs(t *testing.T) {
 		v = r.step(col)
 	}
 
+	if ids := v.StreamResults(); !slices.Equal(ids, []string{"last", "sum_2"}) {
+		t.Errorf("stream results = %v, want [last sum_2], without the pairs'", ids)
+	}
 	c, ok := v.Pair(direct1h, rolling1h)
 	if !ok || c != 0 {
 		t.Errorf("Pair(direct, rolling) = %d %t, want 0 true", c, ok)
@@ -196,21 +209,21 @@ func TestEnginePairs(t *testing.T) {
 	}
 
 	gap := func(col int64, end int) float64 { return closeAt(end, col) - closeAt(rolling1h, col) }
-	spreads := mustView[float64](t, v, "spread")
+	spreads := mustPairView[float64](t, v, "spread")
 	if got, want := spreads.Data(c, 2, nil), []float64{gap(24, direct1h), gap(12, direct1h)}; !slices.Equal(got, want) {
 		t.Errorf("coarse pair: Data = %v, want %v", got, want)
 	}
 	if got, want := spreads.Data(f, 2, nil), []float64{gap(24, eth5m), gap(12, eth5m)}; !slices.Equal(got, want) {
 		t.Errorf("fine pair: Data = %v, want %v", got, want)
 	}
-	if x, s, _ := mustView[float64](t, v, "pdiff-last").Latest(c); x != gap(24, direct1h) || s != frame.Fresh {
+	if x, s, _ := mustPairView[float64](t, v, "pdiff-last").Latest(c); x != gap(24, direct1h) || s != frame.Fresh {
 		t.Errorf("pdiff = %v %d, want %v Fresh", x, s, gap(24, direct1h))
 	}
 
 	// Between its due columns the coarse pair carries; the fine one has moved on. Column 23 is read,
 	// not stepped again: Step takes increasing columns.
 	v = r.pin(23)
-	spreads = mustView[float64](t, v, "spread")
+	spreads = mustPairView[float64](t, v, "spread")
 	if x, _, age := spreads.Latest(c); x != gap(12, direct1h) || age != 11 {
 		t.Errorf("coarse pair between updates = %v age %d, want its value at 12, age 11", x, age)
 	}
@@ -219,9 +232,14 @@ func TestEnginePairs(t *testing.T) {
 	}
 }
 
-// TestViewOf covers the consumers' view: the data view embedded, and the errors of ViewOf.
+// TestViewOf covers the consumers' view: the data view embedded, the errors of ViewOf and PairViewOf,
+// and the untyped read, a value boxed as its feature's type.
 func TestViewOf(t *testing.T) {
-	r := newRun(t, 2, slices.Concat(on(last(), stream(btc5m)), on(sign(), stream(btc5m))))
+	r := newRun(t, 2, slices.Concat(
+		on(last(), stream(btc5m)),
+		on(sign(), stream(btc5m)),
+		on(spread(), pair(btc5m, eth5m)),
+	))
 	v := r.step(1)
 
 	if v.Col() != 1 || v.Boundary() != testStride {
@@ -237,16 +255,35 @@ func TestViewOf(t *testing.T) {
 	}{
 		{viewErr[int](v, "last"), `feature: result "last" is not int`},
 		{viewErr[float64](v, "sign"), `feature: result "sign" is not float64`},
-		{viewErr[float64](v, "nope"), `feature: unknown result "nope"`},
+		{viewErr[float64](v, "nope"), `feature: unknown stream result "nope"`},
+		{viewErr[float64](v, "spread"), `feature: unknown stream result "spread"`},
+		{pairViewErr[float64](v, "last"), `feature: unknown pair result "last"`},
 	} {
 		if c.err == nil || c.err.Error() != c.want {
 			t.Errorf("err = %v, want %q", c.err, c.want)
 		}
 	}
+
+	for id, want := range map[string]any{"last": closeAt(btc5m, 1), "sign": -1} {
+		if x, s, age, ok := v.LatestAny(id, btc5m); x != want || s != frame.Fresh || age != 0 || !ok {
+			t.Errorf("LatestAny(%q) = %v (%T) %d %d %t, want %v Fresh 0 true", id, x, x, s, age, ok, want)
+		}
+	}
+	if x, s, age, ok := v.LatestAny("last", eth5m); x != any(0.0) || s != frame.Gap || age != -1 || !ok {
+		t.Errorf("LatestAny where last does not run = %v %d %d %t, want 0 Gap -1 true", x, s, age, ok)
+	}
+	if _, _, _, ok := v.LatestAny("spread", btc5m); ok {
+		t.Error("LatestAny read a pair result")
+	}
 }
 
 func viewErr[T any](v feature.FeaturesView, id string) error {
 	_, err := feature.ViewOf[T](v, id)
+	return err
+}
+
+func pairViewErr[T any](v feature.FeaturesView, id string) error {
+	_, err := feature.PairViewOf[T](v, id)
 	return err
 }
 
@@ -298,7 +335,7 @@ func TestEngineCopies(t *testing.T) {
 /*
 TestEngineAllocations checks a frame's hot path: Step, which pins, refills the candle copies and fires
 every due node with candle reads from the copies and dependency reads into scratch, and consumer reads
-through ViewOf allocate nothing.
+through ViewOf, PairViewOf and StreamResults allocate nothing.
 */
 func TestEngineAllocations(t *testing.T) {
 	coords := [][2]int{stream(btc5m), stream(eth5m)}
@@ -321,7 +358,9 @@ func TestEngineAllocations(t *testing.T) {
 		view, _ := feature.ViewOf[float64](v, "last")
 		view.Latest(btc5m)
 		dst = view.Data(btc5m, 3, dst)
+		feature.PairViewOf[float64](v, "spread")
 		v.Pair(btc5m, eth5m)
+		v.StreamResults()
 	})
 	if allocs != 0 {
 		t.Errorf("%v allocations per frame, want 0", allocs)

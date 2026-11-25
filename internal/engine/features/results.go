@@ -16,6 +16,7 @@ type column interface {
 	alloc()                                  // the buffer, one ring per shape; New calls it once
 	bytes() int64                            // the buffer's size, from its shapes; allocates nothing
 	buffer() any                             // the *frame.Buffer[T] consumers' views pin; nil until alloc
+	pair() bool                              // whether its rings are pairs', not streams'
 	pin(v frame.View[proto.Candle])          // view at v's frame; every read follows it
 	fire(ring int, col int64) bool           // the node; writes Fresh and returns true, or Gap
 	skip(ring int, col int64, s frame.State) // writes s, Gap or Ended, carrying the last Fresh value
@@ -23,6 +24,7 @@ type column interface {
 
 // results is one composed ID's results: its buffer, its readers' view and the node of each ring.
 type results[T any] struct {
+	onPairs bool // a pair feature's
 	newNode feature.Bind[T]
 	shapes  []frame.Shape
 	buf     *frame.Buffer[T]   // nil until alloc
@@ -37,15 +39,16 @@ importing its feature's domain package. It allocates no ring, so any feature can
 func newColumn(f feature.Feature, shapes []frame.Shape) (column, error) {
 	switch bind := f.Bind.(type) {
 	case feature.Bind[float64]:
-		return newResults(bind, shapes), nil
+		return newResults(f.Pair, bind, shapes), nil
 	case feature.Bind[int]:
-		return newResults(bind, shapes), nil
+		return newResults(f.Pair, bind, shapes), nil
 	}
 	return nil, fmt.Errorf("features: %s: unsupported Bind %T", f.ID, f.Bind)
 }
 
-func newResults[T any](bind feature.Bind[T], shapes []frame.Shape) *results[T] {
+func newResults[T any](pair bool, bind feature.Bind[T], shapes []frame.Shape) *results[T] {
 	return &results[T]{
+		onPairs: pair,
 		newNode: bind,
 		shapes:  shapes,
 		nodes:   make([]func() (T, bool), len(shapes)),
@@ -66,6 +69,8 @@ func (r *results[T]) bind(b *feature.Binder, ring int) error {
 func (r *results[T]) alloc() { r.buf = frame.NewBuffer[T](r.shapes) }
 
 func (r *results[T]) buffer() any { return r.buf }
+
+func (r *results[T]) pair() bool { return r.onPairs }
 
 func (r *results[T]) bytes() int64 {
 	var slots int64

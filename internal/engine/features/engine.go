@@ -2,6 +2,7 @@ package features
 
 import (
 	"cmp"
+	"maps"
 	"slices"
 
 	"whatever/internal/logger"
@@ -13,12 +14,12 @@ import (
 // Engine is one run of a Graph: its schedules and each frame's firing state.
 type Engine struct {
 	g         *Graph
-	results   map[string]any // by composed ID: its column's buffer, which each FeaturesView pins
-	periods   []int64        // the nodes' periods, ascending: a divisibility chain
-	schedules [][]int        // by pattern: the nodes due, in serial order
-	legs      []frame.State  // by stream, at the frame: Fresh when updated there, Ended, or Gap
-	fresh     []bool         // by node: fired with a value at its last due column
-	ended     []bool         // by node: Ended written
+	results   *feature.Results // every column's buffer, which each FeaturesView pins
+	periods   []int64          // the nodes' periods, ascending: a divisibility chain
+	schedules [][]int          // by pattern: the nodes due, in serial order
+	legs      []frame.State    // by stream, at the frame: Fresh when updated there, Ended, or Gap
+	fresh     []bool           // by node: fired with a value at its last due column
+	ended     []bool           // by node: Ended written
 }
 
 /*
@@ -40,21 +41,35 @@ func New(g *Graph, log *logger.Logger) *Engine {
 		}
 	}
 
-	results := make(map[string]any, len(g.columns))
-	for id, c := range g.columns {
-		results[id] = c.buffer()
-	}
-
 	periods, scheds := schedules(g, order(g))
 	return &Engine{
 		g:         g,
-		results:   results,
+		results:   index(g),
 		periods:   periods,
 		schedules: scheds,
 		legs:      make([]frame.State, len(g.history)),
 		fresh:     make([]bool, len(g.nodes)),
 		ended:     make([]bool, len(g.nodes)),
 	}
+}
+
+// index returns g's results as consumers read them: the columns' buffers, stream and pair results
+// apart, once allocated.
+func index(g *Graph) *feature.Results {
+	r := &feature.Results{
+		Streams: make(map[string]any, len(g.columns)),
+		Pairs:   make(map[string]any),
+		Table:   g.pairs,
+	}
+	for id, c := range g.columns {
+		if c.pair() {
+			r.Pairs[id] = c.buffer()
+		} else {
+			r.Streams[id] = c.buffer()
+		}
+	}
+	r.IDs = slices.Sorted(maps.Keys(r.Streams))
+	return r
 }
 
 /*
@@ -112,7 +127,7 @@ func (e *Engine) pin(v frame.View[proto.Candle]) feature.FeaturesView {
 	for _, c := range e.g.all {
 		c.pin(v)
 	}
-	return feature.NewFeaturesView(v, e.results, e.g.pairs)
+	return feature.NewFeaturesView(v, e.results)
 }
 
 /*

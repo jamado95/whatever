@@ -367,6 +367,40 @@ func TestRingAllocations(t *testing.T) {
 	}
 }
 
+// TestBufferLatestAny covers the untyped read: on a direct, a rolling and an empty ring, at, between
+// and past their updates, it is the ring's Latest, its value boxed as T.
+func TestBufferLatestAny(t *testing.T) {
+	b := NewBuffer[float64]([]Shape{
+		{Slots: 4, Period: 12, Window: 1, Bars: 4},
+		{Slots: 24, Period: 1, Window: 12, Bars: 2},
+		{},
+	})
+	direct, rolling := b.Ring(0), b.Ring(1)
+	fresh(direct, 0, 12)
+	direct.Put(24, 0, Gap)
+	direct.Put(36, 0, Ended)
+	rolling.Start(3)
+	fresh(rolling, 3, 4, 5)
+	rolling.Put(6, 0, Gap)
+
+	for i := range b.Len() {
+		for col := int64(0); col <= 40; col++ {
+			v, s, age := b.Ring(i).Latest(col)
+			got, gotS, gotAge := b.LatestAny(i, col)
+			if got != any(v) || gotS != s || gotAge != age {
+				t.Errorf("ring %d at %d = %v (%T) %d %d, want %v %d %d", i, col, got, got, gotS, gotAge, v, s, age)
+			}
+		}
+	}
+
+	if got, s, age := b.LatestAny(0, 30); got != any(val(12)) || s != Gap || age != 18 {
+		t.Errorf("a Gap = %v %d %d, want the value at 12, Gap, age 18", got, s, age)
+	}
+	if got, s, age := b.LatestAny(2, 5); got != any(0.0) || s != Gap || age != -1 {
+		t.Errorf("an empty ring = %v %d %d, want 0 Gap -1", got, s, age)
+	}
+}
+
 // TestView covers a view's frame and its reads at the frame's column, and Pin keeping the frame over
 // another buffer.
 func TestView(t *testing.T) {

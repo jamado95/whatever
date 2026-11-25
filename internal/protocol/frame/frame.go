@@ -188,6 +188,12 @@ func (b *Buffer[T]) Ring(i int) *Ring[T] { return &b.rings[i] }
 
 func (b *Buffer[T]) Len() int { return len(b.rings) }
 
+// LatestAny is ring i's Latest at col with the value as any: for readers that do not know T. Boxing
+// the value may allocate.
+func (b *Buffer[T]) LatestAny(i int, col int64) (any, State, int) {
+	return b.rings[i].Latest(col)
+}
+
 // header is a frame: its column, the grid stride, its status and completeness. Unexported, so
 // nothing outside this package can replace a View's frame.
 type header struct {
