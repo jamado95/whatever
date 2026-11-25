@@ -218,7 +218,13 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
   to its rings, so nodes and consumers get views, never buffers or rings: nodes cannot pin their
   inputs themselves, and the engine hands them their inputs' views. The engine writes what each
   node returns into the node's own ring. A `feature.FeaturesView` carries the engine's buffers in an
-  unexported field; consumers get them only pinned, through `ViewOf`.
+  unexported field; consumers get them only pinned, through `ViewOf` for stream results and
+  `PairViewOf` for pair results, held apart so a stream index never reaches a pair result.
+- **Untyped reads for exporters.** `FeaturesView.StreamResults` lists the single-stream composed IDs,
+  sorted; `LatestAny` reads one at a stream with its value as `any`, erased only at
+  `frame.Buffer.LatestAny`, so no consumer names a value type and the engine's switch stays the only
+  list. Boxing may allocate, so strategies keep `ViewOf[T]`
+  (`docs/plans/features-layer-v2/stage-7-data-logger-v2.md`).
 - **One ring per result, each result stored once.** A result is a feature instance at its
   coordinate. Each composed ID has one typed buffer — not each variant ID, which `zscore_50-rsi_14`
   and `zscore_50-rsi_21` share — with one ring per stream of the stream table, or per pair of the
@@ -258,7 +264,8 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
   until a feature reads one (iteration 3); they read through `Data` into scratch.
 - **No per-stream feature map.** Buffers share the stream table's and the pair table's indices, so
   features never look anything up — their inputs' views and ring indices are taken at `Bind` — and
-  consumers resolve a composed ID once with `ViewOf` and a pair with `FeaturesView.Pair`.
+  consumers resolve a composed ID once with `ViewOf` or `PairViewOf`, and a pair with
+  `FeaturesView.Pair`.
 - **Memory warning.** `features.New` estimates the feature buffer's memory (results × slots × slot
   size, and the candle copies) and logs a warning above 1 GiB, naming the lookback and the composed
   IDs holding the most memory. Not universes: a result is stored once per composed ID and
@@ -382,7 +389,8 @@ per due pattern, `Step` runs a frame).
 | Consumers | Exporter and strategies read through `feature.FeaturesView` | After `Step` | — |
 
 Leaving the data path: `Snapshot`, `SortedWindow`, `FeatureChain`, `Update`, and the
-`data_logger_v2` bridge.
+`data_logger_v2` bridge. Stage 7 deletes the bridge, and the exporter takes a feature map instead of
+a `Snapshot`; the rest stays only for `data_logger`, deleted with it.
 
 ### Contract sketch
 

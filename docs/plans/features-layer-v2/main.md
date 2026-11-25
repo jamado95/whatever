@@ -78,13 +78,18 @@ From [features.md](../../discussions/features.md):
   and `New` only allocates. A `Graph` holds bound nodes and the views they read, so it runs once.
 - **Consumers read only the feature layer's view.** `Step` returns a `feature.FeaturesView` pinned
   at the data view's frame, embedding it, valid until the next `Step`; `ViewOf[T](fv, id)` narrows
-  it to a composed ID's `frame.View[T]`, type-checked (`docs/plans/protocol-types.md`).
+  it to a single-stream composed ID's `frame.View[T]`, type-checked (`docs/plans/protocol-types.md`),
+  and `PairViewOf[T]` to a pair one's: stream and pair results are held apart. Readers that do not
+  know the value type, the exporter, list the stream IDs with `StreamResults` and read them with
+  `LatestAny`, erased only at `frame.Buffer.LatestAny` (stage 7).
 - **Buffers stay with their owners.** Holding a `frame.Buffer` is holding write access to its rings,
   so only the data layer and the feature engine hold buffers. Nodes never hold one, not even to pin
   an input: the engine pins their inputs and hands them views.
 - **`data_logger_v2` only.** Nothing already in place changes: `data_logger`, `FeatureChain`,
-  `proto.Feature`, `Snapshot`, `SortedWindow`, the existing feature implementations, `reg.Features`
-  and the exporter contract stay as they are, as `data_logger` stayed beside `data_logger_v2`.
+  `proto.Feature`, `Snapshot`, `SortedWindow`, the existing feature implementations and
+  `reg.Features` stay as they are, as `data_logger` stayed beside `data_logger_v2`. The exporter
+  contract alone changes, in stage 7: `Export` takes a feature map, valid only during the call,
+  instead of a `Snapshot`, and `data_logger` changes at its call site only.
 - **The five features are ported beside the originals.** `sma`, `ema`, `rsi`, `vwap` and
   `engulfing_candle` get implementations on the new contract with their maths copied unchanged,
   rounding included, registered in a new registry under the same type names.
@@ -105,7 +110,7 @@ Tiered. Stage docs live beside this one, produced iteratively:
 - `stage-4-ported-features.md` — *implemented.*
 - `stage-5-expansion.md` — *implemented.*
 - `stage-6-engine.md` — *implemented.*
-- `stage-7-data-logger-v2.md` — *to plan.*
+- `stage-7-data-logger-v2.md` — *planned.*
 
 Ordering: 1 and 2 are independent; 3 depends on 1; 4 on 3; 5 on 2 and 3; 6 on 1, 3 and 5; 7 on 4
 and 6.
@@ -249,13 +254,18 @@ data_logger_v2 Run:     features.New(graph, log) ─▶ loop: data.Next ─▶ p
 ### Stage 7 — `data_logger_v2` integration
 
 - **Goal:** `data_logger_v2` runs the feature engine; the bridge is gone.
-- **Touches:** `internal/engine/data_logger_v2.go` (`features.New(graph, log)` in `Run`, `Step` after
-  the pacer, the exported record filled from the feature layer's view, `data.New` sized from the
-  graph's lookback); its tests; a serial `Step` benchmark at N = 10, 100, 1000 streams;
-  `docs/Commands.md`.
+- **Touches:** `internal/protocol` (`Exporter.Export` takes a feature map) with the JSONL exporter
+  and `data_logger`'s call site; `internal/protocol/frame` (`Buffer.LatestAny`);
+  `internal/protocol/feature` (`Results`, stream and pair results apart, `ViewOf` and `PairViewOf`,
+  `StreamResults`, `LatestAny`); `internal/engine/features` (the results indexed once in `New`);
+  `internal/engine/data_logger_v2.go` (`_features` and the chain dropped, `data.New` sized from the
+  graph's lookback, `features.New(graph, log)` in `Run`, `Step` after the pacer at every frame, the
+  record filled with the stream results `Fresh` at its column, pair results not exported); its tests;
+  a serial `Step` benchmark at N = 10, 100, 1000 streams; `docs/Commands.md`.
 - **Acceptance:** on `configs/data_logger_v2.json`, records and feature values identical to the
-  bridge's output; `--validate-only` valid for both configs; `make check` clean; benchmark checked
-  in.
+  bridge's output, `ema_<p>` mapped to the ports' `ema_<p>_s2`; `--validate-only` valid for both
+  configs; `make check` clean; benchmark checked in, with no allocation per frame.
+- Plan: `stage-7-data-logger-v2.md`.
 
 ### Iteration 1 — done when
 
@@ -335,14 +345,14 @@ High-level only.
   renamed into `internal/domains/features` when the originals retire.
 - How the composition root builds the stream table `Expand` needs — resolved in stage 2:
   `proto.NewStreams`, injected as `_streams`.
-- Filling the exported record from results — the exporter contract is untouched; only results
-  `Fresh` at the record's column are exported, since a `Gap` carries the last value (stage 7).
-- `FeatureChain.Evaluate` loses its only caller in stage 7: kept as the regression reference, or
-  removed with the bridge (stage 7).
-- Stage 7's comparison with the bridge: the ports' `ema` IDs include the default smoothing
-  (`ema_20_s2`, `ema_50_s2` on `configs/data_logger_v2.json`), the originals' omit it, so the
-  exported records differ in those keys. Either the comparison maps the IDs, or the acceptance takes
-  the new keys as intended (stage 7).
+- Filling the exported record from results — resolved in stage 7: the exporter takes a feature map
+  instead of a `Snapshot`; the record holds the stream results `Fresh` at its column, read with
+  `StreamResults` and `LatestAny`, since a `Gap` carries the last value; pair results are not exported
+  until iteration 3.
+- `FeatureChain.Evaluate` loses its engine caller in stage 7 — resolved: kept as the reference of the
+  ports' comparison with the originals and of `internal/domains/features`' own test.
+- Stage 7's comparison with the bridge — resolved: the ports' `ema` keys (`ema_20_s2`, `ema_50_s2`)
+  are intended; the comparison maps the originals' `ema_<p>` to them.
 - Variants are built in both registries, `_features` from `reg.Features` and the specs from
   `reg.FeatureTypes`, from the same entries, so an unregistered type or a bad option is reported
   twice. Accepted until `data_logger` and the originals retire (stage 5).
