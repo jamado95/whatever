@@ -113,7 +113,7 @@ Tiered. Stage docs live beside this one, produced iteratively:
 - `stage-5-expansion.md` — *implemented.*
 - `stage-6-engine.md` — *implemented.*
 - `stage-7-data-logger-v2.md` — *implemented.*
-- `stage-8-returns-zscore.md` — *to plan* (iteration 3).
+- `stage-8-returns-zscore.md` — *planned* (iteration 3).
 - `stage-9-corr.md` — *to plan* (iteration 3).
 - `stage-10-pair-export.md` — *to plan* (iteration 3).
 
@@ -326,6 +326,7 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read into scrat
 - **Touches:** `internal/domains/featuresv2` — `returns` with `Returns`, `zscore` (`Deps: rsi`);
   `internal/engine/features` — the switch's `Bind[featv2.Returns]` case; `cmd` (`addFeature`); tests;
   `configs/README.md`.
+- Plan: `stage-8-returns-zscore.md`.
 - **Acceptance:** both equal a brute-force evaluation over the reference dataset, on direct and
   rolling streams, warm-up included (`zscore_50-rsi_14` from about 64 bars); one `zscore` instance per
   `rsi` variant; a `Returns` result exported by `data_logger_v2` as an object; `--validate-only` valid
@@ -451,10 +452,12 @@ Iteration 3:
 
 Iteration 3:
 
-- `zscore`'s deviation, population or sample, and its value at zero deviation (stage 8).
+- `zscore`'s deviation, population or sample, and its value at zero deviation — resolved in stage 8:
+  the population deviation; false (`Gap`) at zero deviation; `period` at least 2.
 - `corr`'s least number of aligned bars, and its value at zero variance (stage 9).
-- `corr`'s factory without `_universe` — no universe, which `Expand` already rejects for a pair
-  feature, or one that failed to resolve, already reported (stage 9).
+- `corr`'s factory without `_universe` — resolved at planning: it skips the check. Pairs exist only
+  through universes: a pair feature without one is `Expand`'s error, and a spec on a universe that
+  failed to resolve is dropped, its error already reported.
 - The benchmark's pair counts: `*` over N streams is N(N−1)/2 pairs, about 500,000 at 1000 (stage 9).
 - The pair record's shape, and whether every record carries its stream ID
   ([data-layer-v2.md](../../discussions/data-layer-v2.md) § Open Questions, *Exporter*) (stage 10).
