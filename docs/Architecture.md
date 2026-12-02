@@ -38,14 +38,16 @@ Core Architecture
   (`Universe`: a set of streams and pairs over the stream table — `Streams`, the table by pointer;
   `Index`, its streams' indices; `Pairs` — filled by a universe type, checked by `Validate`)
   - internal/protocol/frame: generic rings and buffers, and the read-only views pinned at a frame
-    that layers hand each other and consumers
+    that layers hand each other and consumers; `Buffer.LatestAny`, the one read without the value type
   - internal/protocol/feature: the feature contract — `Feature` (what a factory configures: `ID`,
     `Lookback`, `Pair`, `Deps`, `Bind`) and `Bind[T]`, which takes a node's `Input[T]` handles from a
     `Binder` and returns the node, a function computing its value; `Feature.Validate` checks what
     the contract requires of any variant; `Spec`, one configured variant the composition root hands
-    the engine; `FeaturesView` and `ViewOf`, the feature layer at a frame that consumers read
-    results through, valid until the next `Step`. Holds no buffer of its own: results live in the
-    feature engine, whose buffers a `FeaturesView` pins
+    the engine; `FeaturesView`, the feature layer at a frame that consumers read results through,
+    valid until the next `Step`: `ViewOf` for stream results and `PairViewOf` for pair results, which
+    `Results` holds apart, and `StreamResults` and `LatestAny` for readers that do not know the value
+    type, as an exporter. Holds no buffer of its own: results live in the feature engine, whose
+    buffers a `FeaturesView` pins
 - internal/registry: registers all internal component factories; `FeatureTypes` holds the feature
   contract's factories by base ID, beside `Features`, `FeatureChain`'s; `Universes` holds the
   universe types

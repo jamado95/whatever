@@ -101,7 +101,7 @@ Every stream has an ID, the name universes and strategies use:
 | Type | Options | Instance ID |
 |---|---|---|
 | `sma` | `period`, required | `sma_20` |
-| `ema` | `period`, required; `smoothing`, default `2` | `ema_20`; `ema_20_s3` with `smoothing` 3 |
+| `ema` | `period`, required; `smoothing`, default `2` | `ema_20_s2`; `ema_20_s3` with `smoothing` 3. `data_logger` omits the default: `ema_20` |
 | `rsi` | `period`, required | `rsi_14` |
 | `vwap` | `period`, required | `vwap_20` |
 | `engulfing_candle` | none | `engulfing_candle` |
@@ -113,7 +113,8 @@ twice, in one entry or across entries, is still an error.
 ## Universes
 
 `data_logger_v2` places its features on them when it is built, so `make validate` checks the
-placement; the features themselves do not run on the feature engine yet.
+placement, and runs them there on the feature engine, with the feature types of
+`internal/domains/featuresv2`.
 
 A universe is a `name`, a `type` and the type's options. Names are unique and `type` is required.
 `rules`, the one type, takes a list of `rules`; its streams and pairs are the union of what its rules
@@ -217,7 +218,7 @@ Bound to features:
 ]
 ```
 
-`rsi_14` runs on A–F, `ema_20` on A–G.
+`rsi_14` runs on A–F, `ema_20_s2` on A–G.
 
 ## Strategies
 

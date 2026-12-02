@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"whatever/internal/config"
-	feat "whatever/internal/domains/features"
 	featv2 "whatever/internal/domains/featuresv2"
+	"whatever/internal/engine/features"
 	"whatever/internal/logger"
 	proto "whatever/internal/protocol"
 	"whatever/internal/protocol/feature"
@@ -206,26 +206,36 @@ func frames(t *testing.T, b *lockedBuffer) []frameLog {
 }
 
 // newTestDataLoggerV2 builds the engine directly over the given providers, exporter (nil for none)
-// and features, logging JSON at info level to the returned buffer.
+// and feature specs, logging JSON at info level to the returned buffer. Its one universe, "all", holds
+// every stream and every pair.
 func newTestDataLoggerV2(t *testing.T, cfg DataLoggerOptions, exp proto.Exporter,
-	provs map[proto.Subscription]*barProvider, features ...proto.Feature) (*DataLoggerV2, *lockedBuffer) {
+	provs map[proto.Subscription]*barProvider, specs ...feature.Spec) (*DataLoggerV2, *lockedBuffer) {
 	t.Helper()
-	chain, err := feat.NewFeatureChain(features)
-	if err != nil {
-		t.Fatalf("NewFeatureChain: %v", err)
-	}
 	m := make(map[proto.Subscription]proto.DataProvider, len(provs))
 	subs := make([]proto.Subscription, 0, len(provs))
 	for sub, p := range provs {
 		m[sub] = p
 		subs = append(subs, sub)
 	}
+	streams := proto.NewStreams(subs)
+	all := proto.Universe{Streams: streams}
+	for i := range streams.All {
+		all.Index = append(all.Index, i)
+		for j := i + 1; j < len(streams.All); j++ {
+			all.Pairs = append(all.Pairs, [2]int{i, j})
+		}
+	}
+	graph, err := features.Expand(streams, map[string]proto.Universe{"all": all}, specs)
+	if err != nil {
+		t.Fatalf("Expand: %v", err)
+	}
+
 	out := &lockedBuffer{}
 	return &DataLoggerV2{
 		id:        "test",
-		streams:   proto.NewStreams(subs),
+		streams:   streams,
 		providers: m,
-		chain:     chain,
+		graph:     graph,
 		exporter:  exp,
 		logger:    logger.NewLogger(logger.LoggerConfig{Level: "info", Output: out}),
 		cfg:       cfg,
@@ -259,28 +269,44 @@ var (
 	sub1d = proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1d, Provider: "p1d"}
 )
 
-/*
-TestDataLoggerV2Factory covers construction through the registry: derivations are accepted and the
-feature graph is expanded; a missing stream table, feature specs or universes, bad options, a variant
-configured twice and duplicate original features are errors; no provider is initialised.
-*/
-func TestDataLoggerV2Factory(t *testing.T) {
-	sma, err := reg.Features.Create(feat.SMAID, map[string]any{"period": 3})
+// sma3 is the port sma_3 as a spec on every stream.
+func sma3(t *testing.T) feature.Spec {
+	t.Helper()
+	f, err := reg.FeatureTypes.Create(featv2.SMAID, map[string]any{"period": 3})
 	if err != nil {
 		t.Fatalf("create sma: %v", err)
 	}
-	smaV2, err := reg.FeatureTypes.Create(featv2.SMAID, map[string]any{"period": 3})
-	if err != nil {
-		t.Fatalf("create sma v2: %v", err)
+	return feature.Spec{Type: featv2.SMAID, Feature: f}
+}
+
+// spread is a pair feature, its ends' closes apart, as a spec on every pair; fired counts its values.
+func spread(fired *int) feature.Spec {
+	bind := func(b *feature.Binder) func() (float64, bool) {
+		x, y := feature.PairCandles(b)
+		return func() (float64, bool) {
+			cx, _, _ := x.Latest()
+			cy, _, _ := y.Latest()
+			*fired++
+			return cx.Close - cy.Close, true
+		}
 	}
-	spec := feature.Spec{Type: featv2.SMAID, Feature: smaV2}
+	return feature.Spec{Type: "spread", Universe: "all",
+		Feature: feature.Feature{ID: "spread", Lookback: 1, Pair: true, Bind: bind}}
+}
+
+/*
+TestDataLoggerV2Factory covers construction through the registry: derivations are accepted and the
+feature graph is expanded; a missing stream table, feature specs or universes, bad options and a
+variant configured twice are errors; no provider is initialised.
+*/
+func TestDataLoggerV2Factory(t *testing.T) {
+	spec := sma3(t)
 
 	p := &barProvider{}
-	opts := func(originals []proto.Feature, specs []feature.Spec, options map[string]any) map[string]any {
+	opts := func(specs []feature.Spec, options map[string]any) map[string]any {
 		o := map[string]any{
 			"_streams":    proto.NewStreams([]proto.Subscription{sub5mDerive1h}),
 			"_providers":  map[proto.Subscription]proto.DataProvider{sub5mDerive1h: p},
-			"_features":   originals,
 			"_featuresv2": specs,
 			"_universes":  map[string]proto.Universe{},
 		}
@@ -290,7 +316,7 @@ func TestDataLoggerV2Factory(t *testing.T) {
 		return o
 	}
 
-	eng, err := reg.Engines.Create(DataLoggerV2ID, opts([]proto.Feature{sma}, []feature.Spec{spec}, nil))
+	eng, err := reg.Engines.Create(DataLoggerV2ID, opts([]feature.Spec{spec}, nil))
 	if err != nil {
 		t.Fatalf("derived subscription: %v", err)
 	}
@@ -299,7 +325,7 @@ func TestDataLoggerV2Factory(t *testing.T) {
 	}
 
 	without := func(key string) map[string]any {
-		o := opts(nil, nil, nil)
+		o := opts(nil, nil)
 		delete(o, key)
 		return o
 	}
@@ -307,13 +333,12 @@ func TestDataLoggerV2Factory(t *testing.T) {
 		opts map[string]any
 		want string // "" for any error
 	}{
-		"no stream table":    {without("_streams"), ""},
-		"no feature specs":   {without("_featuresv2"), ""},
-		"no universes":       {without("_universes"), ""},
-		"negative limit":     {opts(nil, nil, map[string]any{"limit": float64(-1)}), ""},
-		"invalid ticker":     {opts(nil, nil, map[string]any{"ticker": map[string]any{"type": "fixedinterval"}}), ""},
-		"a variant twice":    {opts(nil, []feature.Spec{spec, spec}, nil), "features: sma_3 is configured twice"},
-		"duplicate features": {opts([]proto.Feature{sma, sma}, nil, nil), ""},
+		"no stream table":  {without("_streams"), ""},
+		"no feature specs": {without("_featuresv2"), ""},
+		"no universes":     {without("_universes"), ""},
+		"negative limit":   {opts(nil, map[string]any{"limit": float64(-1)}), ""},
+		"invalid ticker":   {opts(nil, map[string]any{"ticker": map[string]any{"type": "fixedinterval"}}), ""},
+		"a variant twice":  {opts([]feature.Spec{spec, spec}, nil), "features: sma_3 is configured twice"},
 	} {
 		_, err := reg.Engines.Create(DataLoggerV2ID, c.opts)
 		if err == nil || (c.want != "" && err.Error() != c.want) {
@@ -329,22 +354,19 @@ func TestDataLoggerV2Factory(t *testing.T) {
 TestDataLoggerV2Exports covers a day of BTCUSDT 5m deriving 1h beside a direct 1h, the 5m bar
 closing at 10:00 missing, with sma_3: every stream update is exported once under its own
 subscription, in column order; each column is one frame, the 10:00 one Partial without the 5m and
-rolling legs; sma_3 reads each stream's own history — the rolling one stepped by 12 columns.
+rolling legs; sma_3 reads each stream's own history — the rolling one stepped by 12 columns. A pair
+feature runs beside it, on every pair, and no record carries it.
 */
 func TestDataLoggerV2Exports(t *testing.T) {
-	sma, err := reg.Features.Create(feat.SMAID, map[string]any{"period": 3})
-	if err != nil {
-		t.Fatalf("create sma: %v", err)
-	}
 	b5m := bars(proto.Timeframe5m, day0, 288)
 	b5m = slices.Delete(b5m, 119, 120) // closes at 10:00
 	gapCol := col(day0 + 10*60*60*1000)
 
-	exp := &recordingExporter{}
+	exp, fired := &recordingExporter{}, 0
 	e, out := newTestDataLoggerV2(t, DataLoggerOptions{}, exp, map[proto.Subscription]*barProvider{
 		sub5mDerive1h: {candles: b5m},
 		sub1h:         {candles: bars(proto.Timeframe1h, day0, 24)},
-	}, sma)
+	}, sma3(t), spread(&fired))
 	if err := runWithin(t, e, context.Background(), 10*time.Second); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -373,6 +395,17 @@ func TestDataLoggerV2Exports(t *testing.T) {
 		if f.Col == gapCol {
 			if f.Complete || slices.Contains(f.Streams, id5m) || slices.Contains(f.Streams, idRolling) {
 				t.Errorf("10:00 frame = %+v, want Partial without the 5m and rolling legs", f)
+			}
+		}
+	}
+
+	if fired == 0 {
+		t.Error("the pair feature never fired")
+	}
+	for i, r := range exp.records {
+		for id := range r.features {
+			if id != "sma_3" {
+				t.Errorf("record %d carries %s, want sma_3 only", i, id)
 			}
 		}
 	}
@@ -417,6 +450,20 @@ func TestDataLoggerV2Exports(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Error("no rolling record had three stepped bars")
+	}
+}
+
+// TestDataLoggerV2NoExporter covers a run without an exporter: the features still run at every frame.
+func TestDataLoggerV2NoExporter(t *testing.T) {
+	fired := 0
+	e, out := newTestDataLoggerV2(t, DataLoggerOptions{}, nil, map[proto.Subscription]*barProvider{
+		sub5mDerive1h: {candles: bars(proto.Timeframe5m, day0, 24)},
+	}, spread(&fired))
+	if err := runWithin(t, e, context.Background(), 10*time.Second); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if n := len(frames(t, out)); n != 24 || fired != 24 {
+		t.Errorf("%d frames and %d pair values, want 24 and 24", n, fired)
 	}
 }
 

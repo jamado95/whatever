@@ -686,6 +686,9 @@ func Records[T any](v frame.View[proto.Candle], s Section[T]) []T
 - The stream table moved to `internal/protocol` (`proto.NewStreams`), built by the composition root
   and injected into `data.New` (§ Subscriptions and the grid) —
   `docs/plans/features-layer-v2/stage-2-universes.md` step 1.
+- Feature entries live in the feature layer ([[features]]), and `data_logger_v2`'s feature bridge is
+  gone: it steps the feature engine, and `data.New`'s lookback is the feature graph's —
+  `docs/plans/features-layer-v2/stage-7-data-logger-v2.md`.
 
 ## Resources
 

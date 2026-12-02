@@ -232,16 +232,18 @@ func (v FeaturesView) LatestAny(id string, i int) (any, frame.State, int, bool)
   - runs the port `sma_3` from `reg.FeatureTypes`, with its expectations unchanged;
   - adds a test-local pair feature on a universe pairing the 5m and rolling 1h streams. No record
     carries its ID, and `sma_3` is still exported.
+- **`TestDataLoggerV2NoExporter`**: without an exporter, a pair feature still fires at every frame.
 - The other tests pass no specs. They run the engine over an empty graph, with or without an
   exporter.
 
 ### Comparison with the bridge (one-off, not checked in)
 
-1. At step 2's commit, `make run`, and copy the export from `data/exports/` to the scratchpad. The
-   file name is the same for both runs.
-2. After the step, `make run` again.
-3. A script in the scratchpad compares the two files line by line, mapping `ema_20` and `ema_50` to
-   `ema_20_s2` and `ema_50_s2`. Every record, key and value must be equal.
+1. Build step 2's commit and the step's tree, and run both on copies of `configs/data_logger_v2.json`
+   exporting to the scratchpad: the two exports share a file name, so `make run` would overwrite one,
+   and any earlier run's, in `data/exports/`.
+2. Run both again with every feature enabled and no `limit`, covering 2024.
+3. A script in the scratchpad compares each pair of files line by line, mapping the originals'
+   `ema_<p>` to `ema_<p>_s2`. Every record, key and value must be equal.
 
 ### Documentation
 
@@ -250,6 +252,7 @@ func (v FeaturesView) LatestAny(id string, i int) (any, frame.State, int, bool)
   - WIP: `data_logger_v2` runs its features on the feature engine and the bridge is gone; the
     benchmark's results at 10, 100 and 1000 streams.
   - Solution: references this stage.
+  - § FeatureChain: `Evaluate` is no engine's, only the ports' reference.
   - § Leaving the data path: the bridge is deleted; `Snapshot` leaves the export path and remains,
     with `SortedWindow`, `FeatureChain` and `Update`, only for `data_logger`.
 - [pipeline-runtime.md](../../discussions/pipeline-runtime.md):
@@ -257,6 +260,7 @@ func (v FeaturesView) LatestAny(id string, i int) (any, frame.State, int, bool)
   - WIP: the Features phase runs in `data_logger_v2`, serially; the `Step` benchmark is checked in.
 - [data-layer-v2.md](../../discussions/data-layer-v2.md) — WIP: feature entries live in the feature
   layer ([[features]]), and the bridge is gone.
+- [engine.md](../../discussions/engine.md) — the `data_logger_v2` row: the feature engine, no bridge.
 - [README.md](../../discussions/README.md) — features row: the feature engine runs in
   `data_logger_v2`.
 - [data layer v2 main plan](../data-layer-v2/main.md) — iteration 4: superseded by

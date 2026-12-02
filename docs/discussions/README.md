@@ -11,7 +11,7 @@ Opened 2026-07-26 from a full review of the codebase at commit `fbee380`.
 | [config.md](config.md) | Config parsing / validation | Implemented — strict decoding, validating enums, `--validate-only`; subscriptions built in `Load`, universes as components (`docs/plans/config-instances.md`) |
 | [data-layer.md](data-layer.md) | Data layer / providers | Working (CSV); historical provider untested against a bounded range; no live provider |
 | [data-layer-v2.md](data-layer-v2.md) | Data layer V2 — `internal/engine/data` module | **Iteration 1 implemented** — `docs/plans/data-layer-v2`; stages 1–6 (subscription model, stream table, `FrameBuffer` core, per-stream lanes, align and readiness, module API and rolling aggregation, the pipeline, the `data_logger_v2` engine) implemented; iteration 2 (live) next |
-| [features.md](features.md) | Features | Working; 5 registered features; not reachable by strategies |
+| [features.md](features.md) | Features | Working; 5 registered features, run by the feature engine in `data_logger_v2` (`docs/plans/features-layer-v2`, iteration 1 complete); not reachable by strategies |
 | [strategy-layer.md](strategy-layer.md) | Strategy layer | Nothing compiles into the default build |
 | [execution-layer.md](execution-layer.md) | Execution layer | Empty stubs only |
 | [monitor-layer.md](monitor-layer.md) | Monitor layer | Interface sketch only, marked `REVIEW` |

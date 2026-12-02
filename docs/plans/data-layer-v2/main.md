@@ -291,6 +291,9 @@ High-level only. Depends on warm-up ownership in [data-layer.md](../../discussio
 
 ## Iteration 4 — features on the `FrameBuffer` (not in this run)
 
+Superseded by [features layer v2](../features-layer-v2/main.md), whose iteration 1 is implemented: the
+feature layer owns its store, outside the `FrameBuffer`, and the bridge is deleted. Kept for context.
+
 High-level only; planned after iterations 1–3. Needs discussion first: the `Feature` contract change
 in [features.md](../../discussions/features.md) and the `Layout` declaration open in
 [data-layer-v2.md](../../discussions/data-layer-v2.md).

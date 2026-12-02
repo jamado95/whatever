@@ -121,9 +121,8 @@ network, the alignment wait and the order round trip — unmeasured, plausibly m
   ([[data-layer-v2]]).
 - **The data layer is the module `internal/engine/data`** ([[data-layer-v2]]).
 - **Migration: a separate engine.** `data_logger_v2` runs on the module beside `data_logger`, which
-  stays until it is retired; features reach it through a temporary bridge — the `FeatureChain`
-  evaluated over each updated stream's `View` history — until they move into the `FrameBuffer`
-  ([[data-layer-v2]] plan, stage 6).
+  stays until it is retired; features run on the feature engine, stepped at each frame the data layer
+  releases ([[features]]).
 
 These reverse recorded positions not yet updated in their own documents:
 
@@ -335,8 +334,8 @@ Readiness alone accounts for ~34 min of a 1000-stream backtest run.
   data layer, the engine-side pacer and the `data_logger_v2` engine. The live path and the step loop
   are not started.
 - Features phase: the feature engine runs a frame serially (`docs/plans/features-layer-v2` stage 6,
-  [[features]]); `data_logger_v2` runs it from stage 7.
-- Unit costs above come from micro-benchmarks run outside the repository; no benchmark is checked in.
+  [[features]]) in `data_logger_v2` (stage 7); its `Step` benchmark is checked in.
+- Unit costs above come from micro-benchmarks run outside the repository.
 
 ## Resources
 

@@ -48,8 +48,8 @@ window`:
 - One `SortedWindow[MarketData]` per chain, sized to the **maximum** `Lookback()`.
 - `Process(in)` runs one goroutine: push the candle, run every feature in sorted order against a
   fresh `Snapshot`, emit. Used by `data_logger`, one chain per subscription.
-- `Evaluate(sub, history)` runs the chain once over one stream's history — the `data_logger_v2`
-  bridge, evaluated over each updated stream's `View` history (data-layer-v2 plan, stage 6).
+- `Evaluate(sub, history)` runs the chain once over one stream's history. No engine calls it since the
+  `data_logger_v2` bridge was deleted; it is the reference the ports are tested against.
 
 Features without enough history write nothing; exported rows have ragged columns.
 
@@ -364,7 +364,8 @@ the feature graph, engine and view), `stage-4-ported-features.md` (the five feat
 from one candle copy per stream, and checked against the originals), `stage-5-expansion.md` (specs
 expanded into the graph by `Expand` in `data_logger_v2`'s factory, from the composition root's
 variants and resolved universes), `stage-6-engine.md` (the serial engine: `New` builds one schedule
-per due pattern, `Step` runs a frame).
+per due pattern, `Step` runs a frame), `stage-7-data-logger-v2.md` (`data_logger_v2` on the feature
+engine, the bridge deleted, exporters reading results without their value type).
 
 ### Node shape
 
@@ -389,7 +390,7 @@ per due pattern, `Step` runs a frame).
 | Consumers | Exporter and strategies read through `feature.FeaturesView` | After `Step` | — |
 
 Leaving the data path: `Snapshot`, `SortedWindow`, `FeatureChain`, `Update`, and the
-`data_logger_v2` bridge. Stage 7 deletes the bridge, and the exporter takes a feature map instead of
+`data_logger_v2` bridge. Stage 7 deleted the bridge, and the exporter takes a feature map instead of
 a `Snapshot`; the rest stays only for `data_logger`, deleted with it.
 
 ### Contract sketch
@@ -557,8 +558,8 @@ bound up with the strategy input contract ([[strategy-layer]]).
   `docs/plans/features-layer-v2/stage-4-ported-features.md`.
 - After stage 4, the ports' IDs include defaults (`ema_20_s2`). Each port declares its own config
   struct, embedding `PeriodConfig` when it takes a period, and `variantID` builds its ID. The
-  originals still omit defaults, so stage 7's comparison with the bridge differs in `ema` keys
-  (main plan § Open items).
+  originals still omit defaults, so `data_logger_v2`'s `ema` keys differ from the bridge's and
+  `data_logger`'s.
 - Expansion implemented: the composition root builds each feature entry's variants from
   `reg.FeatureTypes`, validated by `Feature.Validate`, as specs on their universes, and resolves the
   universes; `data_logger_v2`'s factory expands them with `features.Expand`, stopping at the first
@@ -572,8 +573,13 @@ bound up with the strategy input contract ([[strategy-layer]]).
   § Decisions).
 - Serial engine implemented: `features.New(graph, log)` allocates the rings and candle copies and
   builds one schedule per due pattern, warning above 1 GiB; `Step` runs a frame in serial order,
-  firing a node only when its leg is `Fresh` and each dependency fired with a value. Nothing calls it
-  outside tests until stage 7 — `docs/plans/features-layer-v2/stage-6-engine.md`.
+  firing a node only when its leg is `Fresh` and each dependency fired with a value —
+  `docs/plans/features-layer-v2/stage-6-engine.md`.
+- `data_logger_v2` runs its features on the feature engine and the bridge is gone; its exports equal
+  the bridge's but for the `ema` keys — `docs/plans/features-layer-v2/stage-7-data-logger-v2.md`.
+  Iteration 1 is complete. `BenchmarkStep`, five variants per stream, every stream updated, on an Intel
+  Core Ultra 9 275HX with Go 1.26: 7.9 µs per frame at 10 streams, 82 µs at 100 and 0.95 ms at 1000
+  (0.79, 0.82 and 0.95 µs per stream), no allocation. Iteration 2 is gated on it.
 - Registered and working: `sma`, `ema`, `rsi`, `vwap`, `engulfing_candle`.
 - `swing_highlow` is broken behind a `wip` build tag. It duplicates swing-detection logic that also
   exists (also broken) inside `buy_the_dip` — see [[strategy-layer]]. Consolidating swing detection
@@ -591,7 +597,7 @@ bound up with the strategy input contract ([[strategy-layer]]).
 
 - `internal/protocol/feature.go`, `internal/protocol/snapshot.go`, `internal/protocol/sorted_window.go`
 - `internal/protocol/feature/`, `internal/protocol/frame/`, `internal/engine/features/`
-- `internal/domains/features/`, `internal/engine/data_logger_v2.go` (bridge),
+- `internal/domains/features/`, `internal/engine/data_logger_v2.go`,
   `internal/engine/data/view.go`, `internal/engine/data/buffer.go`
 - `docs/Protocol.md` § Features
 - Related: [[data-layer-v2]] (`FrameBuffer`, periods, leg states), [[pipeline-runtime]] (step loop,
