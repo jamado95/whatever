@@ -1,7 +1,8 @@
 /*
 Package featv2 holds the feature types on the feature contract (internal/protocol/feature), registered
 in reg.FeatureTypes: sma, ema, rsi, vwap and engulfing_candle, ported from internal/domains/features
-with the same config and maths. It becomes internal/domains/features when the originals retire.
+with the same config and maths, and returns, which has no original and is not rounded. It becomes
+internal/domains/features when the originals retire.
 */
 package featv2
 

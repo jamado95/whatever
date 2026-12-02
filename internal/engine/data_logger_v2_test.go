@@ -279,6 +279,16 @@ func sma3(t *testing.T) feature.Spec {
 	return feature.Spec{Type: featv2.SMAID, Feature: f}
 }
 
+// returns1 is returns_1 as a spec on every stream.
+func returns1(t *testing.T) feature.Spec {
+	t.Helper()
+	f, err := reg.FeatureTypes.Create(featv2.ReturnsID, map[string]any{"period": 1})
+	if err != nil {
+		t.Fatalf("create returns: %v", err)
+	}
+	return feature.Spec{Type: featv2.ReturnsID, Feature: f}
+}
+
 // spread is a pair feature, its ends' closes apart, as a spec on every pair; fired counts its values.
 func spread(fired *int) feature.Spec {
 	bind := func(b *feature.Binder) func() (float64, bool) {
@@ -354,8 +364,9 @@ func TestDataLoggerV2Factory(t *testing.T) {
 TestDataLoggerV2Exports covers a day of BTCUSDT 5m deriving 1h beside a direct 1h, the 5m bar
 closing at 10:00 missing, with sma_3: every stream update is exported once under its own
 subscription, in column order; each column is one frame, the 10:00 one Partial without the 5m and
-rolling legs; sma_3 reads each stream's own history — the rolling one stepped by 12 columns. A pair
-feature runs beside it, on every pair, and no record carries it.
+rolling legs; sma_3 reads each stream's own history — the rolling one stepped by 12 columns — and
+returns_1 is exported as its struct. A pair feature runs beside them, on every pair, and no record
+carries it.
 */
 func TestDataLoggerV2Exports(t *testing.T) {
 	b5m := bars(proto.Timeframe5m, day0, 288)
@@ -366,7 +377,7 @@ func TestDataLoggerV2Exports(t *testing.T) {
 	e, out := newTestDataLoggerV2(t, DataLoggerOptions{}, exp, map[proto.Subscription]*barProvider{
 		sub5mDerive1h: {candles: b5m},
 		sub1h:         {candles: bars(proto.Timeframe1h, day0, 24)},
-	}, sma3(t), spread(&fired))
+	}, sma3(t), returns1(t), spread(&fired))
 	if err := runWithin(t, e, context.Background(), 10*time.Second); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -404,8 +415,24 @@ func TestDataLoggerV2Exports(t *testing.T) {
 	}
 	for i, r := range exp.records {
 		for id := range r.features {
-			if id != "sma_3" {
-				t.Errorf("record %d carries %s, want sma_3 only", i, id)
+			if id != "sma_3" && id != "returns_1" {
+				t.Errorf("record %d carries %s, want sma_3 and returns_1 only", i, id)
+			}
+		}
+	}
+
+	// returns_1: each direct stream's close against its previous record's; none on its first
+	for name, rs := range map[string][]record{"5m": r5m, "direct 1h": r1h} {
+		for i, r := range rs {
+			got, ok := r.features["returns_1"]
+			if i == 0 {
+				if ok {
+					t.Errorf("%s record 0: returns_1 = %v without a previous close", name, got)
+				}
+				continue
+			}
+			if want := wantReturns(r.md.Candle.Close, rs[i-1].md.Candle.Close); !ok || got != want {
+				t.Errorf("%s record %d: returns_1 = %v, want %v", name, i, got, want)
 			}
 		}
 	}
@@ -467,8 +494,14 @@ func TestDataLoggerV2NoExporter(t *testing.T) {
 	}
 }
 
-// roundTo6 rounds to 6 decimals, as the features do.
+// roundTo6 rounds to 6 decimals, as the ported features do.
 func roundTo6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
+
+// wantReturns is returns' value of now against prev, as the feature computes it.
+func wantReturns(now, prev float64) featv2.Returns {
+	r := now / prev
+	return featv2.Returns{Simple: r - 1, Log: math.Log(r)}
+}
 
 /*
 TestDataLoggerV2FixedPacerSkew covers the original skew problem: two days of 5m, 1h and 1d, every

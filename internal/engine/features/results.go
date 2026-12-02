@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"unsafe"
 
+	featv2 "whatever/internal/domains/featuresv2"
 	proto "whatever/internal/protocol"
 	"whatever/internal/protocol/feature"
 	"whatever/internal/protocol/frame"
@@ -34,13 +35,16 @@ type results[T any] struct {
 
 /*
 newColumn is the engine's switch: one case per supported value type. A struct value type adds a case,
-importing its feature's domain package. It allocates no ring, so any feature can be checked with it.
+importing its feature's domain package, as featv2.Returns does. It allocates no ring, so any feature
+can be checked with it.
 */
 func newColumn(f feature.Feature, shapes []frame.Shape) (column, error) {
 	switch bind := f.Bind.(type) {
 	case feature.Bind[float64]:
 		return newResults(f.Pair, bind, shapes), nil
 	case feature.Bind[int]:
+		return newResults(f.Pair, bind, shapes), nil
+	case feature.Bind[featv2.Returns]:
 		return newResults(f.Pair, bind, shapes), nil
 	}
 	return nil, fmt.Errorf("features: %s: unsupported Bind %T", f.ID, f.Bind)

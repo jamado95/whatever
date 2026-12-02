@@ -1,6 +1,7 @@
 package featv2
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -19,6 +20,19 @@ func create(t *testing.T, typ string, opts map[string]any) feature.Feature {
 	return f
 }
 
+// valueType names a Bind's value type, or "" for anything else.
+func valueType(bind any) string {
+	switch bind.(type) {
+	case feature.Bind[float64]:
+		return "float64"
+	case feature.Bind[int]:
+		return "int"
+	case feature.Bind[Returns]:
+		return "Returns"
+	}
+	return ""
+}
+
 // TestFeatures covers each type's ID, lookback and shape: one stream, no dependencies, and a Bind of
 // its value type.
 func TestFeatures(t *testing.T) {
@@ -27,17 +41,19 @@ func TestFeatures(t *testing.T) {
 		opts     map[string]any
 		id       string
 		lookback int
-		isInt    bool
+		value    string // the Bind's value type
 	}{
-		{SMAID, map[string]any{"period": 20}, "sma_20", 20, false},
-		{EMAID, map[string]any{"period": 20}, "ema_20_s2", 40, false},
-		{EMAID, map[string]any{"period": 20, "smoothing": 2.0}, "ema_20_s2", 40, false},
-		{EMAID, map[string]any{"period": 20, "smoothing": 3.0}, "ema_20_s3", 40, false},
-		{EMAID, map[string]any{"period": 20, "smoothing": 2.5}, "ema_20_s2.5", 40, false},
-		{EMAID, map[string]any{"period": 20, "smoothing": 0.00001}, "ema_20_s0.00001", 40, false},
-		{RSIID, map[string]any{"period": 14}, "rsi_14", 15, false},
-		{VWAPID, map[string]any{"period": 50}, "vwap_50", 50, false},
-		{EngulfingID, nil, "engulfing_candle", 2, true},
+		{SMAID, map[string]any{"period": 20}, "sma_20", 20, "float64"},
+		{EMAID, map[string]any{"period": 20}, "ema_20_s2", 40, "float64"},
+		{EMAID, map[string]any{"period": 20, "smoothing": 2.0}, "ema_20_s2", 40, "float64"},
+		{EMAID, map[string]any{"period": 20, "smoothing": 3.0}, "ema_20_s3", 40, "float64"},
+		{EMAID, map[string]any{"period": 20, "smoothing": 2.5}, "ema_20_s2.5", 40, "float64"},
+		{EMAID, map[string]any{"period": 20, "smoothing": 0.00001}, "ema_20_s0.00001", 40, "float64"},
+		{RSIID, map[string]any{"period": 14}, "rsi_14", 15, "float64"},
+		{VWAPID, map[string]any{"period": 50}, "vwap_50", 50, "float64"},
+		{EngulfingID, nil, "engulfing_candle", 2, "int"},
+		{ReturnsID, map[string]any{"period": 1}, "returns_1", 2, "Returns"},
+		{ReturnsID, map[string]any{"period": 12}, "returns_12", 13, "Returns"},
 	} {
 		f := create(t, tc.typ, tc.opts)
 		if f.ID != tc.id || f.Lookback != tc.lookback {
@@ -49,10 +65,8 @@ func TestFeatures(t *testing.T) {
 		if f.Pair || f.Deps != nil {
 			t.Errorf("%s: Pair, Deps = %v, %v, want false, none", f.ID, f.Pair, f.Deps)
 		}
-		_, isFloat := f.Bind.(feature.Bind[float64])
-		_, isInt := f.Bind.(feature.Bind[int])
-		if isFloat == tc.isInt || isInt != tc.isInt {
-			t.Errorf("%s: Bind is %T", f.ID, f.Bind)
+		if valueType(f.Bind) != tc.value {
+			t.Errorf("%s: Bind is %T, want a Bind[%s]", f.ID, f.Bind, tc.value)
 		}
 	}
 }
@@ -64,7 +78,7 @@ func TestConfigErrors(t *testing.T) {
 		opts map[string]any
 	}
 	var rows []row
-	for _, typ := range []string{SMAID, EMAID, RSIID, VWAPID} {
+	for _, typ := range []string{SMAID, EMAID, RSIID, VWAPID, ReturnsID} {
 		rows = append(rows,
 			row{typ, nil},
 			row{typ, map[string]any{"period": 0}},
@@ -105,6 +119,7 @@ func TestNodeAllocations(t *testing.T) {
 		create(t, RSIID, map[string]any{"period": 3}),
 		create(t, VWAPID, map[string]any{"period": 3}),
 		create(t, EngulfingID, nil),
+		create(t, ReturnsID, map[string]any{"period": 3}),
 	} {
 		b := feature.NewBinder([2]int{0, -1}, &cv, history, nil)
 		var node func() bool
@@ -113,6 +128,9 @@ func TestNodeAllocations(t *testing.T) {
 			n := bind(b)
 			node = func() bool { _, ok := n(); return ok }
 		case feature.Bind[int]:
+			n := bind(b)
+			node = func() bool { _, ok := n(); return ok }
+		case feature.Bind[Returns]:
 			n := bind(b)
 			node = func() bool { _, ok := n(); return ok }
 		}
@@ -124,6 +142,50 @@ func TestNodeAllocations(t *testing.T) {
 		}
 		if allocs := testing.AllocsPerRun(100, func() { node() }); allocs != 0 {
 			t.Errorf("%s: %v allocations per call, want 0", f.ID, allocs)
+		}
+	}
+}
+
+// bindOver binds f on one stream whose candles close at closes, newest first, every one Fresh.
+func bindOver[T any](t *testing.T, f feature.Feature, closes []float64) func() (T, bool) {
+	t.Helper()
+	n := int64(len(closes))
+	buf := frame.NewBuffer[proto.Candle]([]frame.Shape{{Slots: n, Period: 1, Window: 1, Bars: n}})
+	for col := range n {
+		c := closes[n-1-col]
+		buf.Ring(0).Put(col, proto.Candle{Open: c, High: c, Low: c, Close: c}, frame.Fresh)
+	}
+	cv := frame.NewView(n-1, 300_000, frame.Current, true, buf)
+	history := [][]proto.Candle{cv.Data(0, int(n), nil)}
+
+	b := feature.NewBinder([2]int{0, -1}, &cv, history, nil)
+	node := f.Bind.(feature.Bind[T])(b)
+	if err := b.Err(); err != nil {
+		t.Fatalf("%s: Bind: %v", f.ID, err)
+	}
+	return node
+}
+
+// TestReturns covers returns' maths: the newest close against the close period bars before it, and
+// no value without period+1 closes or when either close is not positive.
+func TestReturns(t *testing.T) {
+	for _, tc := range []struct {
+		period int
+		closes []float64 // newest first
+		want   Returns
+		ok     bool
+	}{
+		{1, []float64{110, 100}, Returns{Simple: 0.1, Log: math.Log(1.1)}, true},
+		{1, []float64{90, 100, 50}, Returns{Simple: -0.1, Log: math.Log(0.9)}, true},
+		{3, []float64{90, 95, 105, 120, 130}, Returns{Simple: -0.25, Log: math.Log(0.75)}, true},
+		{3, []float64{90, 95, 105}, Returns{}, false},
+		{1, []float64{0, 100}, Returns{}, false},
+		{1, []float64{110, -100}, Returns{}, false},
+	} {
+		f := create(t, ReturnsID, map[string]any{"period": tc.period})
+		got, ok := bindOver[Returns](t, f, tc.closes)()
+		if ok != tc.ok || math.Abs(got.Simple-tc.want.Simple) > 1e-12 || math.Abs(got.Log-tc.want.Log) > 1e-12 {
+			t.Errorf("%s over %v = %+v %v, want %+v %v", f.ID, tc.closes, got, ok, tc.want, tc.ok)
 		}
 	}
 }
