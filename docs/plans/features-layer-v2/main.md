@@ -10,10 +10,12 @@ per-stream `FeatureChain` over each updated stream's `View` history — the temp
 This plan replaces the bridge with the feature layer: a feature graph expanded at the composition
 root, a feature store owned by the feature layer, and a feature engine that steps every frame. It
 supersedes iteration 4 of the data layer v2 plan. Iteration 1 builds the serial engine and ports the
-five existing features with their maths unchanged; iteration 2 adds the parallel scheduler;
-iteration 3 adds new features; iteration 4 makes recursive features exact.
+five existing features with their maths unchanged; iteration 3, run before iteration 2, adds new
+features; iteration 2 adds the parallel scheduler, gated on iteration 3's benchmark; iteration 4
+makes recursive features exact.
 
-This is the **main** doc of a tiered plan: it fixes the iterations and iteration 1's stages. Each
+This is the **main** doc of a tiered plan: it fixes the iterations, and iteration 1's and iteration
+3's stages. Each
 stage's fine-grained plan is its own doc, approved before that stage is implemented. Do not
 implement from this doc.
 
@@ -111,9 +113,12 @@ Tiered. Stage docs live beside this one, produced iteratively:
 - `stage-5-expansion.md` — *implemented.*
 - `stage-6-engine.md` — *implemented.*
 - `stage-7-data-logger-v2.md` — *implemented.*
+- `stage-8-returns-zscore.md` — *to plan* (iteration 3).
+- `stage-9-corr.md` — *to plan* (iteration 3).
+- `stage-10-pair-export.md` — *to plan* (iteration 3).
 
 Ordering: 1 and 2 are independent; 3 depends on 1; 4 on 3; 5 on 2 and 3; 6 on 1, 3 and 5; 7 on 4
-and 6.
+and 6; 8 on 7; 9 on 8; 10 on 9.
 
 ## Iteration 1 — serial feature engine
 
@@ -275,23 +280,97 @@ data_logger_v2 Run:     features.New(graph, log) ─▶ loop: data.Next ─▶ p
   behaves as before.
 - Discussion and reference docs updated (below).
 
+## Iteration 3 — new features
+
+Runs before iteration 2: stage 7's benchmark covers five cheap single-stream variants, about 0.8–0.95
+µs per stream, and leaves the gate undecided. Dependency and pair features give it a realistic
+workload.
+
+**Goal.** `returns`, `zscore` over `rsi` and `corr` over `returns` run end to end over universes in
+`data_logger_v2`: feature-of-feature and pair nodes on real types, configured from the new registry
+alone, their results exported, pair results included.
+
+```
+returns_1 ─▶ corr_100-returns_1          (pair: both ends' Log, aligned by bar)
+rsi_14    ─▶ zscore_50-rsi_14            (dependency history read into scratch)
+```
+
+### Decisions
+
+- **Iteration 3 precedes iteration 2,** which is gated on stage 9's benchmark instead of stage 7's.
+- **`returns_<p>` returns both forms:** its value is `featv2.Returns{Simple, Log}`, `c_t / c_{t-p} − 1`
+  and `ln(c_t / c_{t-p})`. It is the first struct value type, a case in the engine's switch, declared
+  in `featv2` and imported by the engine ([features.md](../../discussions/features.md) § Feature
+  buffer). `corr` reads `Log`.
+- **New features are not rounded.** Six decimals keep about two significant digits of a 5m return.
+  The ports keep `roundDecimals`, as iteration 1's regression required.
+- **A pair feature reading history needs its ends at one bar length** (`Period × Window`), and checks
+  it in its factory. The composition root injects an entry's resolved universe into its factory's
+  options as `_universe` (`config.Dep`); `corr`'s factory rejects a universe pairing streams of
+  different bar lengths, naming the pair, so `--validate-only` reports it per variant. A pair reading
+  only its ends' latest values is unaffected.
+- **Pair history reads align by bar.** A bar where either end is not `Fresh` is dropped from both.
+  `Data` skips each ring's gaps on its own, which would misalign the ends.
+- **Dependency results keep no copy.** `zscore` and `corr` read into scratch allocated at `Bind`;
+  stage 9's benchmark tells whether copies pay off ([features.md](../../discussions/features.md)
+  § Open Questions).
+- **Types only in the new registry are configurable.** `addFeature` skips a type that
+  `reg.FeatureTypes` has and `reg.Features` lacks, so `data_logger` does not run it; a type in neither
+  is reported once.
+- **Pair export is the last stage.** Until stage 10, pair results are tested, not exported.
+
+### Stage 8 — `returns` and `zscore`
+
+- **Goal:** the first types only in the new registry, the first struct value type, and a feature
+  reading a dependency's history.
+- **Touches:** `internal/domains/featuresv2` — `returns` with `Returns`, `zscore` (`Deps: rsi`);
+  `internal/engine/features` — the switch's `Bind[featv2.Returns]` case; `cmd` (`addFeature`); tests;
+  `configs/README.md`.
+- **Acceptance:** both equal a brute-force evaluation over the reference dataset, on direct and
+  rolling streams, warm-up included (`zscore_50-rsi_14` from about 64 bars); one `zscore` instance per
+  `rsi` variant; a `Returns` result exported by `data_logger_v2` as an object; `--validate-only` valid
+  for a config holding both, `data_logger` running without them; an unregistered type reported once;
+  no allocation per `Step`.
+
+### Stage 9 — `corr`
+
+- **Goal:** the first real pair feature, reading both ends' history aligned by bar; the benchmark
+  that gates iteration 2.
+- **Touches:** `internal/protocol/frame` — a history read keeping each bar's state;
+  `internal/protocol/feature` — the aligned pair read; `cmd` (`addFeatureV2` injects `_universe`);
+  `internal/domains/featuresv2` — `corr` (`Pair`, `Deps: returns`, Pearson over `Log`, the bar-length
+  check in its factory); `BenchmarkStep` with `returns`, `zscore` and `corr`; tests;
+  `docs/Commands.md`; `configs/README.md`.
+- **Acceptance:** `corr` equals a brute-force Pearson over the same bars, gaps on either end dropped,
+  over reference, explicit and `*` universes; one instance per `returns` variant
+  (`corr_100-returns_1`); a universe pairing different bar lengths fails `corr`'s factory, naming the
+  pair, and `--validate-only` reports it; pair results computed but not exported; the benchmark
+  checked in, with no allocation per frame.
+
+### Stage 10 — pair export
+
+- **Goal:** `data_logger_v2` exports pair results; its config runs the three types over BTCUSDT and
+  ETHUSDT.
+- **Touches:** set by its stage plan — the record shape, the `Exporter` contract and the JSONL
+  exporter, `data_logger_v2`, `configs/data_logger_v2.json`.
+- **Acceptance:** set by its stage plan.
+
+### Iteration 3 — done when
+
+- `make check` and `go test -race` on `internal/protocol/...`, `internal/domains/featuresv2`,
+  `internal/engine/features` and `internal/engine` clean.
+- `data_logger_v2` runs `returns`, `zscore` and `corr` over a two-symbol universe and exports their
+  results, pair results included; `data_logger` behaves as before.
+- Discussion and reference docs updated (below).
+
 ## Iteration 2 — parallel scheduler
 
-High-level only; gated on stage 7's benchmark.
+High-level only; gated on stage 9's benchmark.
 
 - Fixed worker pool; each stream's local subgraph one task, sharded statically; pair nodes queued
   once their counters reach zero, decremented mid-task by their producers.
 - Identical results at every worker count, under `-race`; the serial path stays the one-worker case.
 - Benchmark against the serial engine at N = 10, 100, 1000; the default worker count follows it.
-
-## Iteration 3 — new features
-
-High-level only.
-
-- `returns`, `zscore` (over `rsi`) and `corr` (over `returns`): feature-of-feature and pair nodes
-  end to end over universes.
-- Exporter output for pair results.
-- The composition root builds types that exist only in the new registry.
 
 ## Iteration 4 — exact recursion
 
@@ -320,6 +399,17 @@ High-level only.
 - `configs/README.md`: written in stage 2; pair-feature rules (stage 5); universes in use, and the
   feature types from the new registry (stage 7).
 
+Iteration 3:
+
+- [features.md](../../discussions/features.md): the new types under § Implementations; the
+  bar-length rule and aligned pair reads under § Decisions (recorded at planning); the dependency-copy
+  question resolved (stage 9); WIP and Solution per stage.
+- [data-layer-v2.md](../../discussions/data-layer-v2.md): § Open Questions, *Exporter*, resolved or
+  narrowed by stage 10.
+- `docs/Commands.md`: the extended benchmark (stage 9); the data layer v2 run's config (stage 10).
+- `configs/README.md`: types only in the new registry, `returns` and `zscore` (stage 8); `corr` and the
+  bar-length rule (stage 9); pair results in the export (stage 10).
+
 ## Out of scope
 
 - `data_logger` and everything it runs on — retiring them is a separate follow-up.
@@ -327,6 +417,7 @@ High-level only.
 - Strategies and their reads of features.
 - Per-stream candle depth.
 - Asymmetric pair order — open in [features.md](../../discussions/features.md).
+- Pair features over pair features — open in [features.md](../../discussions/features.md).
 - Heavy (asynchronous) features.
 - The live release path — the live-mode plan, after this one.
 
@@ -355,4 +446,18 @@ High-level only.
   are intended; the comparison maps the originals' `ema_<p>` to them.
 - Variants are built in both registries, `_features` from `reg.Features` and the specs from
   `reg.FeatureTypes`, from the same entries, so an unregistered type or a bad option is reported
-  twice. Accepted until `data_logger` and the originals retire (stage 5).
+  twice. Accepted until `data_logger` and the originals retire (stage 5). Stage 8 reports an
+  unregistered type once; a bad option on a type in both registries is still reported twice.
+
+Iteration 3:
+
+- `zscore`'s deviation, population or sample, and its value at zero deviation (stage 8).
+- `corr`'s least number of aligned bars, and its value at zero variance (stage 9).
+- `corr`'s factory without `_universe` — no universe, which `Expand` already rejects for a pair
+  feature, or one that failed to resolve, already reported (stage 9).
+- The benchmark's pair counts: `*` over N streams is N(N−1)/2 pairs, about 500,000 at 1000 (stage 9).
+- The pair record's shape, and whether every record carries its stream ID
+  ([data-layer-v2.md](../../discussions/data-layer-v2.md) § Open Questions, *Exporter*) (stage 10).
+- Where a struct value type lives for strategies stays open
+  ([features.md](../../discussions/features.md) § Open Questions); the exporter reads `Returns`
+  through `LatestAny` and encodes its fields.

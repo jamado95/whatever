@@ -131,6 +131,11 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
 - **Pair features expand like any other.** `corr` declares `returns` once; each pair gets one
   instance per `returns` variant (`corr_100-returns_1`, `corr_100-returns_5`), reading that variant
   on both of its streams.
+- **A pair feature reading history needs its ends at one bar length** (`Period × Window`), checked by
+  its factory over the entry's resolved universe, which the composition root injects as `_universe`;
+  `--validate-only` reports the pair. Its history reads align by bar, dropping a bar where either end
+  is not `Fresh`. A pair reading only its ends' latest values is unconstrained. Agreed
+  2026-12-02, planned in iteration 3.
 - **Edges are same-column reads.** Reads of the past — a dependency's or a feature's own — set
   depth, not order.
 - **One lookback for every stream.** `data.New` keeps the longest `Lookback` across all features, which
@@ -579,7 +584,10 @@ bound up with the strategy input contract ([[strategy-layer]]).
   the bridge's but for the `ema` keys — `docs/plans/features-layer-v2/stage-7-data-logger-v2.md`.
   Iteration 1 is complete. `BenchmarkStep`, five variants per stream, every stream updated, on an Intel
   Core Ultra 9 275HX with Go 1.26: 7.9 µs per frame at 10 streams, 82 µs at 100 and 0.95 ms at 1000
-  (0.79, 0.82 and 0.95 µs per stream), no allocation. Iteration 2 is gated on it.
+  (0.79, 0.82 and 0.95 µs per stream), no allocation.
+- Iteration 3 runs before iteration 2, whose gate moves to a benchmark with dependency and pair
+  features: `returns` (value `Returns{Simple, Log}`, the first struct result), `zscore` over `rsi`,
+  `corr` over `returns`, then pair export — `docs/plans/features-layer-v2/main.md`, stages 8–10.
 - Registered and working: `sma`, `ema`, `rsi`, `vwap`, `engulfing_candle`.
 - `swing_highlow` is broken behind a `wip` build tag. It duplicates swing-detection logic that also
   exists (also broken) inside `buy_the_dip` — see [[strategy-layer]]. Consolidating swing detection
