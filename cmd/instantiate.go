@@ -54,15 +54,16 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 		}
 	}
 
-	// 2.1 Features: the originals, one per variant, for data_logger and data_logger_v2's bridge
+	// 2.1 Features: the originals, one per variant, for data_logger
 	for _, fc := range cfg.Features {
 		if ferrs := c.addFeature(fc, log); len(ferrs) != 0 {
 			errs = append(errs, ferrs...)
 		}
 	}
 
-	// 2.2 Feature specs: the feature engine's variants, from the same entries. Until the originals
-	// retire, an unregistered type or a bad option is reported by both registries.
+	// 2.2 Feature specs: the feature engine's variants, from the same entries. An unregistered type
+	// is reported here only; until the originals retire, a bad option on a type in both registries
+	// is reported by both.
 	for _, fc := range cfg.Features {
 		if ferrs := c.addFeatureV2(fc, log); len(ferrs) != 0 {
 			errs = append(errs, ferrs...)
@@ -182,7 +183,9 @@ func (c *components) addProvider(cfg config.ComponentConfig, log *logger.Logger)
 
 /*
 addFeature builds an enabled entry's variants from reg.Features: the originals, which
-data_logger and data_logger_v2's bridge run. An entry without variants is one without options.
+data_logger runs. An entry without variants is one without options. A type reg.Features lacks is
+skipped: one only in reg.FeatureTypes runs on the feature engine only, and addFeatureV2 reports one
+in neither.
 
 Deprecated: the feature engine's variants come from addFeatureV2. This goes when the
 originals retire.
@@ -193,7 +196,11 @@ func (c *components) addFeature(cfg config.FeatureConfig, log *logger.Logger) []
 		return nil
 	}
 	if !reg.Features.Has(cfg.Type) {
-		return []error{fmt.Errorf("feature %q not registered", cfg.Type)}
+		// addFeatureV2 reports a type neither registry has
+		if reg.FeatureTypes.Has(cfg.Type) {
+			log.Info(fmt.Sprintf("feature %s runs on the feature engine only", cfg.Type))
+		}
+		return nil
 	}
 
 	var errs []error

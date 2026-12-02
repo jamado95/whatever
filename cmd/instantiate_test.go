@@ -3,6 +3,7 @@ package main
 import (
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"whatever/internal/config"
@@ -63,7 +64,8 @@ func TestInstantiateExporterFailure(t *testing.T) {
 /*
 TestInstantiateSpecs covers the feature engine's variants: one spec per enabled variant with its type
 and universe, none for a disabled entry, none on a universe that failed to resolve; a type missing from
-reg.FeatureTypes and a variant failing Validate are reported.
+reg.FeatureTypes and a variant failing Validate are reported. A type only in reg.FeatureTypes gets its
+spec, and no original nor error; a type in neither registry is reported once.
 */
 func TestInstantiateSpecs(t *testing.T) {
 	reg.Features.Register("v1_only_test", func(opts map[string]any) (proto.Feature, error) {
@@ -71,6 +73,9 @@ func TestInstantiateSpecs(t *testing.T) {
 	})
 	reg.FeatureTypes.Register("dash_test", func(map[string]any) (feature.Feature, error) {
 		return feature.Feature{ID: "dash-1"}, nil
+	})
+	reg.FeatureTypes.Register("v2_only_test", func(map[string]any) (feature.Feature, error) {
+		return feature.Feature{ID: "v2_only"}, nil
 	})
 
 	cfg := &config.Config{
@@ -86,6 +91,8 @@ func TestInstantiateSpecs(t *testing.T) {
 			{Type: "vwap", Universe: "typo", Variants: []map[string]any{{"period": 20}}},
 			{Type: "v1_only_test", Variants: []map[string]any{{"period": 3}}},
 			{Type: "dash_test"},
+			{Type: "v2_only_test"},
+			{Type: "ghost"},
 		},
 	}
 	c, errs := instantiate(cfg, testLogger())
@@ -94,7 +101,7 @@ func TestInstantiateSpecs(t *testing.T) {
 	for i, s := range c.featuresV2 {
 		got[i] = s.Type + " " + s.Feature.ID + " " + s.Universe
 	}
-	want := []string{"rsi rsi_14 btc", "rsi rsi_21 btc", "engulfing_candle engulfing_candle "}
+	want := []string{"rsi rsi_14 btc", "rsi rsi_21 btc", "engulfing_candle engulfing_candle ", "v2_only_test v2_only "}
 	if !slices.Equal(got, want) {
 		t.Errorf("specs %q, want %q", got, want)
 	}
@@ -102,14 +109,35 @@ func TestInstantiateSpecs(t *testing.T) {
 		t.Error("a universe that failed to resolve is in the map")
 	}
 
-	for _, want := range []string{
-		`feature "v1_only_test" not registered`,
-		`feature "dash_test" variant 0: feature: ID "dash-1" contains '-'`,
+	originals := make([]string, len(c.features))
+	for i, f := range c.features {
+		originals[i] = f.ID().Name
+	}
+	if want := []string{"rsi_14", "rsi_21", "engulfing_candle", "vwap_20", "sma_3"}; !slices.Equal(originals, want) {
+		t.Errorf("originals %q, want %q", originals, want)
+	}
+
+	for want, n := range map[string]int{
+		`feature "v1_only_test" not registered`:                            1,
+		`feature "ghost" not registered`:                                   1,
+		`feature "dash_test" variant 0: feature: ID "dash-1" contains '-'`: 1,
+		`v2_only_test`: 0,
 	} {
-		if !hasError(errs, want) {
-			t.Errorf("missing error %q, got: %v", want, errs)
+		if got := countErrors(errs, want); got != n {
+			t.Errorf("%d errors with %q, want %d; got: %v", got, want, n, errs)
 		}
 	}
+}
+
+// countErrors counts the errors containing substr.
+func countErrors(errs []error, substr string) int {
+	n := 0
+	for _, e := range errs {
+		if strings.Contains(e.Error(), substr) {
+			n++
+		}
+	}
+	return n
 }
 
 // rulesUniverse is a rules universe entry, as Load decodes it.
