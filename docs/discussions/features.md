@@ -62,6 +62,8 @@ Features without enough history write nothing; exported rows have ragged columns
 | `rsi` | `float64` | Simple average gain/loss, **not** Wilder's smoothing. |
 | `vwap` | `float64` | Rolling `period`-candle VWAP over typical price, not session-anchored. |
 | `engulfing_candle` | `DirectionalMarker` (int) | Strict engulfing; documented rationale in-file. |
+| `returns` | `featv2.Returns{Simple, Log}` | Feature engine only. The newest close against the close `period` `Fresh` bars before it; no value when either is not positive. Not rounded. |
+| `zscore` | `float64` | Feature engine only, over `rsi` (`zscore_50-rsi_14`). The newest of its last `period` `Fresh` `rsi` results against them, population deviation; no value when they are all equal. Not rounded. |
 | `swing_highlow` | `DirectionalMarker` | Behind `//go:build wip`, **does not compile** — empty `for neigh := range candles {}` and references to undefined `checkIdx`/`state`/`engulfing`. |
 
 All float outputs are rounded to 6 decimals via `roundDecimals`. `ema` and `rsi` therefore differ
@@ -240,8 +242,9 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
   mismatch.
 - **Value types are the engine's switch.** Each ring is typed by its feature's value type, so writes
   never allocate. The contract leaves `T` unconstrained; the feature engine supports the types its
-  switch names — `float64` and `int` today. A multi-output feature (MACD) or recursive state declares
-  its own struct in its feature's domain package, which the engine imports for its case and
+  switch names — `float64`, `int` and `featv2.Returns` today. A multi-output feature (MACD) or
+  recursive state declares its own struct in its feature's domain package, which the engine imports
+  for its case and
   consumers for `ViewOf`. A compile-time list of the types would put domain types in `protocol`, an
   import cycle, so a missing case or a malformed `Bind` is caught by expansion (`--validate-only`)
   once a config enables the type, not the compiler.
@@ -370,7 +373,9 @@ from one candle copy per stream, and checked against the originals), `stage-5-ex
 expanded into the graph by `Expand` in `data_logger_v2`'s factory, from the composition root's
 variants and resolved universes), `stage-6-engine.md` (the serial engine: `New` builds one schedule
 per due pattern, `Step` runs a frame), `stage-7-data-logger-v2.md` (`data_logger_v2` on the feature
-engine, the bridge deleted, exporters reading results without their value type).
+engine, the bridge deleted, exporters reading results without their value type),
+`stage-8-returns-zscore.md` (`returns` and `zscore`, the first types only in the new registry, and the
+first struct result).
 
 ### Node shape
 
@@ -588,7 +593,12 @@ bound up with the strategy input contract ([[strategy-layer]]).
 - Iteration 3 runs before iteration 2, whose gate moves to a benchmark with dependency and pair
   features: `returns` (value `Returns{Simple, Log}`, the first struct result), `zscore` over `rsi`,
   `corr` over `returns`, then pair export — `docs/plans/features-layer-v2/main.md`, stages 8–10.
-- Registered and working: `sma`, `ema`, `rsi`, `vwap`, `engulfing_candle`.
+- `returns` and `zscore` implemented, registered only in `reg.FeatureTypes`: `data_logger` skips them,
+  and a type in neither registry is reported once. `TestFeaturesReference` checks them against a
+  brute-force evaluation over the reference dataset —
+  `docs/plans/features-layer-v2/stage-8-returns-zscore.md`.
+- Registered and working: `sma`, `ema`, `rsi`, `vwap`, `engulfing_candle`; on the feature engine only,
+  `returns` and `zscore`.
 - `swing_highlow` is broken behind a `wip` build tag. It duplicates swing-detection logic that also
   exists (also broken) inside `buy_the_dip` — see [[strategy-layer]]. Consolidating swing detection
   into this feature is the obvious next step.

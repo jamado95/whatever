@@ -113,7 +113,7 @@ Tiered. Stage docs live beside this one, produced iteratively:
 - `stage-5-expansion.md` — *implemented.*
 - `stage-6-engine.md` — *implemented.*
 - `stage-7-data-logger-v2.md` — *implemented.*
-- `stage-8-returns-zscore.md` — *planned* (iteration 3).
+- `stage-8-returns-zscore.md` — *implemented* (iteration 3).
 - `stage-9-corr.md` — *to plan* (iteration 3).
 - `stage-10-pair-export.md` — *to plan* (iteration 3).
 
@@ -319,7 +319,7 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read into scrat
   is reported once.
 - **Pair export is the last stage.** Until stage 10, pair results are tested, not exported.
 
-### Stage 8 — `returns` and `zscore`
+### Stage 8 — `returns` and `zscore` ✅ implemented
 
 - **Goal:** the first types only in the new registry, the first struct value type, and a feature
   reading a dependency's history.

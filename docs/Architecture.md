@@ -14,8 +14,8 @@ Entry Point
 Core Architecture
 - internal/domains: domain logic (execution, market, monitor, features, provider, risk, strategy)
   - internal/domains/featuresv2: the feature types on the feature contract (`sma`, `ema`, `rsi`,
-    `vwap`, `engulfing_candle`), registered in `FeatureTypes`; renamed into `internal/domains/features`
-    when the originals retire
+    `vwap`, `engulfing_candle`, and `returns` and `zscore`, which have no original), registered in
+    `FeatureTypes`; renamed into `internal/domains/features` when the originals retire
   - internal/domains/universe: universe types, registered in `Universes`; `rules` selects streams
     and pairs by filters, references and pairings
 - internal/engine: orchestration (backtesting, logging, full runtime)

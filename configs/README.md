@@ -105,10 +105,16 @@ Every stream has an ID, the name universes and strategies use:
 | `rsi` | `period`, required | `rsi_14` |
 | `vwap` | `period`, required | `vwap_20` |
 | `engulfing_candle` | none | `engulfing_candle` |
+| `returns` | `period`, required | `returns_1`; its value is an object, `{"simple": …, "log": …}` |
+| `zscore` | `period`, at least 2; reads `rsi` | `zscore_50-rsi_14`: one instance per `rsi` variant |
 
 Two instances with the same ID are an error: they are configured identically. A type may appear in
 several entries, each with its own universe (`rsi` 14 on one, 21 on another); an ID configured
 twice, in one entry or across entries, is still an error.
+
+A type that reads another (`zscore` reads `rsi`) runs once per variant of it, its ID naming the
+variant after a `-`; the type read needs an enabled entry, or the config is an error. `returns` and
+`zscore` run on the feature engine only (`data_logger_v2`): `data_logger` skips them.
 
 ## Universes
 

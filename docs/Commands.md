@@ -100,7 +100,7 @@ block surface on the next run, once the dependency is fixed.
 | `go test -run '^$' -bench Aggregate -benchmem ./internal/engine/data/` | Benchmark rolling aggregation at 10, 100 and 1000 derived streams, per column and per derivation. |
 | `go test -run '^$' -bench Step -benchmem ./internal/engine/features/` | Benchmark a feature engine frame at 10, 100 and 1000 direct 5m streams, each running `configs/data_logger_v2.json`'s enabled features, per frame and per stream. |
 | `go test -count=1 -run Reference -v ./internal/engine/data/` | Compare rolling 1h and 1d from 5m with the direct bars of the BTCUSDT reference dataset (`data/BTCUSDT/BTCUSDT-{5m,1h,1d}-2024-01.csv`, all of 2024) over a random four-month sample, logged. Skipped without the files; `-count=1` bypasses the test cache, which would otherwise replay the last sample. |
-| `go test -count=1 -run Reference -v ./internal/engine/features/` | Compare the ported features (`internal/domains/featuresv2`) with the originals over a random four-month sample of the same dataset, logged: BTCUSDT 5m deriving 1h and 1d beside direct 1h and 1d, at every frame and updated stream. Skipped without the files. |
+| `go test -count=1 -run Reference -v ./internal/engine/features/` | Compare the ported features (`internal/domains/featuresv2`) with the originals, and `returns` and `zscore` with a brute-force evaluation, each over a random four-month sample of the same dataset, logged: BTCUSDT 5m deriving 1h and 1d beside direct 1h and 1d, at every frame and updated stream. Skipped without the files. |
 
 `make fmt` and `make lint` need the tools on `PATH`:
 
