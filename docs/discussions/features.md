@@ -64,6 +64,7 @@ Features without enough history write nothing; exported rows have ragged columns
 | `engulfing_candle` | `DirectionalMarker` (int) | Strict engulfing; documented rationale in-file. |
 | `returns` | `featv2.Returns{Simple, Log}` | Feature engine only. The newest close against the close `period` `Fresh` bars before it; no value when either is not positive. Not rounded. |
 | `zscore` | `float64` | Feature engine only, over `rsi` (`zscore_50-rsi_14`). The newest of its last `period` `Fresh` `rsi` results against them, population deviation; no value when they are all equal. Not rounded. |
+| `corr` | `float64` | Feature engine only, a pair feature over `returns` (`corr_100-returns_1`). The Pearson correlation of its ends' `Log` returns over their last `period` bars; no value unless both ends read `period` results in `period` bars, or when either end's are all equal. Its universe's pairs share a bar length. Not rounded. |
 | `swing_highlow` | `DirectionalMarker` | Behind `//go:build wip`, **does not compile** — empty `for neigh := range candles {}` and references to undefined `checkIdx`/`state`/`engulfing`. |
 
 All float outputs are rounded to 6 decimals via `roundDecimals`. `ema` and `rsi` therefore differ
@@ -376,7 +377,8 @@ variants and resolved universes), `stage-6-engine.md` (the serial engine: `New` 
 per due pattern, `Step` runs a frame), `stage-7-data-logger-v2.md` (`data_logger_v2` on the feature
 engine, the bridge deleted, exporters reading results without their value type),
 `stage-8-returns-zscore.md` (`returns` and `zscore`, the first types only in the new registry, and the
-first struct result).
+first struct result), `stage-9-corr.md` (`corr`, the first real pair feature, `Data`'s bar count, the
+universe injected into feature factories, and `BenchmarkStepGraph`).
 
 ### Node shape
 
@@ -431,8 +433,9 @@ type Bind[T any] = func(b *Binder) func() (T, bool)
 - The binder keeps its first error and the engine reads it after `Bind`, so `Bind` returns none and
   never reads an input.
 - Nodes read candles through `Input.Last(n)`, a prefix of the engine's copy of their stream, and
-  dependencies through `Data(n, dst)`. Scratch, allocated in `Bind`, holds dependency reads and
-  working memory, never carried values.
+  dependencies through `Data(n, dst)`, which also returns the bars it walked: a pair node reading
+  history computes only when both ends read `n` values in `n` bars. Scratch, allocated in `Bind`,
+  holds dependency reads and working memory, never carried values.
 
 ### Scheduling
 
@@ -534,12 +537,15 @@ bound up with the strategy input contract ([[strategy-layer]]).
   ([[protocol]]), and a struct value type in its feature's domain, while a domain imports only
   `protocol` ([[engine]]). Where the struct type lives is still open; to settle before strategies
   read features.
-- **`Input` reads once dependency results have copies** (iteration 3). Candle inputs read through
-  `Last`; `Data` and `Latest` stay for dependency inputs, which have no copy (stage 4). If dependency
-  results get copies, refilled after a dependency fires and before its dependents, `Input` could
-  become `Last`-only. To assess then: whether copies pay off for dependents reading only the current
-  value, and whether any node needs an input's state or age (`Late` recomputes, a relaxed firing
-  rule), which only `Latest` gives.
+- **Copies of dependency results.** Candle inputs read through `Last`, a prefix of one copy per
+  stream; dependency inputs read their rings through `Data` and `Latest` (stage 4). Stage 9's profile
+  of `BenchmarkStepGraph` at 1000 streams and 4,985 pairs: `Ring.Data` over `returns` is about 28% of
+  a frame, nearly all of it `corr` reading each end's window once per pair, beside 27% for `corr`'s
+  maths, 17% for the candle refills and 5% for `zscore`'s `rsi` reads. A copy per stream, refilled
+  after a dependency fires and before its dependents, would read each window once; a pair feature
+  would then need `Last` to report the bars its prefix covers. Still to weigh: copies against
+  iteration 2's parallel reads, and whether any node needs an input's state or age (`Late`
+  recomputes, a relaxed firing rule), which only `Latest` gives.
 - **Results over windows with gaps.** A pair feature has no value while either end's window holds a
   gap, up to `p` bars after it, and a stream that started later gives none until it has `p` bars.
   Without a session calendar, closed markets are `Gap` bars ([[data-layer-v2]] § Decisions), so a
@@ -606,8 +612,17 @@ bound up with the strategy input contract ([[strategy-layer]]).
   and a type in neither registry is reported once. `TestFeaturesReference` checks them against a
   brute-force evaluation over the reference dataset —
   `docs/plans/features-layer-v2/stage-8-returns-zscore.md`.
+- `corr` implemented, the first real pair feature: `Data` also returns the bars it walked, and `corr`
+  computes only over bars both ends have. The composition root passes a feature entry's resolved
+  universe to its factory as `_universe`, and `corr`'s factory rejects pairs of different bar
+  lengths. `TestFeaturesReference` checks it over BTCUSDT and ETHUSDT —
+  `docs/plans/features-layer-v2/stage-9-corr.md`. `BenchmarkStepGraph` adds `returns_1`,
+  `zscore_50-rsi_14` and `corr_100-returns_1` to `BenchmarkStep`'s variants: with each stream paired
+  with five references, 31 µs per frame at 10 streams, 0.40 ms at 100 and 5.2 ms at 1000 (35, 485 and
+  4,985 pairs); with every pair, 37 µs at 10 and 3.2 ms at 100 (45 and 4,950); no allocation.
+  `BenchmarkStep` is unchanged: 7.9 µs, 80 µs and 0.94 ms.
 - Registered and working: `sma`, `ema`, `rsi`, `vwap`, `engulfing_candle`; on the feature engine only,
-  `returns` and `zscore`.
+  `returns`, `zscore` and `corr`.
 - `swing_highlow` is broken behind a `wip` build tag. It duplicates swing-detection logic that also
   exists (also broken) inside `buy_the_dip` — see [[strategy-layer]]. Consolidating swing detection
   into this feature is the obvious next step.

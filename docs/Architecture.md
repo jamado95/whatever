@@ -14,8 +14,8 @@ Entry Point
 Core Architecture
 - internal/domains: domain logic (execution, market, monitor, features, provider, risk, strategy)
   - internal/domains/featuresv2: the feature types on the feature contract (`sma`, `ema`, `rsi`,
-    `vwap`, `engulfing_candle`, and `returns` and `zscore`, which have no original), registered in
-    `FeatureTypes`; renamed into `internal/domains/features` when the originals retire
+    `vwap`, `engulfing_candle`, and `returns`, `zscore` and `corr`, which have no original),
+    registered in `FeatureTypes`; renamed into `internal/domains/features` when the originals retire
   - internal/domains/universe: universe types, registered in `Universes`; `rules` selects streams
     and pairs by filters, references and pairings
 - internal/engine: orchestration (backtesting, logging, full runtime)
@@ -24,7 +24,8 @@ Core Architecture
     per-stream lanes (provider, normalise, align), readiness joined with pipe.FanIn, and rolling
     aggregation; API `New` (the stream table, providers initialised by the engine), `Start`, `Next`
     (frames as `frame.View`s), `Close`, as built per `docs/plans/data-layer-v2`
-  - internal/engine/data/datatest: samples the BTCUSDT reference dataset for reference tests
+  - internal/engine/data/datatest: samples the reference dataset, per symbol and timeframe, for
+    reference tests
   - internal/engine/features: the feature engine — `Expand`, turning the composition root's specs
     (one per configured variant) and resolved universes into the feature graph; a typed result ring
     per composed ID and coordinate, one candle copy per stream that nodes read through
@@ -38,7 +39,8 @@ Core Architecture
   (`Universe`: a set of streams and pairs over the stream table — `Streams`, the table by pointer;
   `Index`, its streams' indices; `Pairs` — filled by a universe type, checked by `Validate`)
   - internal/protocol/frame: generic rings and buffers, and the read-only views pinned at a frame
-    that layers hand each other and consumers; `Buffer.LatestAny`, the one read without the value type
+    that layers hand each other and consumers; `Data` reads history, returning the bars it walked
+    beside the `Fresh` values; `Buffer.LatestAny`, the one read without the value type
   - internal/protocol/feature: the feature contract — `Feature` (what a factory configures: `ID`,
     `Lookback`, `Pair`, `Deps`, `Bind`) and `Bind[T]`, which takes a node's `Input[T]` handles from a
     `Binder` and returns the node, a function computing its value; `Feature.Validate` checks what
@@ -63,7 +65,9 @@ Design Rules
 - A value type is built by its constructor, `NewX`, returning the value with its `Validate` errors.
   Config parses the file; the composition root builds every block from it: value types
   (subscriptions) by their constructors, components by registry factories, validating the protocol
-  value a factory returns (`feature.Feature`, `Universe`)
+  value a factory returns (`feature.Feature`, `Universe`). It injects resolved instances as `_`
+  options (`config.DepPrefix`): the stream table into universe factories as `_streams`, and a feature
+  entry's resolved universe into its factory as `_universe`
 - `cmd` and `config` reach the core only through protocol and the registry; the core imports
   `config` only for the factory helpers
 - `internal/protocol` and its subpackages import nothing outside `internal/protocol`

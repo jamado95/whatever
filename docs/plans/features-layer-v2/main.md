@@ -114,7 +114,7 @@ Tiered. Stage docs live beside this one, produced iteratively:
 - `stage-6-engine.md` — *implemented.*
 - `stage-7-data-logger-v2.md` — *implemented.*
 - `stage-8-returns-zscore.md` — *implemented* (iteration 3).
-- `stage-9-corr.md` — *planned* (iteration 3).
+- `stage-9-corr.md` — *implemented* (iteration 3).
 - `stage-10-pair-export.md` — *to plan* (iteration 3).
 
 Ordering: 1 and 2 are independent; 3 depends on 1; 4 on 3; 5 on 2 and 3; 6 on 1, 3 and 5; 7 on 4
@@ -337,7 +337,7 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read into scrat
   for a config holding both, `data_logger` running without them; an unregistered type reported once;
   no allocation per `Step`.
 
-### Stage 9 — `corr`
+### Stage 9 — `corr` ✅ implemented
 
 - **Goal:** the first real pair feature, reading both ends' history, aligned or absent; the benchmark
   that gates iteration 2.
@@ -373,6 +373,13 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read into scrat
 ## Iteration 2 — parallel scheduler
 
 High-level only; gated on stage 9's benchmark.
+
+- **Gate:** `BenchmarkStepGraph` (stage 9), serial, on stage 7's machine. With each stream paired with
+  five references: 31 µs per frame at 10 streams (35 pairs), 0.40 ms at 100 (485) and 5.2 ms at 1000
+  (4,985). With every pair: 37 µs at 10 (45) and 3.2 ms at 100 (4,950). No allocation. At 1000
+  streams `corr` is about 55% of a frame, half of it reading `returns` through `Data`
+  ([features.md](../../discussions/features.md) § Open Questions). Whether the scheduler goes ahead
+  is decided at review.
 
 - Fixed worker pool; each stream's local subgraph one task, sharded statically; pair nodes queued
   once their counters reach zero, decremented mid-task by their producers.

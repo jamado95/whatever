@@ -107,14 +107,20 @@ Every stream has an ID, the name universes and strategies use:
 | `engulfing_candle` | none | `engulfing_candle` |
 | `returns` | `period`, required | `returns_1`; its value is an object, `{"simple": …, "log": …}` |
 | `zscore` | `period`, at least 2; reads `rsi` | `zscore_50-rsi_14`: one instance per `rsi` variant |
+| `corr` | `period`, at least 2; reads `returns`; a pair feature | `corr_100-returns_1`: one instance per `returns` variant |
 
 Two instances with the same ID are an error: they are configured identically. A type may appear in
 several entries, each with its own universe (`rsi` 14 on one, 21 on another); an ID configured
 twice, in one entry or across entries, is still an error.
 
 A type that reads another (`zscore` reads `rsi`) runs once per variant of it, its ID naming the
-variant after a `-`; the type read needs an enabled entry, or the config is an error. `returns` and
-`zscore` run on the feature engine only (`data_logger_v2`): `data_logger` skips them.
+variant after a `-`; the type read needs an enabled entry, or the config is an error. `returns`,
+`zscore` and `corr` run on the feature engine only (`data_logger_v2`): `data_logger` skips them.
+
+`corr` correlates the log returns of a pair's two streams over their last `period` bars. Its
+universe's pairs must share a bar timeframe: a 5m stream paired with a 1h one is an error, while a
+rolling 1h paired with a direct 1h is fine. It has no value while either stream's last `period` bars
+have a gap.
 
 ## Universes
 
@@ -152,7 +158,7 @@ an empty list or value is an error.
 
 **Binding.** `universe` on a feature entry runs it on the universe's streams; without one, a
 single-stream feature runs on every stream. A pair feature runs on the universe's pairs, so it must
-name a universe that has pairs; none is registered yet. A feature's dependencies run on every
+name a universe that has pairs, as `corr` does. A feature's dependencies run on every
 stream it runs on, both ends of a pair included, beyond their own universe. A universe a feature
 uses must select at least one stream.
 
@@ -271,12 +277,13 @@ Any other key is the strategy's own option. No strategy is registered in the def
 | A subscription naming an unknown provider | `subscriptions[1] (BTCUSDT:1d:ghost) references provider "ghost", which was not instantiated (disabled or missing)` |
 | An unregistered feature type | `feature "macd" not registered` |
 | A misspelt feature option | `feature "rsi" variant 0: json: unknown field "periodd"` |
+| `corr` pairing different timeframes | `feature "corr" variant 0: pairs must share a bar length, but 2 of 3 do not; the first: BTCUSDT:1h:btc_1h (1h) and BTCUSDT:5m:btc_5m (5m)` |
 | Two identical variants | `engine "data_logger_v2": features: rsi_14 is configured twice` |
 | `fixed` pacing without an interval | `engine "data_logger_v2": ticker: 'interval' is required and must be positive when type is "fixed"` |
 | `derive` on `data_logger` | `engine "data_logger": data_logger: subscription "BTCUSDT:5m:btc_5m": derived subscriptions are not supported` |
 
-Until the original features retire, an unregistered feature type and a bad feature option are
-reported twice, once per feature registry.
+Until the original features retire, a bad option on a type in both feature registries is reported
+twice, once per registry.
 
 Two mistakes pass `make validate` and fail when the run starts:
 
