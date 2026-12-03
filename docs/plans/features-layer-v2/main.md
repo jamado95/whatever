@@ -114,7 +114,7 @@ Tiered. Stage docs live beside this one, produced iteratively:
 - `stage-6-engine.md` — *implemented.*
 - `stage-7-data-logger-v2.md` — *implemented.*
 - `stage-8-returns-zscore.md` — *implemented* (iteration 3).
-- `stage-9-corr.md` — *to plan* (iteration 3).
+- `stage-9-corr.md` — *planned* (iteration 3).
 - `stage-10-pair-export.md` — *to plan* (iteration 3).
 
 Ordering: 1 and 2 are independent; 3 depends on 1; 4 on 3; 5 on 2 and 3; 6 on 1, 3 and 5; 7 on 4
@@ -291,7 +291,7 @@ workload.
 alone, their results exported, pair results included.
 
 ```
-returns_1 ─▶ corr_100-returns_1          (pair: both ends' Log, aligned by bar)
+returns_1 ─▶ corr_100-returns_1          (pair: both ends' Log, aligned or absent)
 rsi_14    ─▶ zscore_50-rsi_14            (dependency history read into scratch)
 ```
 
@@ -309,8 +309,12 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read into scrat
   options as `_universe` (`config.Dep`); `corr`'s factory rejects a universe pairing streams of
   different bar lengths, naming the pair, so `--validate-only` reports it per variant. A pair reading
   only its ends' latest values is unaffected.
-- **Pair history reads align by bar.** A bar where either end is not `Fresh` is dropped from both.
-  `Data` skips each ring's gaps on its own, which would misalign the ends.
+- **Pair history reads are aligned or absent.** `Data` also returns the bars it walked; its values
+  are unchanged. A pair feature computes only when both ends read `p` values in `p` bars, which are
+  then the same bars; otherwise its result is `Gap`, for up to `p` bars after a gap on either end.
+  `Data` keeps skipping gaps, as closed markets are `Gap` bars without a session calendar. Pairs of
+  session-bound streams are left open ([features.md](../../discussions/features.md)
+  § Open Questions).
 - **Dependency results keep no copy.** `zscore` and `corr` read into scratch allocated at `Bind`;
   stage 9's benchmark tells whether copies pay off ([features.md](../../discussions/features.md)
   § Open Questions).
@@ -335,18 +339,20 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read into scrat
 
 ### Stage 9 — `corr`
 
-- **Goal:** the first real pair feature, reading both ends' history aligned by bar; the benchmark
+- **Goal:** the first real pair feature, reading both ends' history, aligned or absent; the benchmark
   that gates iteration 2.
-- **Touches:** `internal/protocol/frame` — a history read keeping each bar's state;
-  `internal/protocol/feature` — the aligned pair read; `cmd` (`addFeatureV2` injects `_universe`);
-  `internal/domains/featuresv2` — `corr` (`Pair`, `Deps: returns`, Pearson over `Log`, the bar-length
-  check in its factory); `BenchmarkStep` with `returns`, `zscore` and `corr`; tests;
+- **Touches:** `internal/protocol/frame` — `Data` returns the bars it walked, and its callers;
+  `internal/protocol/feature` — `Input.Data` likewise; `cmd` (`addFeatureV2` injects
+  `_universe`); `internal/domains/featuresv2` — `corr` (`Pair`, `Deps: returns`, Pearson over `Log`,
+  the bar-length check in its factory); `internal/engine/data/datatest` — `ReferenceOf`, a second
+  symbol; `BenchmarkStepGraph` with `returns`, `zscore` and `corr`, and a CPU profile of it; tests;
   `docs/Commands.md`; `configs/README.md`.
-- **Acceptance:** `corr` equals a brute-force Pearson over the same bars, gaps on either end dropped,
-  over reference, explicit and `*` universes; one instance per `returns` variant
-  (`corr_100-returns_1`); a universe pairing different bar lengths fails `corr`'s factory, naming the
-  pair, and `--validate-only` reports it; pair results computed but not exported; the benchmark
-  checked in, with no allocation per frame.
+- Plan: `stage-9-corr.md`.
+- **Acceptance:** `corr` equals a brute-force Pearson over the same bars, and is absent while either
+  end's window has a gap, over BTCUSDT and ETHUSDT pairs of same-kind and mixed-kind streams; one
+  instance per `returns` variant (`corr_100-returns_1`); a universe pairing different bar lengths
+  fails `corr`'s factory, naming the pair, and `--validate-only` reports it; pair results computed
+  but not exported; the benchmark checked in, with no allocation per frame.
 
 ### Stage 10 — pair export
 
@@ -403,8 +409,9 @@ High-level only.
 Iteration 3:
 
 - [features.md](../../discussions/features.md): the new types under § Implementations; the
-  bar-length rule and aligned pair reads under § Decisions (recorded at planning); the dependency-copy
-  question resolved (stage 9); WIP and Solution per stage.
+  bar-length rule and aligned-or-absent pair reads under § Decisions, and results over windows with
+  gaps under § Open Questions (recorded at planning); the dependency-copy question resolved
+  (stage 9); WIP and Solution per stage.
 - [data-layer-v2.md](../../discussions/data-layer-v2.md): § Open Questions, *Exporter*, resolved or
   narrowed by stage 10.
 - `docs/Commands.md`: the extended benchmark (stage 9); the data layer v2 run's config (stage 10).
@@ -454,11 +461,15 @@ Iteration 3:
 
 - `zscore`'s deviation, population or sample, and its value at zero deviation — resolved in stage 8:
   the population deviation; false (`Gap`) at zero deviation; `period` at least 2.
-- `corr`'s least number of aligned bars, and its value at zero variance (stage 9).
+- `corr`'s least number of aligned bars, and its value at zero variance — resolved in stage 9: both
+  ends read `period` values in `period` bars, as `zscore` needs `period` results; false (`Gap`)
+  otherwise, and when either end is constant; `period` at least 2.
 - `corr`'s factory without `_universe` — resolved at planning: it skips the check. Pairs exist only
   through universes: a pair feature without one is `Expand`'s error, and a spec on a universe that
   failed to resolve is dropped, its error already reported.
-- The benchmark's pair counts: `*` over N streams is N(N−1)/2 pairs, about 500,000 at 1000 (stage 9).
+- The benchmark's pair counts: `*` over N streams is N(N−1)/2 pairs, about 500,000 at 1000 — resolved
+  in stage 9: `BenchmarkStepGraph` pairs each stream with five references at 10, 100 and 1000 streams,
+  and runs `*` at 10 and 100.
 - The pair record's shape, and whether every record carries its stream ID
   ([data-layer-v2.md](../../discussions/data-layer-v2.md) § Open Questions, *Exporter*) (stage 10).
 - Where a struct value type lives for strategies stays open

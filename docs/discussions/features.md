@@ -135,9 +135,10 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
   on both of its streams.
 - **A pair feature reading history needs its ends at one bar length** (`Period × Window`), checked by
   its factory over the entry's resolved universe, which the composition root injects as `_universe`;
-  `--validate-only` reports the pair. Its history reads align by bar, dropping a bar where either end
-  is not `Fresh`. A pair reading only its ends' latest values is unconstrained. Agreed
-  2026-12-02, planned in iteration 3.
+  `--validate-only` reports the pair. It computes only over exactly aligned bars: `Data` also
+  returns the bars it walked, and when both ends read `p` values in `p` bars those are the same bars;
+  otherwise its result is `Gap`. A pair reading only its ends' latest values is unconstrained. Agreed
+  2026-12-02, aligned reads 2026-12-03, planned in iteration 3.
 - **Edges are same-column reads.** Reads of the past — a dependency's or a feature's own — set
   depth, not order.
 - **One lookback for every stream.** `data.New` keeps the longest `Lookback` across all features, which
@@ -539,6 +540,14 @@ bound up with the strategy input contract ([[strategy-layer]]).
   become `Last`-only. To assess then: whether copies pay off for dependents reading only the current
   value, and whether any node needs an input's state or age (`Late` recomputes, a relaxed firing
   rule), which only `Latest` gives.
+- **Results over windows with gaps.** A pair feature has no value while either end's window holds a
+  gap, up to `p` bars after it, and a stream that started later gives none until it has `p` bars.
+  Without a session calendar, closed markets are `Gap` bars ([[data-layer-v2]] § Decisions), so a
+  pair of session-bound streams would have no value across every close. A single stream's `Data`
+  skips gaps and bridges closures shorter than its ring's spare bars. Alternatives: pair reads that
+  drop a bar where either end is not `Fresh`; compute over the bars both ends have, with a state of
+  its own (`Stale`) beside `Fresh`; a session calendar keeping closures out of the bars. Pending a
+  pair of session-bound streams.
 - **Pair features over pair features** (a z-score of a spread) — a node reading a pair result;
   iteration 1 allows single-stream dependencies only, and `Expand` rejects a pair dependency type
   until then (stage 5). Supporting it touches the binder, `newGraph`'s dependency check and the
