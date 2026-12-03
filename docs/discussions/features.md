@@ -546,6 +546,15 @@ bound up with the strategy input contract ([[strategy-layer]]).
   would then need `Last` to report the bars its prefix covers. Still to weigh: copies against
   iteration 2's parallel reads, and whether any node needs an input's state or age (`Late`
   recomputes, a relaxed firing rule), which only `Latest` gives.
+  Measured on throwaway prototypes, not kept (`BenchmarkStepGraph` medians against the current
+  read, 2026-12-03):
+  - Per-stream copies, refilled at the dependents' longest lookback and serving `Data` with the
+    same values and bar count: −18% to −23% with five references per stream, −21% at 10 streams
+    and −38% at 100 with every pair. `BenchmarkStep`, without dependencies, +1.4% to +2.2%. At
+    1000 streams the `returns` refills are about 10% of a frame and `corr`'s maths 37%. A
+    dependency with one reader per stream (`rsi` for `zscore`) gains nothing.
+  - `Data` returning pointers to the slots' values instead of the values: within noise, −3% to +1%.
+    The cost is the walk (slot arithmetic, column and state checks per bar), not the copy.
 - **Results over windows with gaps.** A pair feature has no value while either end's window holds a
   gap, up to `p` bars after it, and a stream that started later gives none until it has `p` bars.
   Without a session calendar, closed markets are `Gap` bars ([[data-layer-v2]] § Decisions), so a
