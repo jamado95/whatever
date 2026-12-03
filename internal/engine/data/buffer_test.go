@@ -272,7 +272,7 @@ func TestFrameBufferConcurrency(t *testing.T) {
 	for col := range pub {
 		v := f.buf.view(col, true)
 		c, state, _ := v.Latest(s)
-		dst = v.Data(s, 20, dst)
+		dst, _ = v.Data(s, 20, dst)
 
 		newest, wantLen, wantState := col, int(min(col+1, 20)), frame.Fresh
 		if col == last {
@@ -326,7 +326,7 @@ func TestFrameBufferStartup(t *testing.T) {
 		if c, state, _ := v.Latest(s); state != frame.Fresh || c != candle(s, col) {
 			t.Fatalf("col %d: Leg = %+v %d", col, c, state)
 		}
-		dst = v.Data(s, 20, dst)
+		dst, _ = v.Data(s, 20, dst)
 		if want := int(min(col-first+1, 20)); len(dst) != want || dst[len(dst)-1] != candle(s, col-int64(want)+1) {
 			t.Fatalf("col %d: candles %v, want %d down to %d", col, dst, want, col-int64(want)+1)
 		}
@@ -421,7 +421,7 @@ func TestFrameBufferModel(t *testing.T) {
 			}
 			for _, nb := range []int{1, lookback, 2 * lookback} {
 				want := wbars[:min(nb, len(wbars))]
-				if got := view.Data(i, nb, nil); !slices.Equal(got, want) {
+				if got, _ := view.Data(i, nb, nil); !slices.Equal(got, want) {
 					t.Fatalf("%s at %d: Candles(%d) = %d bars, want %d", s.Sub.ID(), v, nb, len(got), len(want))
 				}
 			}

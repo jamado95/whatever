@@ -115,7 +115,7 @@ func (p *ported) compare(t *testing.T, v frame.View[proto.Candle]) {
 			continue
 		}
 
-		p.history = v.Data(s, p.chain.Lookback(), p.history)
+		p.history, _ = v.Data(s, p.chain.Lookback(), p.history)
 		snap := p.chain.Evaluate(stream.Sub, p.history)
 		want := snap.Data()
 		for i, id := range p.ids {

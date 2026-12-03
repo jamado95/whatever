@@ -116,7 +116,8 @@ func TestNodeAllocations(t *testing.T) {
 		}, frame.Fresh)
 	}
 	cv := frame.NewView(cols-1, 300_000, frame.Current, true, buf)
-	history := [][]proto.Candle{cv.Data(0, cols, nil)} // the engine's copy, as deep as the stream's reads
+	copied, _ := cv.Data(0, cols, nil) // the engine's copy, as deep as the stream's reads
+	history := [][]proto.Candle{copied}
 
 	for _, f := range []feature.Feature{
 		create(t, SMAID, map[string]any{"period": 3}),
@@ -161,7 +162,8 @@ func bindOver[T any](t *testing.T, f feature.Feature, closes []float64) func() (
 		buf.Ring(0).Put(col, proto.Candle{Open: c, High: c, Low: c, Close: c}, frame.Fresh)
 	}
 	cv := frame.NewView(n-1, 300_000, frame.Current, true, buf)
-	history := [][]proto.Candle{cv.Data(0, int(n), nil)}
+	copied, _ := cv.Data(0, int(n), nil)
+	history := [][]proto.Candle{copied}
 
 	b := feature.NewBinder([2]int{0, -1}, &cv, history, nil)
 	node := f.Bind.(feature.Bind[T])(b)

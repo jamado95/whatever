@@ -551,7 +551,7 @@ func TestDataPipelineSkew(t *testing.T) {
 		got := nextAll(t, dp, func(v frame.View[proto.Candle]) {
 			for s := range st.All {
 				v.Latest(s)
-				dst = v.Data(s, 20, dst)
+				dst, _ = v.Data(s, 20, dst)
 			}
 		})
 		if want := model(dp.buf, cols); !slices.Equal(got, want) {

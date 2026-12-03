@@ -125,8 +125,8 @@ func TestStepLegs(t *testing.T) {
 			if got, want := latest(lastAt, eth5m), (read{closeAt(eth5m, 7), frame.Ended, 5}); got != want {
 				t.Errorf("eth5m last past its end = %+v, want %+v", got, want)
 			}
-			if got, want := lastAt.Data(eth5m, 2, nil), []float64{closeAt(eth5m, 7)}; !slices.Equal(got, want) {
-				t.Errorf("eth5m last history past its end = %v, want %v", got, want)
+			if got, _ := lastAt.Data(eth5m, 2, nil); !slices.Equal(got, []float64{closeAt(eth5m, 7)}) {
+				t.Errorf("eth5m last history past its end = %v, want [%v]", got, closeAt(eth5m, 7))
 			}
 		}
 

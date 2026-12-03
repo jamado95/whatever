@@ -37,8 +37,9 @@ func TestFeaturesView(t *testing.T) {
 		if v, s, _ := got.Latest(i); v != val(i, 3) || s != frame.Fresh {
 			t.Errorf("stream %d latest = %v %d, want %v Fresh", i, v, s, val(i, 3))
 		}
-		if d, want := got.Data(i, 4, nil), frame.Pin(cv, results).Data(i, 4, nil); !slices.Equal(d, want) {
-			t.Errorf("stream %d data = %v, want %v", i, d, want)
+		d, walked := got.Data(i, 4, nil)
+		if want, bars := frame.Pin(cv, results).Data(i, 4, nil); !slices.Equal(d, want) || walked != bars {
+			t.Errorf("stream %d data = %v in %d bars, want %v in %d", i, d, walked, want, bars)
 		}
 	}
 

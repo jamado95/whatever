@@ -260,7 +260,7 @@ func TestColumnSkip(t *testing.T) {
 		t.Errorf("Latest past the end = %v %d %d, want %v Ended 5", v, s, age, closeAt(0, 1))
 	}
 	want := []float64{closeAt(0, 1), closeAt(0, 0)}
-	if got := r.view.Data(0, 4, nil); !slices.Equal(got, want) {
+	if got, _ := r.view.Data(0, 4, nil); !slices.Equal(got, want) {
 		t.Errorf("Data past the end = %v, want %v", got, want)
 	}
 }

@@ -46,7 +46,7 @@ func returnsReference(p int) reference {
 	return reference{id, func(t *testing.T, v frame.View[proto.Candle], fv feature.FeaturesView, s int) (
 		any, frame.State, any, bool, bool) {
 		got, state, _ := mustView[featv2.Returns](t, fv, id).Latest(s)
-		closes = v.Data(s, p+1, closes)
+		closes, _ = v.Data(s, p+1, closes)
 		var want featv2.Returns
 		ok := len(closes) == p+1 && closes[0].Close > 0 && closes[p].Close > 0
 		if ok {

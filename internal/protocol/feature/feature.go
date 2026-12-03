@@ -104,8 +104,8 @@ type Input[T any] struct {
 func (in Input[T]) Latest() (T, frame.State, int) { return in.v.Latest(in.i) }
 
 // Data appends up to n Fresh values to dst[:0], newest first, one bar per step back from the ring's
-// latest update at or before the frame.
-func (in Input[T]) Data(n int, dst []T) []T { return in.v.Data(in.i, n, dst) }
+// latest update at or before the frame, and returns them with the bars walked (frame.Ring.Data).
+func (in Input[T]) Data(n int, dst []T) ([]T, int) { return in.v.Data(in.i, n, dst) }
 
 /*
 Last returns up to n Fresh values, newest first: the first n of the engine's copy of a candle input,

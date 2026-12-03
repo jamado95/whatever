@@ -37,14 +37,15 @@ func reads[T any](t *testing.T, name string, in Input[T], value func(T) float64,
 		t.Errorf("%s at %d: Latest = %v %d %d, want %v Fresh 0", name, col, value(x), s, age, val(i, col))
 	}
 	var got, want []float64
-	for _, x := range in.Data(10, nil) {
+	xs, walked := in.Data(10, nil)
+	for _, x := range xs {
 		got = append(got, value(x))
 	}
 	for c := col; c >= 0; c-- {
 		want = append(want, val(i, c))
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("%s at %d: Data = %v, want %v", name, col, got, want)
+	if !slices.Equal(got, want) || walked != len(want) {
+		t.Errorf("%s at %d: Data = %v in %d bars, want %v in %d", name, col, got, walked, want, len(want))
 	}
 }
 
@@ -99,7 +100,7 @@ func TestBindInputs(t *testing.T) {
 		cv = frame.NewView(col, 300_000, frame.Current, true, candles)
 		rv = frame.Pin(cv, results)
 		for i := range history { // the engine's refill
-			history[i] = cv.Data(i, 10, history[i])
+			history[i], _ = cv.Data(i, 10, history[i])
 		}
 		reads(t, "Candles", c, closeOf, 1, col)
 		reads(t, "Dep", d, self, 1, col)
@@ -113,6 +114,34 @@ func TestBindInputs(t *testing.T) {
 		if d.Last(10) != nil || da.Last(10) != nil || db.Last(10) != nil {
 			t.Errorf("at %d: Last on a dependency input is not nil", col)
 		}
+	}
+}
+
+/*
+TestPairDataBars covers what a pair feature reading history relies on: with a gap on one end, the two
+reads return as many values, and only the bars walked tell that they do not line up.
+*/
+func TestPairDataBars(t *testing.T) {
+	candles, results := buffers()
+	for col := int64(4); col <= 6; col++ {
+		results.Ring(0).Put(col, val(0, col), frame.Fresh)
+		state := frame.Fresh
+		if col == 5 {
+			state = frame.Gap
+		}
+		results.Ring(2).Put(col, val(2, col), state)
+	}
+	cv := frame.NewView(6, 300_000, frame.Current, true, candles)
+	rv := frame.Pin(cv, results)
+	a, b := PairDep[float64](NewBinder([2]int{0, 2}, &cv, nil, map[string]any{"rsi": &rv}), "rsi")
+
+	xa, na := a.Data(3, nil)
+	xb, nb := b.Data(3, nil)
+	if want := []float64{val(0, 6), val(0, 5), val(0, 4)}; !slices.Equal(xa, want) || na != 3 {
+		t.Errorf("first end: Data = %v in %d bars, want %v in 3", xa, na, want)
+	}
+	if want := []float64{val(2, 6), val(2, 4), val(2, 3)}; !slices.Equal(xb, want) || nb != 4 {
+		t.Errorf("second end: Data = %v in %d bars, want %v in 4", xb, nb, want)
 	}
 }
 
@@ -206,7 +235,8 @@ func TestInputAllocations(t *testing.T) {
 	candles, results := buffers()
 	cv := frame.NewView(3, 300_000, frame.Current, true, candles)
 	rv := frame.Pin(cv, results)
-	history := [][]proto.Candle{nil, cv.Data(1, 4, nil), nil}
+	copied, _ := cv.Data(1, 4, nil)
+	history := [][]proto.Candle{nil, copied, nil}
 	b := NewBinder([2]int{1, -1}, &cv, history, map[string]any{"rsi": &rv})
 	c := Candles(b)
 	d := Dep[float64](b, "rsi")
@@ -214,10 +244,10 @@ func TestInputAllocations(t *testing.T) {
 	cdst := make([]proto.Candle, 0, 4)
 	ddst := make([]float64, 0, 4)
 	allocs := testing.AllocsPerRun(100, func() {
-		cdst = c.Data(4, cdst)
+		cdst, _ = c.Data(4, cdst)
 		c.Last(4)
 		c.Latest()
-		ddst = d.Data(4, ddst)
+		ddst, _ = d.Data(4, ddst)
 		d.Latest()
 	})
 	if allocs != 0 {

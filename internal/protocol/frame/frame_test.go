@@ -233,27 +233,28 @@ func TestRingLatest(t *testing.T) {
 }
 
 /*
-TestRingData covers history reads: newest first, one bar per step on direct, coarse and rolling
-shapes, Gap and Ended skipped, bounded by the ring's bars and its first column, and empty rings.
+TestRingData covers history reads and the bars they walk: newest first, one bar per step on direct,
+coarse and rolling shapes, Gap and Ended skipped but walked, bounded by n, the ring's bars and its
+first column, and empty rings.
 */
 func TestRingData(t *testing.T) {
-	expect := func(t *testing.T, r *Ring[float64], col int64, n int, want []float64) {
+	expect := func(t *testing.T, r *Ring[float64], col int64, n int, want []float64, walked int) {
 		t.Helper()
-		if got := r.Data(col, n, nil); !slices.Equal(got, want) {
-			t.Errorf("Data(%d, %d) = %v, want %v", col, n, got, want)
+		if got, bars := r.Data(col, n, nil); !slices.Equal(got, want) || bars != walked {
+			t.Errorf("Data(%d, %d) = %v in %d bars, want %v in %d", col, n, got, bars, want, walked)
 		}
 	}
 
 	t.Run("newest first, one value per update", func(t *testing.T) {
 		r := newRing(8, 1, 1, 8)
 		fresh(r, 0, 1, 2, 3, 4, 5)
-		expect(t, r, 5, 3, vals(5, 4, 3))
+		expect(t, r, 5, 3, vals(5, 4, 3), 3)
 	})
 
 	t.Run("a coarse ring steps its period", func(t *testing.T) {
 		r := newRing(3, 12, 1, 3)
 		fresh(r, 0, 12, 24)
-		expect(t, r, 30, 3, vals(24, 12, 0))
+		expect(t, r, 30, 3, vals(24, 12, 0), 3)
 	})
 
 	t.Run("a rolling ring steps one bar of window updates", func(t *testing.T) {
@@ -261,23 +262,40 @@ func TestRingData(t *testing.T) {
 		for col := int64(0); col < 12; col++ {
 			fresh(r, col)
 		}
-		expect(t, r, 11, 3, vals(11, 7, 3))
+		expect(t, r, 11, 3, vals(11, 7, 3), 3)
 	})
 
-	t.Run("Gap and Ended are skipped", func(t *testing.T) {
+	t.Run("Gap and Ended are skipped but walked", func(t *testing.T) {
 		r := newRing(8, 1, 1, 8)
 		fresh(r, 0, 1)
 		r.Put(2, 0, Gap)
 		fresh(r, 3)
 		r.Put(4, 0, Ended)
-		expect(t, r, 4, 8, vals(3, 1, 0))
+		expect(t, r, 4, 8, vals(3, 1, 0), 5)
+	})
+
+	t.Run("n values stop the walk, past a gap", func(t *testing.T) {
+		r := newRing(8, 1, 1, 8)
+		fresh(r, 0, 1, 2, 3)
+		r.Put(4, 0, Gap)
+		fresh(r, 5)
+		expect(t, r, 5, 2, vals(5, 3), 3)
+	})
+
+	t.Run("a rolling ring walks bars, not slots", func(t *testing.T) {
+		r := newRing(36, 1, 12, 3)
+		for col := int64(0); col < 36; col++ {
+			fresh(r, col)
+		}
+		r.Put(23, 0, Gap)
+		expect(t, r, 35, 3, vals(35, 11), 3)
 	})
 
 	t.Run("after the end, the history before it", func(t *testing.T) {
 		r := newRing(8, 1, 1, 8)
 		fresh(r, 0, 1, 2, 3, 4)
 		r.Put(5, 0, Ended)
-		expect(t, r, 8, 10, vals(4, 3, 2, 1, 0))
+		expect(t, r, 8, 10, vals(4, 3, 2, 1, 0), 6)
 	})
 
 	t.Run("across the slot index wrap, never past the bars", func(t *testing.T) {
@@ -286,7 +304,7 @@ func TestRingData(t *testing.T) {
 			fresh(r, col)
 		}
 		// at 7: slots 1, 0, then 5, 4
-		expect(t, r, 7, 10, vals(7, 6, 5, 4))
+		expect(t, r, 7, 10, vals(7, 6, 5, 4), 4)
 	})
 
 	t.Run("a rolling ring across the slot index wrap", func(t *testing.T) {
@@ -295,27 +313,27 @@ func TestRingData(t *testing.T) {
 			fresh(r, col)
 		}
 		// at 17: slots 5, 1, then 9
-		expect(t, r, 17, 3, vals(17, 13, 9))
+		expect(t, r, 17, 3, vals(17, 13, 9), 3)
 	})
 
 	t.Run("a coarse ring across the slot index wrap", func(t *testing.T) {
 		r := newRing(4, 12, 1, 3)
 		fresh(r, 0, 12, 24, 36, 48, 60)
 		// at 65: slots 1, 0, then 3
-		expect(t, r, 65, 3, vals(60, 48, 36))
+		expect(t, r, 65, 3, vals(60, 48, 36), 3)
 	})
 
 	t.Run("a ring filled from its first column reads nothing below it", func(t *testing.T) {
 		r := newRing(4, 1, 1, 4)
 		r.Start(100)
 		fresh(r, 100, 101, 102, 103) // wraps onto the slots of 96 … 99
-		expect(t, r, 98, 10, nil)
+		expect(t, r, 98, 10, nil, 0)
 	})
 
 	t.Run("at most the ring's bars", func(t *testing.T) {
 		r := newRing(4, 1, 1, 2)
 		fresh(r, 0, 1, 2, 3)
-		expect(t, r, 3, 10, vals(3, 2))
+		expect(t, r, 3, 10, vals(3, 2), 2)
 	})
 
 	t.Run("nothing below the first column is read", func(t *testing.T) {
@@ -324,24 +342,24 @@ func TestRingData(t *testing.T) {
 		fresh(r, first-2, first-1)
 		r.Start(first)
 		fresh(r, first, first+1, first+2, first+3)
-		expect(t, r, first+3, 10, vals(first+3, first+2, first+1, first))
-		expect(t, r, first-1, 10, nil)
+		expect(t, r, first+3, 10, vals(first+3, first+2, first+1, first), 4)
+		expect(t, r, first-1, 10, nil, 0)
 	})
 
 	t.Run("an overwritten bar stops the walk", func(t *testing.T) {
 		r := newRing(4, 1, 1, 8) // fewer slots than bars
 		fresh(r, 0, 1, 2, 3, 4, 5)
-		expect(t, r, 5, 8, vals(5, 4, 3, 2))
+		expect(t, r, 5, 8, vals(5, 4, 3, 2), 4)
 	})
 
 	t.Run("n of zero reads nothing", func(t *testing.T) {
 		r := newRing(8, 1, 1, 8)
 		fresh(r, 0)
-		expect(t, r, 0, 0, nil)
+		expect(t, r, 0, 0, nil, 0)
 	})
 
 	t.Run("an empty ring reads nothing", func(t *testing.T) {
-		expect(t, newRing(0, 0, 0, 0), 5, 10, nil)
+		expect(t, newRing(0, 0, 0, 0), 5, 10, nil, 0)
 	})
 }
 
@@ -357,9 +375,9 @@ func TestRingAllocations(t *testing.T) {
 	fdst := make([]float64, 0, 20)
 	cdst := make([]proto.Candle, 0, 20)
 	allocs := testing.AllocsPerRun(100, func() {
-		fdst = floats.Data(31, 20, fdst)
+		fdst, _ = floats.Data(31, 20, fdst)
 		floats.Latest(31)
-		cdst = candles.Data(31, 20, cdst)
+		cdst, _ = candles.Data(31, 20, cdst)
 		candles.Latest(31)
 	})
 	if allocs != 0 {
@@ -414,7 +432,7 @@ func TestView(t *testing.T) {
 	}
 
 	// pinned at column 2: column 3 is not read
-	if got := v.Data(0, 10, nil); !slices.Equal(got, vals(2, 1, 0)) {
+	if got, _ := v.Data(0, 10, nil); !slices.Equal(got, vals(2, 1, 0)) {
 		t.Errorf("Data = %v, want %v", got, vals(2, 1, 0))
 	}
 	if x, s, age := v.Latest(0); x != val(2) || s != Fresh || age != 0 {

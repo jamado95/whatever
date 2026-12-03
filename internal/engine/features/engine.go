@@ -137,7 +137,7 @@ newest candles. Elsewhere no node fires, and a copy keeps its last frame's candl
 func refill(history [][]proto.Candle, depth []int, legs []frame.State, v frame.View[proto.Candle]) {
 	for s, d := range depth {
 		if d > 0 && legs[s] == frame.Fresh {
-			history[s] = v.Data(s, d, history[s])
+			history[s], _ = v.Data(s, d, history[s])
 		}
 	}
 }

@@ -50,7 +50,7 @@ func newZScore(opts map[string]any) (feature.Feature, error) {
 			in := feature.Dep[float64](b, RSIID)
 			scratch := make([]float64, 0, p)
 			return func() (float64, bool) {
-				xs := in.Data(p, scratch)
+				xs, _ := in.Data(p, scratch)
 				if len(xs) < p {
 					return 0, false
 				}

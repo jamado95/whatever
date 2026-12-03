@@ -130,22 +130,23 @@ func (r *Ring[T]) Latest(col int64) (v T, s State, age int) {
 }
 
 /*
-Data appends up to n Fresh values to dst[:0], newest first, one bar (window slots) per step back
-from the latest update at or before col. Gap and Ended slots are skipped. The walk covers at most the
-ring's bars and stops below the first column or at a slot holding another column: a bar overwritten.
-It steps the slot index rather than computing it per slot.
+Data appends up to n Fresh values to dst[:0], newest first, one bar (window slots) per step back from
+the latest update at or before col, and returns them with the bars walked to collect them. Gap and
+Ended slots are skipped but walked, so walked equals len(values) only when no bar was skipped. The walk
+covers at most the ring's bars and stops below the first column or at a slot holding another column:
+a bar overwritten. It steps the slot index rather than computing it per slot.
 */
-func (r *Ring[T]) Data(col int64, n int, dst []T) []T {
+func (r *Ring[T]) Data(col int64, n int, dst []T) (values []T, walked int) {
 	dst = dst[:0]
 	sl := r.latest(col)
 	if sl == nil || n <= 0 {
-		return dst
+		return dst, 0
 	}
 
 	first, size := r.first.Load(), int64(len(r.slots))
 	step, back := r.period*r.window, r.window%size
 	j := (sl.Col / r.period) % size
-	for i, c := int64(0), sl.Col; i < r.bars && len(dst) < n && c >= first; i, c = i+1, c-step {
+	for c := sl.Col; int64(walked) < r.bars && len(dst) < n && c >= first; c -= step {
 		s := &r.slots[j]
 		if s.Col != c {
 			break
@@ -153,11 +154,12 @@ func (r *Ring[T]) Data(col int64, n int, dst []T) []T {
 		if s.State == Fresh {
 			dst = append(dst, s.Val)
 		}
+		walked++
 		if j -= back; j < 0 {
 			j += size
 		}
 	}
-	return dst
+	return dst, walked
 }
 
 /*
@@ -235,8 +237,8 @@ func Pin[T, U any](v View[U], buf *Buffer[T]) View[T] {
 }
 
 // Data appends up to n of entry i's Fresh values to dst[:0], newest first, one bar per step back
-// from its latest update at or before the view's column.
-func (v View[T]) Data(i, n int, dst []T) []T {
+// from its latest update at or before the view's column, and returns them with the bars walked.
+func (v View[T]) Data(i, n int, dst []T) ([]T, int) {
 	return v.buf.rings[i].Data(v.col, n, dst)
 }
 

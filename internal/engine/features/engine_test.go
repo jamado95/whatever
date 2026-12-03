@@ -152,11 +152,11 @@ func TestEngineHistory(t *testing.T) {
 
 	view := mustView[float64](t, r.pin(36), "last")
 	want := []float64{closeAt(direct1h, 36), closeAt(direct1h, 12)} // the gap at 24 skipped
-	if got := view.Data(direct1h, 3, nil); !slices.Equal(got, want) {
+	if got, _ := view.Data(direct1h, 3, nil); !slices.Equal(got, want) {
 		t.Errorf("direct: Data = %v, want %v", got, want)
 	}
 	want = []float64{closeAt(rolling1h, 36), closeAt(rolling1h, 24), closeAt(rolling1h, 12)}
-	if got := view.Data(rolling1h, 3, nil); !slices.Equal(got, want) {
+	if got, _ := view.Data(rolling1h, 3, nil); !slices.Equal(got, want) {
 		t.Errorf("rolling: Data = %v, want %v", got, want)
 	}
 }
@@ -210,11 +210,11 @@ func TestEnginePairs(t *testing.T) {
 
 	gap := func(col int64, end int) float64 { return closeAt(end, col) - closeAt(rolling1h, col) }
 	spreads := mustPairView[float64](t, v, "spread")
-	if got, want := spreads.Data(c, 2, nil), []float64{gap(24, direct1h), gap(12, direct1h)}; !slices.Equal(got, want) {
-		t.Errorf("coarse pair: Data = %v, want %v", got, want)
+	if got, _ := spreads.Data(c, 2, nil); !slices.Equal(got, []float64{gap(24, direct1h), gap(12, direct1h)}) {
+		t.Errorf("coarse pair: Data = %v, want %v", got, []float64{gap(24, direct1h), gap(12, direct1h)})
 	}
-	if got, want := spreads.Data(f, 2, nil), []float64{gap(24, eth5m), gap(12, eth5m)}; !slices.Equal(got, want) {
-		t.Errorf("fine pair: Data = %v, want %v", got, want)
+	if got, _ := spreads.Data(f, 2, nil); !slices.Equal(got, []float64{gap(24, eth5m), gap(12, eth5m)}) {
+		t.Errorf("fine pair: Data = %v, want %v", got, []float64{gap(24, eth5m), gap(12, eth5m)})
 	}
 	if x, s, _ := mustPairView[float64](t, v, "pdiff-last").Latest(c); x != gap(24, direct1h) || s != frame.Fresh {
 		t.Errorf("pdiff = %v %d, want %v Fresh", x, s, gap(24, direct1h))
@@ -316,7 +316,7 @@ func TestEngineCopies(t *testing.T) {
 				continue
 			}
 
-			candles := data.Data(s, 3, nil)
+			candles, _ := data.Data(s, 3, nil)
 			got, state, _ := mustView[float64](t, v, "sum_3").Latest(s)
 			if len(candles) < 3 {
 				if state != frame.Gap {
@@ -357,7 +357,7 @@ func TestEngineAllocations(t *testing.T) {
 		col++
 		view, _ := feature.ViewOf[float64](v, "last")
 		view.Latest(btc5m)
-		dst = view.Data(btc5m, 3, dst)
+		dst, _ = view.Data(btc5m, 3, dst)
 		feature.PairViewOf[float64](v, "spread")
 		v.Pair(btc5m, eth5m)
 		v.StreamResults()
