@@ -140,6 +140,72 @@ func countErrors(errs []error, substr string) int {
 	return n
 }
 
+/*
+TestInstantiateUniverseDep covers the universe a feature factory is given: a variant on a resolved
+universe gets it as _universe, the configured options left as they are; one without a universe, or on
+one that failed to resolve, gets none. corr's factory rejects a universe pairing different bar lengths,
+naming the first such pair, and builds on one that does not.
+*/
+func TestInstantiateUniverseDep(t *testing.T) {
+	given := make(map[string]any) // by variant tag: its _universe, nil when it had none
+	reg.FeatureTypes.Register("universe_dep_test", func(opts map[string]any) (feature.Feature, error) {
+		tag, _ := opts["tag"].(string)
+		given[tag] = opts["_universe"]
+		return feature.Feature{ID: "universe_dep_" + tag}, nil
+	})
+
+	cfg := &config.Config{
+		Subscriptions: []config.SubscriptionConfig{
+			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p"},
+			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
+			{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
+		},
+		Universes: []config.UniverseConfig{
+			rulesUniverse("all", map[string]any{"symbol": []string{"*"}, "pairs": "*"}),
+			rulesUniverse("hourly", map[string]any{"timeframe": []string{"1h"}, "pairs": "*"}),
+			rulesUniverse("typo", map[string]any{"references": []string{"BTCUSDT:1h:ghost"}}),
+		},
+		Features: []config.FeatureConfig{
+			{Type: "universe_dep_test", Universe: "all", Variants: []map[string]any{{"tag": "all"}}},
+			{Type: "universe_dep_test", Variants: []map[string]any{{"tag": "none"}}},
+			{Type: "universe_dep_test", Universe: "typo", Variants: []map[string]any{{"tag": "typo"}}},
+			{Type: "corr", Universe: "all", Variants: []map[string]any{{"period": 20}}},
+			{Type: "corr", Universe: "hourly", Variants: []map[string]any{{"period": 20}}},
+		},
+	}
+	c, errs := instantiate(cfg, testLogger())
+
+	all, ok := c.universes["all"]
+	if !ok {
+		t.Fatalf("universe all not built: %v", errs)
+	}
+	if u, ok := given["all"].(proto.Universe); !ok || u.Streams != all.Streams ||
+		!slices.Equal(u.Index, all.Index) || !slices.Equal(u.Pairs, all.Pairs) {
+		t.Errorf("on all: _universe = %+v, want %+v", given["all"], all)
+	}
+	for _, tag := range []string{"none", "typo"} {
+		if u, ok := given[tag]; !ok || u != nil {
+			t.Errorf("%s: _universe = %+v (called %v), want none", tag, u, ok)
+		}
+	}
+	if _, ok := cfg.Features[0].Variants[0]["_universe"]; ok {
+		t.Error("_universe written into the configured options")
+	}
+
+	want := `feature "corr" variant 0: pairs must share a bar length, but 2 of 3 do not; ` +
+		`the first: BTCUSDT:1h:p (1h) and BTCUSDT:5m:p (5m)` // the table sorts by ID
+	if n := countErrors(errs, want); n != 1 || len(errs) != 2 {
+		t.Errorf("%d errors with %q, want 1 beside typo's; got: %v", n, want, errs)
+	}
+	var specs []string
+	for _, s := range c.featuresV2 {
+		specs = append(specs, s.Feature.ID+" "+s.Universe)
+	}
+	if want := []string{"universe_dep_all all", "universe_dep_none ", "corr_20 hourly"}; !slices.Equal(specs, want) {
+		t.Errorf("specs %q, want %q", specs, want)
+	}
+}
+
 // rulesUniverse is a rules universe entry, as Load decodes it.
 func rulesUniverse(name string, rules ...map[string]any) config.UniverseConfig {
 	return config.UniverseConfig{Name: name, Type: "rules", Opts: map[string]any{"rules": rules}}

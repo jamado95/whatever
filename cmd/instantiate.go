@@ -161,6 +161,22 @@ func (c *components) addUniverse(cfg config.UniverseConfig, fcfg []config.Featur
 	return nil
 }
 
+/*
+withUniverse returns a copy of a feature variant's opts with universe name, as addUniverse built it,
+under _universe, for factories checking its streams or pairs. Without a name, or for one that failed
+to resolve, it returns opts.
+*/
+func (c *components) withUniverse(name string, opts map[string]any) map[string]any {
+	u, ok := c.universes[name]
+	if name == "" || !ok {
+		return opts
+	}
+	out := make(map[string]any, len(opts)+1)
+	maps.Copy(out, opts)
+	out["_universe"] = u
+	return out
+}
+
 // addProvider builds an enabled provider, keyed by its instance name.
 func (c *components) addProvider(cfg config.ComponentConfig, log *logger.Logger) error {
 	if cfg.Disabled {
@@ -225,8 +241,9 @@ func (c *components) addFeature(cfg config.FeatureConfig, log *logger.Logger) []
 
 /*
 addFeatureV2 builds an enabled entry's variants from reg.FeatureTypes, each validated, as
-specs on the entry's universe. An entry without variants is one without options. A spec on a
-universe that failed to resolve is dropped, its error already reported.
+specs on the entry's universe. An entry without variants is one without options. On a resolved
+universe, each variant's options carry it (withUniverse). A spec on a universe that failed to resolve
+is dropped, its error already reported.
 */
 func (c *components) addFeatureV2(cfg config.FeatureConfig, log *logger.Logger) []error {
 	if cfg.Disabled {
@@ -243,7 +260,7 @@ func (c *components) addFeatureV2(cfg config.FeatureConfig, log *logger.Logger) 
 	}
 
 	for i, opts := range variants {
-		f, err := reg.FeatureTypes.Create(cfg.Type, opts)
+		f, err := reg.FeatureTypes.Create(cfg.Type, c.withUniverse(cfg.Universe, opts))
 		if err == nil {
 			err = f.Validate()
 		}

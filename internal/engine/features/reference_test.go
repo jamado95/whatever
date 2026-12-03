@@ -19,13 +19,15 @@ import (
 )
 
 /*
-reference is a brute-force evaluation of one composed ID. At a stream updated at the frame, eval returns
-the result read there and its state, the brute force's value, false where the result must be Gap, and
-whether the two values are equal.
+reference is a brute-force evaluation of one composed ID. At a coordinate updated at the frame — a
+stream, or for a pair feature (pair) a pair whose ends both are — eval returns the result read there and
+its state, the brute force's value, false where the result must be Gap, and whether the two values are
+equal.
 */
 type reference struct {
 	id   string
-	eval func(t *testing.T, v frame.View[proto.Candle], fv feature.FeaturesView, s int) (
+	pair bool
+	eval func(t *testing.T, v frame.View[proto.Candle], fv feature.FeaturesView, at [2]int) (
 		got any, state frame.State, want any, ok, equal bool)
 }
 
@@ -43,8 +45,9 @@ func specOf(t *testing.T, typ string, opts map[string]any) feature.Spec {
 func returnsReference(p int) reference {
 	id := fmt.Sprintf("returns_%d", p)
 	var closes []proto.Candle
-	return reference{id, func(t *testing.T, v frame.View[proto.Candle], fv feature.FeaturesView, s int) (
+	return reference{id, false, func(t *testing.T, v frame.View[proto.Candle], fv feature.FeaturesView, at [2]int) (
 		any, frame.State, any, bool, bool) {
+		s := at[0]
 		got, state, _ := mustView[featv2.Returns](t, fv, id).Latest(s)
 		closes, _ = v.Data(s, p+1, closes)
 		var want featv2.Returns
@@ -66,8 +69,9 @@ func zscoreReference(p, q int, st *proto.Streams, bars int) reference {
 	id, rsiID := fmt.Sprintf("zscore_%d-rsi_%d", p, q), fmt.Sprintf("rsi_%d", q)
 	written := make([]map[int64]float64, len(st.All)) // by stream: rsi's Fresh results by column
 	xs := make([]float64, 0, p)
-	return reference{id, func(t *testing.T, v frame.View[proto.Candle], fv feature.FeaturesView, s int) (
+	return reference{id, false, func(t *testing.T, v frame.View[proto.Candle], fv feature.FeaturesView, at [2]int) (
 		any, frame.State, any, bool, bool) {
+		s := at[0]
 		if written[s] == nil {
 			written[s] = make(map[int64]float64)
 		}
@@ -101,21 +105,89 @@ func zscoreReference(p, q int, st *proto.Streams, bars int) reference {
 }
 
 /*
+corrReference evaluates corr_<p>-<returnsID> from the returnsID results the engine wrote, recorded by
+column at each update of a pair's ends: with the textbook one-pass formula, over the Log of the last p
+bars from the pair's column, one bar (Period × Window) back per step, when both ends recorded all p and
+neither's are all equal; within 1e-9.
+*/
+func corrReference(p int, returnsID string, st *proto.Streams) reference {
+	id := fmt.Sprintf("corr_%d-%s", p, returnsID)
+	written := make([]map[int64]float64, len(st.All)) // by stream: returns' Fresh Log by column
+	xs, ys := make([]float64, 0, p), make([]float64, 0, p)
+	return reference{id, true, func(t *testing.T, v frame.View[proto.Candle], fv feature.FeaturesView, at [2]int) (
+		any, frame.State, any, bool, bool) {
+		for _, s := range at {
+			if written[s] == nil {
+				written[s] = make(map[int64]float64)
+			}
+			if r, state, age := mustView[featv2.Returns](t, fv, returnsID).Latest(s); state == frame.Fresh && age == 0 {
+				written[s][v.Col()] = r.Log
+			}
+		}
+
+		step := st.All[at[0]].Period * st.All[at[0]].Window
+		xs, ys = xs[:0], ys[:0]
+		for k := range int64(p) {
+			x, okx := written[at[0]][v.Col()-k*step]
+			y, oky := written[at[1]][v.Col()-k*step]
+			if !okx || !oky {
+				break
+			}
+			xs, ys = append(xs, x), append(ys, y)
+		}
+
+		i, _ := fv.Pair(at[0], at[1])
+		got, state, _ := mustPairView[float64](t, fv, id).Latest(i)
+		want := 0.0
+		ok := len(xs) == p && slices.Min(xs) != slices.Max(xs) && slices.Min(ys) != slices.Max(ys)
+		if ok {
+			n := float64(p)
+			var sx, sy, sxx, syy, sxy float64
+			for k := range xs {
+				sx, sy = sx+xs[k], sy+ys[k]
+				sxx, syy, sxy = sxx+xs[k]*xs[k], syy+ys[k]*ys[k], sxy+xs[k]*ys[k]
+			}
+			want = (n*sxy - sx*sy) / math.Sqrt((n*sxx-sx*sx)*(n*syy-sy*sy))
+		}
+		return got, state, want, ok, math.Abs(got-want) <= 1e-9
+	}}
+}
+
+/*
 TestFeaturesReference runs the feature types without an original through Expand, New and Step over a
-random four-month sample of the BTCUSDT reference dataset, on TestPortedReference's streams, and checks
-each result at every frame and stream updated there against its brute-force evaluation. Every variant
-is checked on at least one value and one absence on every stream. Skipped without data/BTCUSDT.
+random four-month sample of the BTCUSDT and ETHUSDT reference dataset, each 5m deriving 1h beside a
+direct 1h, with corr on every pair of streams of one bar length. It checks each result at every frame
+and coordinate updated there, a stream or a pair whose ends both are, against its brute-force
+evaluation. Every result is checked on at least one value and one absence on every coordinate. Skipped
+without data/BTCUSDT or data/ETHUSDT.
 */
 func TestFeaturesReference(t *testing.T) {
-	sample := datatest.Reference(t, proto.Timeframe5m, proto.Timeframe1h, proto.Timeframe1d)
+	sample := datatest.ReferenceOf(t, []string{"BTCUSDT", "ETHUSDT"}, proto.Timeframe5m, proto.Timeframe1h)
 
+	hourly := proto.NewTimeframeDerivationSet(proto.Timeframe1h)
 	subs := []proto.Subscription{
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m",
-			Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h, proto.Timeframe1d)},
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m", Derive: hourly},
 		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"},
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1d, Provider: "btc_1d"},
+		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "eth_5m", Derive: hourly},
+		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "eth_1h"},
 	}
 	st := proto.NewStreams(subs)
+
+	// every pair of one bar length: the two 5m streams, and the six of the four 1h-bar streams
+	u := proto.Universe{Streams: st}
+	bar := func(s int) int64 { return st.All[s].Period * st.All[s].Window }
+	for a := range st.All {
+		u.Index = append(u.Index, a)
+		for b := a + 1; b < len(st.All); b++ {
+			if bar(a) == bar(b) {
+				u.Pairs = append(u.Pairs, [2]int{a, b})
+			}
+		}
+	}
+	if errs := u.Validate(); len(errs) > 0 || len(u.Pairs) != 7 {
+		t.Fatalf("universe pairs %v, errors %v; want 7 pairs", u.Pairs, errs)
+	}
+
 	specs := []feature.Spec{
 		specOf(t, featv2.ReturnsID, period(1)),
 		specOf(t, featv2.ReturnsID, period(12)),
@@ -124,8 +196,13 @@ func TestFeaturesReference(t *testing.T) {
 		specOf(t, featv2.ZScoreID, period(50)),
 		specOf(t, featv2.ZScoreID, period(5)),
 	}
+	for _, p := range []int{20, 100} {
+		s := specOf(t, featv2.CorrID, map[string]any{"period": p, "_universe": u}) // as the composition root does
+		s.Universe = "same_bars"
+		specs = append(specs, s)
+	}
 
-	g, err := Expand(st, nil, specs)
+	g, err := Expand(st, map[string]proto.Universe{"same_bars": u}, specs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,6 +213,28 @@ func TestFeaturesReference(t *testing.T) {
 		for _, q := range []int{14, 3} {
 			refs = append(refs, zscoreReference(p, q, st, g.Lookback()))
 		}
+	}
+	for _, p := range []int{20, 100} {
+		for _, returnsID := range []string{"returns_1", "returns_12"} {
+			refs = append(refs, corrReference(p, returnsID, st))
+		}
+	}
+
+	streams := make([][2]int, len(st.All))
+	for s := range streams {
+		streams[s] = [2]int{s, -1}
+	}
+	coords := func(r reference) [][2]int {
+		if r.pair {
+			return u.Pairs
+		}
+		return streams
+	}
+	name := func(at [2]int) string {
+		if at[1] < 0 {
+			return st.All[at[0]].Sub.ID()
+		}
+		return st.All[at[0]].Sub.ID() + " / " + st.All[at[1]].Sub.ID()
 	}
 
 	provs := make(map[proto.Subscription]proto.DataProvider, len(subs))
@@ -153,7 +252,12 @@ func TestFeaturesReference(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	seen := make(map[seenKey]*[2]int)
+	type key struct {
+		id string
+		at [2]int
+	}
+	seen := make(map[key]*[2]int)
+	fresh := make([]bool, len(st.All)) // by stream: updated at the frame
 	frames := 0
 	for {
 		v, err := dp.Next(ctx)
@@ -165,22 +269,26 @@ func TestFeaturesReference(t *testing.T) {
 		}
 
 		fv := e.Step(v)
-		for s, stream := range st.All {
-			if _, state, age := v.Latest(s); state != frame.Fresh || age != 0 {
-				continue
-			}
-			for _, r := range refs {
-				got, state, want, ok, equal := r.eval(t, v, fv, s)
+		for s := range fresh {
+			_, state, age := v.Latest(s)
+			fresh[s] = state == frame.Fresh && age == 0
+		}
+		for _, r := range refs {
+			for _, at := range coords(r) {
+				if !fresh[at[0]] || at[1] >= 0 && !fresh[at[1]] {
+					continue
+				}
+				got, state, want, ok, equal := r.eval(t, v, fv, at)
 				switch {
 				case ok && (state != frame.Fresh || !equal):
 					t.Fatalf("%s %s %s: got %v (state %d), want %v",
-						time.UnixMilli(v.Boundary()).UTC(), stream.Sub.ID(), r.id, got, state, want)
+						time.UnixMilli(v.Boundary()).UTC(), name(at), r.id, got, state, want)
 				case !ok && state != frame.Gap:
 					t.Fatalf("%s %s %s: got %v (state %d), want absent",
-						time.UnixMilli(v.Boundary()).UTC(), stream.Sub.ID(), r.id, got, state)
+						time.UnixMilli(v.Boundary()).UTC(), name(at), r.id, got, state)
 				}
 
-				k := seenKey{r.id, s}
+				k := key{r.id, at}
 				if seen[k] == nil {
 					seen[k] = new([2]int)
 				}
@@ -195,11 +303,11 @@ func TestFeaturesReference(t *testing.T) {
 	}
 
 	for _, r := range refs {
-		for s, stream := range st.All {
-			if n := seen[seenKey{r.id, s}]; n == nil || n[0] == 0 || n[1] == 0 {
-				t.Errorf("%s on %s: checked on %v values and absences, want both", r.id, stream.Sub.ID(), n)
+		for _, at := range coords(r) {
+			if n := seen[key{r.id, at}]; n == nil || n[0] == 0 || n[1] == 0 {
+				t.Errorf("%s on %s: checked on %v values and absences, want both", r.id, name(at), n)
 			}
 		}
 	}
-	t.Logf("%d frames, %d results on %d streams", frames, len(refs), len(st.All))
+	t.Logf("%d frames, %d results on %d streams and %d pairs", frames, len(refs), len(st.All), len(u.Pairs))
 }

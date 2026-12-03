@@ -1,4 +1,5 @@
-// Package datatest samples the BTCUSDT reference dataset for reference tests.
+// Package datatest samples the reference dataset, data/<symbol>/<symbol>-<tf>-2024-01.csv per symbol
+// and timeframe, for reference tests.
 package datatest
 
 import (
@@ -17,26 +18,44 @@ import (
 	reg "whatever/internal/registry"
 )
 
-// Sample is a window of the BTCUSDT reference dataset, all of 2024, written per timeframe to a temp dir.
+// Sample is one window of the reference dataset, all of 2024, written per symbol and timeframe to a
+// temp dir.
 type Sample struct {
 	Start, End time.Time
-	files      map[proto.Timeframe]string
+	files      map[series]string
+}
+
+// series is a symbol's timeframe in the dataset.
+type series struct {
+	symbol string
+	tf     proto.Timeframe
+}
+
+// Reference samples BTCUSDT for each of tfs (ReferenceOf).
+func Reference(t testing.TB, tfs ...proto.Timeframe) *Sample {
+	t.Helper()
+	return ReferenceOf(t, []string{"BTCUSDT"}, tfs...)
 }
 
 /*
-Reference samples data/BTCUSDT/BTCUSDT-<tf>-2024-01.csv for each of tfs, found from the module root:
-four months starting on a random day from 2024-01-01 to 2024-09-01, logged. It skips t when a file is
-missing.
+ReferenceOf samples data/<symbol>/<symbol>-<tf>-2024-01.csv for each of symbols and each of tfs, found
+from the module root: one window of four months for all, starting on a random day from 2024-01-01 to
+2024-09-01, logged. It skips t when a file is missing.
 */
-func Reference(t testing.TB, tfs ...proto.Timeframe) *Sample {
+func ReferenceOf(t testing.TB, symbols []string, tfs ...proto.Timeframe) *Sample {
 	t.Helper()
-	dir := filepath.Join(moduleRoot(t), "data", "BTCUSDT")
-	src := func(tf proto.Timeframe) string {
-		return filepath.Join(dir, "BTCUSDT-"+string(tf)+"-2024-01.csv")
+	root := moduleRoot(t)
+	src := func(k series) string {
+		return filepath.Join(root, "data", k.symbol, k.symbol+"-"+string(k.tf)+"-2024-01.csv")
 	}
-	for _, tf := range tfs {
-		if _, err := os.Stat(src(tf)); err != nil {
-			t.Skipf("reference dataset missing: %v", err)
+	var all []series
+	for _, symbol := range symbols {
+		for _, tf := range tfs {
+			k := series{symbol, tf}
+			if _, err := os.Stat(src(k)); err != nil {
+				t.Skipf("reference dataset missing: %v", err)
+			}
+			all = append(all, k)
 		}
 	}
 
@@ -45,21 +64,21 @@ func Reference(t testing.TB, tfs ...proto.Timeframe) *Sample {
 	end := start.AddDate(0, 4, 0)
 	t.Logf("sample %s … %s", start.Format(time.DateOnly), end.Format(time.DateOnly))
 
-	s := &Sample{Start: start, End: end, files: make(map[proto.Timeframe]string, len(tfs))}
-	for _, tf := range tfs {
-		file := filepath.Join(t.TempDir(), string(tf)+".csv")
-		sampleCSV(t, src(tf), file, start.UnixMilli(), end.UnixMilli())
-		s.files[tf] = file
+	s := &Sample{Start: start, End: end, files: make(map[series]string, len(all))}
+	for _, k := range all {
+		file := filepath.Join(t.TempDir(), k.symbol+"-"+string(k.tf)+".csv")
+		sampleCSV(t, src(k), file, start.UnixMilli(), end.UnixMilli())
+		s.files[k] = file
 	}
 	return s
 }
 
-// Provider is a binance_csv provider over sub's timeframe in the sample, initialised for sub.
+// Provider is a binance_csv provider over sub's symbol and timeframe in the sample, initialised for sub.
 func (s *Sample) Provider(t testing.TB, sub proto.Subscription) proto.DataProvider {
 	t.Helper()
-	file, ok := s.files[sub.Timeframe]
+	file, ok := s.files[series{sub.Symbol, sub.Timeframe}]
 	if !ok {
-		t.Fatalf("datatest: timeframe %s not sampled", sub.Timeframe)
+		t.Fatalf("datatest: %s %s not sampled", sub.Symbol, sub.Timeframe)
 	}
 	p, err := reg.Providers.Create(provider.BinanceCSVID, map[string]any{"file": file})
 	if err != nil {

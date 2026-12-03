@@ -1,8 +1,8 @@
 /*
 Package featv2 holds the feature types on the feature contract (internal/protocol/feature), registered
 in reg.FeatureTypes: sma, ema, rsi, vwap and engulfing_candle, ported from internal/domains/features
-with the same config and maths, and returns and zscore, which have no original and are not rounded. It
-becomes internal/domains/features when the originals retire.
+with the same config and maths, and returns, zscore and corr, which have no original and are not
+rounded. It becomes internal/domains/features when the originals retire.
 */
 package featv2
 
@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strconv"
 
+	"whatever/internal/config"
 	proto "whatever/internal/protocol"
 	"whatever/internal/protocol/feature"
 )
@@ -80,6 +81,38 @@ func variantID(base string, params any) string {
 	}
 
 	return id
+}
+
+/*
+sameBars checks the universe the composition root injects as _universe: nil without one, otherwise an
+error counting its pairs whose ends differ in bar length (Period × Window) and naming the first, with
+their timeframes. Such a pair has no common bars, so a pair feature reading history calls it in its
+factory.
+*/
+func sameBars(opts map[string]any) error {
+	u, ok, err := config.OptDep[proto.Universe](opts, "_universe")
+	if err != nil || !ok {
+		return err
+	}
+
+	var first [2]int
+	n := 0
+	for _, p := range u.Pairs {
+		a, b := u.Streams.All[p[0]], u.Streams.All[p[1]]
+		if a.Period*a.Window != b.Period*b.Window {
+			if n == 0 {
+				first = p
+			}
+			n++
+		}
+	}
+	if n == 0 {
+		return nil
+	}
+
+	a, b := u.Streams.All[first[0]].Sub, u.Streams.All[first[1]].Sub
+	return fmt.Errorf("pairs must share a bar length, but %d of %d do not; the first: %s (%s) and %s (%s)",
+		n, len(u.Pairs), a.ID(), a.Timeframe, b.ID(), b.Timeframe)
 }
 
 func roundDecimals(value float64, precision int) float64 {
