@@ -115,10 +115,11 @@ Tiered. Stage docs live beside this one, produced iteratively:
 - `stage-7-data-logger-v2.md` — *implemented.*
 - `stage-8-returns-zscore.md` — *implemented* (iteration 3).
 - `stage-9-corr.md` — *implemented* (iteration 3).
-- `stage-10-pair-export.md` — *to plan* (iteration 3).
+- `stage-10-dependency-copies.md` — *planned* (iteration 3).
+- `stage-11-pair-export.md` — *to plan* (iteration 3).
 
 Ordering: 1 and 2 are independent; 3 depends on 1; 4 on 3; 5 on 2 and 3; 6 on 1, 3 and 5; 7 on 4
-and 6; 8 on 7; 9 on 8; 10 on 9.
+and 6; 8 on 7; 9 on 8; 10 and 11 on 9, 10 first.
 
 ## Iteration 1 — serial feature engine
 
@@ -292,12 +293,13 @@ alone, their results exported, pair results included.
 
 ```
 returns_1 ─▶ corr_100-returns_1          (pair: both ends' Log, aligned or absent)
-rsi_14    ─▶ zscore_50-rsi_14            (dependency history read into scratch)
+rsi_14    ─▶ zscore_50-rsi_14            (dependency history read from the engine's copy)
 ```
 
 ### Decisions
 
-- **Iteration 3 precedes iteration 2,** which is gated on stage 9's benchmark instead of stage 7's.
+- **Iteration 3 precedes iteration 2,** which is gated on stage 9's benchmark instead of stage 7's,
+  measured again with stage 10's copies.
 - **`returns_<p>` returns both forms:** its value is `featv2.Returns{Simple, Log}`, `c_t / c_{t-p} − 1`
   and `ln(c_t / c_{t-p})`. It is the first struct value type, a case in the engine's switch, declared
   in `featv2` and imported by the engine ([features.md](../../discussions/features.md) § Feature
@@ -315,13 +317,18 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read into scrat
   `Data` keeps skipping gaps, as closed markets are `Gap` bars without a session calendar. Pairs of
   session-bound streams are left open ([features.md](../../discussions/features.md)
   § Open Questions).
-- **Dependency results keep no copy.** `zscore` and `corr` read into scratch allocated at `Bind`;
-  stage 9's benchmark tells whether copies pay off ([features.md](../../discussions/features.md)
-  § Open Questions).
+- **Dependency results are read from a copy per stream** (stage 10). The copy is as deep as the
+  longest `Lookback` reading it there, and it is refilled when the dependency fires with a value.
+  `Data` serves reads up to that depth from the copy when the copy has no gap, with the values and bar
+  count a ring read returns. A copy with a gap is read from the ring. Markets are assumed to trade
+  around the clock until a session calendar exists
+  ([features.md](../../discussions/features.md) § Feature buffer). Stage 9's profile put
+  about 28% of a frame at 1000 streams in pair nodes re-walking `returns`. Stages 8 and 9 read into
+  scratch allocated at `Bind`, which ring reads still use.
 - **Types only in the new registry are configurable.** `addFeature` skips a type that
   `reg.FeatureTypes` has and `reg.Features` lacks, so `data_logger` does not run it; a type in neither
   is reported once.
-- **Pair export is the last stage.** Until stage 10, pair results are tested, not exported.
+- **Pair export is the last stage.** Until stage 11, pair results are tested, not exported.
 
 ### Stage 8 — `returns` and `zscore` ✅ implemented
 
@@ -354,7 +361,26 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read into scrat
   fails `corr`'s factory, naming the pair, and `--validate-only` reports it; pair results computed
   but not exported; the benchmark checked in, with no allocation per frame.
 
-### Stage 10 — pair export
+### Stage 10 — dependency copies
+
+- **Goal:** dependents read a dependency's history from one copy per stream, refilled when it fires
+  with a value, instead of each walking its ring.
+- **Touches:**
+  - `internal/protocol/feature`: `Copy[T]`, `Cell[T]` (which dependents bind to), and `Input.Data`
+    reading a copy that has no gap;
+  - `internal/engine/features`: copy depths from the readers' lookbacks, columns with copies
+    refilling them with `Ring.Data` when they fire, and the memory estimate counting them;
+  - tests and `docs/Architecture.md`.
+- **Acceptance:**
+  - every dependency read equals the ring's read, in values and bars walked, whether it comes from
+    the copy or the ring, gaps and rolling windows included;
+  - the brute-force and reference tests pass unchanged;
+  - measured back to back with stage 9, every `BenchmarkStepGraph` sub-benchmark is at least 15%
+    faster, and `BenchmarkStep` stays within the range of stage 9's own runs;
+  - no allocation per frame.
+- Plan: `stage-10-dependency-copies.md`.
+
+### Stage 11 — pair export
 
 - **Goal:** `data_logger_v2` exports pair results; its config runs the three types over BTCUSDT and
   ETHUSDT.
@@ -372,14 +398,16 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read into scrat
 
 ## Iteration 2 — parallel scheduler
 
-High-level only; gated on stage 9's benchmark.
+High-level only; gated on stage 9's benchmark, measured again with stage 10's copies.
 
-- **Gate:** `BenchmarkStepGraph` (stage 9), serial, on stage 7's machine. With each stream paired with
-  five references: 31 µs per frame at 10 streams (35 pairs), 0.40 ms at 100 (485) and 5.2 ms at 1000
-  (4,985). With every pair: 37 µs at 10 (45) and 3.2 ms at 100 (4,950). No allocation. At 1000
-  streams `corr` is about 55% of a frame, half of it reading `returns` through `Data`
-  ([features.md](../../discussions/features.md) § Open Questions). Whether the scheduler goes ahead
-  is decided at review.
+- **Gate:** `BenchmarkStepGraph` (stage 9), serial, on stage 7's machine.
+  - Before copies, with each stream paired with five references: 31 µs per frame at 10 streams (35
+    pairs), 0.40 ms at 100 (485) and 5.2 ms at 1000 (4,985).
+  - Before copies, with every pair: 37 µs at 10 (45) and 3.2 ms at 100 (4,950).
+  - No allocation.
+  - At 1000 streams, `corr` is about 55% of a frame, and half of that is reading `returns` through
+    `Data`. Stage 10's copies target that half.
+  - Whether the scheduler goes ahead is decided on stage 10's numbers.
 
 - Fixed worker pool; each stream's local subgraph one task, sharded statically; pair nodes queued
   once their counters reach zero, decremented mid-task by their producers.
@@ -417,13 +445,15 @@ Iteration 3:
 
 - [features.md](../../discussions/features.md): the new types under § Implementations; the
   bar-length rule and aligned-or-absent pair reads under § Decisions, and results over windows with
-  gaps under § Open Questions (recorded at planning); the dependency-copy question resolved
-  (stage 9); WIP and Solution per stage.
+  gaps under § Open Questions (recorded at planning); the dependency-copy question, narrowed by stage
+  9's profile and decided at stage 10's planning; the contract sketch's `Data` reading copies (stage
+  10); WIP and Solution per stage.
 - [data-layer-v2.md](../../discussions/data-layer-v2.md): § Open Questions, *Exporter*, resolved or
-  narrowed by stage 10.
-- `docs/Commands.md`: the extended benchmark (stage 9); the data layer v2 run's config (stage 10).
+  narrowed by stage 11.
+- `docs/Architecture.md`: `feature.Cell`, `feature.Copy` and the engine's dependency copies (stage 10).
+- `docs/Commands.md`: the extended benchmark (stage 9); the data layer v2 run's config (stage 11).
 - `configs/README.md`: types only in the new registry, `returns` and `zscore` (stage 8); `corr` and the
-  bar-length rule (stage 9); pair results in the export (stage 10).
+  bar-length rule (stage 9); pair results in the export (stage 11).
 
 ## Out of scope
 
@@ -478,7 +508,7 @@ Iteration 3:
   in stage 9: `BenchmarkStepGraph` pairs each stream with five references at 10, 100 and 1000 streams,
   and runs `*` at 10 and 100.
 - The pair record's shape, and whether every record carries its stream ID
-  ([data-layer-v2.md](../../discussions/data-layer-v2.md) § Open Questions, *Exporter*) (stage 10).
+  ([data-layer-v2.md](../../discussions/data-layer-v2.md) § Open Questions, *Exporter*) (stage 11).
 - Where a struct value type lives for strategies stays open
   ([features.md](../../discussions/features.md) § Open Questions); the exporter reads `Returns`
   through `LatestAny` and encodes its fields.

@@ -270,8 +270,18 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
   longest `Lookback` among the instances reading its candles (a pair counts for both ends), and
   refills it with `View.Data` at each frame the stream updates, before any node fires. A node's
   `Input.Last(n)` is its first n candles: one ring walk per stream, no copy per node. Every node on
-  the stream shares it, never writing it or keeping it past its call. Dependency results have no copy
-  until a feature reads one (iteration 3); they read through `Data` into scratch.
+  the stream shares it, never writing it or keeping it past its call. Dependency results have copies
+  of their own (below).
+- **Dependency results are read from a copy per stream.** Each keeps one copy per stream where its
+  dependents read history, as deep as their longest `Lookback`, refilled once when it fires with a
+  value, before its dependents run. When the copy has no gap, `Data` serves their reads from it, with
+  the values and bar count a ring read returns. A copy with a gap is read from the ring. Markets are
+  assumed 24/7 (Binance, Coinbase); session-bound ones wait for a calendar that keeps closures out of
+  the bars. The goal is backtesting throughput: one fast thread per run, runs in parallel. On a
+  prototype, `BenchmarkStepGraph` ran 18–38% faster, the gain growing with the readers per stream;
+  returning pointers into the ring instead was within noise, since the cost is the walk, not the
+  copy. Iteration 2's scheduler refills a copy before decrementing its pair nodes' counters. Agreed
+  2026-12-04.
 - **No per-stream feature map.** Buffers share the stream table's and the pair table's indices, so
   features never look anything up — their inputs' views and ring indices are taken at `Bind` — and
   consumers resolve a composed ID once with `ViewOf` or `PairViewOf`, and a pair with
@@ -537,24 +547,6 @@ bound up with the strategy input contract ([[strategy-layer]]).
   ([[protocol]]), and a struct value type in its feature's domain, while a domain imports only
   `protocol` ([[engine]]). Where the struct type lives is still open; to settle before strategies
   read features.
-- **Copies of dependency results.** Candle inputs read through `Last`, a prefix of one copy per
-  stream; dependency inputs read their rings through `Data` and `Latest` (stage 4). Stage 9's profile
-  of `BenchmarkStepGraph` at 1000 streams and 4,985 pairs: `Ring.Data` over `returns` is about 28% of
-  a frame, nearly all of it `corr` reading each end's window once per pair, beside 27% for `corr`'s
-  maths, 17% for the candle refills and 5% for `zscore`'s `rsi` reads. A copy per stream, refilled
-  after a dependency fires and before its dependents, would read each window once; a pair feature
-  would then need `Last` to report the bars its prefix covers. Still to weigh: copies against
-  iteration 2's parallel reads, and whether any node needs an input's state or age (`Late`
-  recomputes, a relaxed firing rule), which only `Latest` gives.
-  Measured on throwaway prototypes, not kept (`BenchmarkStepGraph` medians against the current
-  read, 2026-12-03):
-  - Per-stream copies, refilled at the dependents' longest lookback and serving `Data` with the
-    same values and bar count: −18% to −23% with five references per stream, −21% at 10 streams
-    and −38% at 100 with every pair. `BenchmarkStep`, without dependencies, +1.4% to +2.2%. At
-    1000 streams the `returns` refills are about 10% of a frame and `corr`'s maths 37%. A
-    dependency with one reader per stream (`rsi` for `zscore`) gains nothing.
-  - `Data` returning pointers to the slots' values instead of the values: within noise, −3% to +1%.
-    The cost is the walk (slot arithmetic, column and state checks per bar), not the copy.
 - **Results over windows with gaps.** A pair feature has no value while either end's window holds a
   gap, up to `p` bars after it, and a stream that started later gives none until it has `p` bars.
   Without a session calendar, closed markets are `Gap` bars ([[data-layer-v2]] § Decisions), so a
@@ -616,7 +608,8 @@ bound up with the strategy input contract ([[strategy-layer]]).
   (0.79, 0.82 and 0.95 µs per stream), no allocation.
 - Iteration 3 runs before iteration 2, whose gate moves to a benchmark with dependency and pair
   features: `returns` (value `Returns{Simple, Log}`, the first struct result), `zscore` over `rsi`,
-  `corr` over `returns`, then pair export — `docs/plans/features-layer-v2/main.md`, stages 8–10.
+  `corr` over `returns`, copies of dependency results, then pair export —
+  `docs/plans/features-layer-v2/main.md`, stages 8–11.
 - `returns` and `zscore` implemented, registered only in `reg.FeatureTypes`: `data_logger` skips them,
   and a type in neither registry is reported once. `TestFeaturesReference` checks them against a
   brute-force evaluation over the reference dataset —
