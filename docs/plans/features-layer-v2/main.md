@@ -400,12 +400,16 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read from the e
 
 High-level only; gated on stage 9's benchmark, measured again with stage 10's copies.
 
-- **Gate:** `BenchmarkStepGraph` (stage 9), serial, on stage 7's machine, with stage 10's copies;
-  medians of 6 runs, back to back with stage 9's code.
-  - With each stream paired with five references: 24 µs per frame at 10 streams (35 pairs), 0.30 ms
-    at 100 (485) and 4.0 ms at 1000 (4,985), 21–26% faster than without copies.
-  - With every pair: 28 µs at 10 (45) and 1.9 ms at 100 (4,950), 23% and 39% faster.
-  - No allocation. `BenchmarkStep`, without dependencies, unchanged: 7.8 µs, 80 µs and 0.98 ms.
+- **Gate:** `BenchmarkStepGraph` (stage 9), serial, on stage 7's machine, with stage 10's copies.
+  Medians of 10 rounds against stage 9's code: each case a fresh process pinned to one vCPU
+  (`taskset`, `GOMAXPROCS=1`) for a fixed iteration count, started on an idle machine, the two trees
+  alternating.
+  - With each stream paired with five references: 24 µs per frame at 10 streams (35 pairs), 0.29 ms
+    at 100 (485) and 3.9 ms at 1000 (4,985), against 31 µs, 0.40 ms and 5.3 ms without copies:
+    21–26% faster.
+  - With every pair: 27 µs at 10 (45) and 1.9 ms at 100 (4,950), against 36 µs and 3.1 ms: 24% and
+    39% faster.
+  - No allocation. `BenchmarkStep`, without dependencies, unchanged: 7.7 µs, 78 µs and 0.96 ms.
   - Before copies, at 1000 streams, `corr` was about 55% of a frame, half of it reading `returns`
     through `Data`.
   - Whether the scheduler goes ahead is decided on these numbers.

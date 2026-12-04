@@ -630,10 +630,12 @@ bound up with the strategy input contract ([[strategy-layer]]).
 - Dependency results are read from a copy per stream: a dependency whose history its dependents
   read keeps a copy at each of their streams, as deep as their longest `Lookback`, refilled when it
   fires with a value. `Input.Data` reads the copy when it has no gap, and the ring otherwise —
-  `docs/plans/features-layer-v2/stage-10-dependency-copies.md`. `BenchmarkStepGraph`, back to back
-  with stage 9's code: with five references per stream, 24 µs per frame at 10 streams, 0.30 ms at
-  100 and 4.0 ms at 1000 (21–26% faster); with every pair, 28 µs at 10 and 1.9 ms at 100 (23% and
-  39% faster); no allocation. `BenchmarkStep` unchanged: 7.8 µs, 80 µs and 0.98 ms.
+  `docs/plans/features-layer-v2/stage-10-dependency-copies.md`. `BenchmarkStepGraph`, medians of 10
+  rounds against stage 9's code, each case a fresh process pinned to one vCPU (`GOMAXPROCS=1`) for a
+  fixed iteration count, started on an idle machine: with five references per stream, 24 µs per
+  frame at 10 streams, 0.29 ms at 100 and 3.9 ms at 1000 (21–26% faster); with every pair, 27 µs at
+  10 and 1.9 ms at 100 (24% and 39% faster); no allocation. `BenchmarkStep` unchanged: 7.7 µs, 78 µs
+  and 0.96 ms.
 - Registered and working: `sma`, `ema`, `rsi`, `vwap`, `engulfing_candle`; on the feature engine only,
   `returns`, `zscore` and `corr`.
 - `swing_highlow` is broken behind a `wip` build tag. It duplicates swing-detection logic that also
