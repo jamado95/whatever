@@ -65,14 +65,14 @@ type Binder struct {
 	at      [2]int // a stream, or a pair; the second is -1 on a stream
 	candles *frame.View[proto.Candle]
 	history [][]proto.Candle // one candle copy per stream, refilled by the engine
-	deps    map[string]any   // by dependency type: the *frame.View[T] its results are read through
+	deps    map[string]any   // by dependency type: the *Cell[T] its results are read through
 	err     error
 }
 
 /*
 NewBinder places a feature at at. candles and each dependency's view are re-pinned by the engine each
 frame; history holds one candle copy per stream, refilled by the engine at each frame its stream
-updates; deps maps a dependency type to a *frame.View[T] of its value type.
+updates; deps maps a dependency type to a *Cell[T] of its value type.
 */
 func NewBinder(
 	at [2]int,
@@ -92,20 +92,48 @@ func (b *Binder) fail(err error) {
 	}
 }
 
+/*
+Cell is a dependency's results as its dependents bind to them: its view, re-pinned each frame, and its
+copies by stream, nil without any. The engine refills a stream's copy whenever the dependency fires
+with a value there, and a dependent runs only then, so a copy holds the frame's read.
+*/
+type Cell[T any] struct {
+	View   *frame.View[T]
+	Copies []Copy[T]
+}
+
+// Copy is a dependency's newest results at one stream, as frame.Ring.Data returned them at its depth,
+// cap(Vals): its values, newest first, and the bars walked. The engine allocates and refills it.
+type Copy[T any] struct {
+	Vals   []T
+	Walked int
+}
+
 // Input is one ring at a node's coordinate, read at the frame the engine pinned.
 type Input[T any] struct {
 	v    *frame.View[T]
 	i    int
-	last *[]T // the engine's copy of a candle input; nil on a dependency's
+	last *[]T     // the engine's copy of a candle input; nil on a dependency's
+	cp   *Copy[T] // the engine's copy of a dependency input; nil without one
 }
 
 // Latest returns the value at the ring's latest update at or before the frame, its state and its
 // age in columns since its last Fresh value: the zero value, Gap and -1 when there is none.
 func (in Input[T]) Latest() (T, frame.State, int) { return in.v.Latest(in.i) }
 
-// Data appends up to n Fresh values to dst[:0], newest first, one bar per step back from the ring's
-// latest update at or before the frame, and returns them with the bars walked (frame.Ring.Data).
-func (in Input[T]) Data(n int, dst []T) ([]T, int) { return in.v.Data(in.i, n, dst) }
+/*
+Data returns up to n Fresh values, newest first, one bar per step back from the ring's latest update at
+or before the frame, with the bars walked (frame.Ring.Data). For n up to the depth of the engine's copy
+of a dependency input, when no bar of the copy was skipped, they are the copy's: valid during the
+node's call, never written, never passed back as dst. Otherwise they are appended to dst[:0].
+*/
+func (in Input[T]) Data(n int, dst []T) ([]T, int) {
+	if c := in.cp; c != nil && n <= cap(c.Vals) && c.Walked == len(c.Vals) {
+		k := min(max(n, 0), len(c.Vals))
+		return c.Vals[:k], k
+	}
+	return in.v.Data(in.i, n, dst)
+}
 
 /*
 Last returns up to n Fresh values, newest first: the first n of the engine's copy of a candle input,
@@ -150,7 +178,7 @@ func Dep[T any](b *Binder, typ string) Input[T] {
 	if b.at[1] >= 0 {
 		b.fail(fmt.Errorf("feature: Dep %q on a pair node", typ))
 	}
-	return Input[T]{v: dep[T](b, typ), i: b.at[0]}
+	return dep[T](b, typ).input(b.at[0])
 }
 
 // PairDep returns a pair node's results of its dependency of type typ, read as T: its first
@@ -159,21 +187,34 @@ func PairDep[T any](b *Binder, typ string) (Input[T], Input[T]) {
 	if b.at[1] < 0 {
 		b.fail(fmt.Errorf("feature: PairDep %q on a single-stream node", typ))
 	}
-	v := dep[T](b, typ)
-	return Input[T]{v: v, i: b.at[0]}, Input[T]{v: v, i: b.at[1]}
+	c := dep[T](b, typ)
+	return c.input(b.at[0]), c.input(b.at[1])
 }
 
-// dep returns the view of b's dependency of type typ, or nil when it has none of value type T.
-func dep[T any](b *Binder, typ string) *frame.View[T] {
+// dep returns the cell of b's dependency of type typ, or nil when it has none of value type T.
+func dep[T any](b *Binder, typ string) *Cell[T] {
 	d, ok := b.deps[typ]
 	if !ok {
 		b.fail(fmt.Errorf("feature: no dependency of type %q", typ))
 		return nil
 	}
-	v, ok := d.(*frame.View[T])
+	c, ok := d.(*Cell[T])
 	if !ok {
 		var zero T
 		b.fail(fmt.Errorf("feature: dependency %q is not %T", typ, zero))
 	}
-	return v
+	return c
+}
+
+// input returns stream s's results, with its copy when c holds copies; empty on a nil c, which only
+// a failed Binder returns.
+func (c *Cell[T]) input(s int) Input[T] {
+	if c == nil {
+		return Input[T]{i: s}
+	}
+	in := Input[T]{v: c.View, i: s}
+	if s >= 0 && s < len(c.Copies) {
+		in.cp = &c.Copies[s]
+	}
+	return in
 }

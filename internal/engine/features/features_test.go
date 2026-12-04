@@ -66,9 +66,9 @@ func diffOf(id, dep string) feature.Feature {
 		Deps:     []string{dep},
 		Bind: func(b *feature.Binder) func() (float64, bool) {
 			in := feature.Dep[float64](b, dep)
-			vals := make([]float64, 0, 2)
+			scratch := make([]float64, 0, 2)
 			return func() (float64, bool) {
-				vals, _ = in.Data(2, vals)
+				vals, _ := in.Data(2, scratch)
 				if len(vals) < 2 {
 					return 0, false
 				}

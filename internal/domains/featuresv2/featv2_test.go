@@ -216,7 +216,7 @@ func bindOverRSI(t *testing.T, f feature.Feature, vals []float64) func() (float6
 	}
 	rv := frame.NewView(n-1, 300_000, frame.Current, true, buf)
 
-	b := feature.NewBinder([2]int{0, -1}, nil, nil, map[string]any{RSIID: &rv})
+	b := feature.NewBinder([2]int{0, -1}, nil, nil, map[string]any{RSIID: &feature.Cell[float64]{View: &rv}})
 	node := f.Bind.(feature.Bind[float64])(b)
 	if err := b.Err(); err != nil {
 		t.Fatalf("%s: Bind: %v", f.ID, err)
@@ -276,7 +276,7 @@ func bindOverReturns(t *testing.T, f feature.Feature, xs, ys []float64) func() (
 	}
 	rv := frame.NewView(n-1, 300_000, frame.Current, true, buf)
 
-	b := feature.NewBinder([2]int{0, 1}, nil, nil, map[string]any{ReturnsID: &rv})
+	b := feature.NewBinder([2]int{0, 1}, nil, nil, map[string]any{ReturnsID: &feature.Cell[Returns]{View: &rv}})
 	node := f.Bind.(feature.Bind[float64])(b)
 	if err := b.Err(); err != nil {
 		t.Fatalf("%s: Bind: %v", f.ID, err)

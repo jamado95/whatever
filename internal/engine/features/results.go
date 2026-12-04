@@ -12,7 +12,7 @@ import (
 
 // column is one composed ID's results with their value type erased: what the graph holds.
 type column interface {
-	cell() any                               // &view, the *frame.View[T] dependents bind to
+	cell() any                               // the *feature.Cell[T] dependents bind to
 	bind(b *feature.Binder, ring int) error  // the feature at b's coordinate, its node writing ring
 	alloc()                                  // the buffer, one ring per shape; New calls it once
 	bytes() int64                            // the buffer's size, from its shapes; allocates nothing
@@ -31,6 +31,7 @@ type results[T any] struct {
 	buf     *frame.Buffer[T]   // nil until alloc
 	view    frame.View[T]      // re-pinned each frame; nodes hold its address from Bind
 	nodes   []func() (T, bool) // by ring; nil where the ID does not run
+	cellv   feature.Cell[T]    // what dependents bind to: &view
 }
 
 /*
@@ -51,15 +52,17 @@ func newColumn(f feature.Feature, shapes []frame.Shape) (column, error) {
 }
 
 func newResults[T any](pair bool, bind feature.Bind[T], shapes []frame.Shape) *results[T] {
-	return &results[T]{
+	r := &results[T]{
 		onPairs: pair,
 		newNode: bind,
 		shapes:  shapes,
 		nodes:   make([]func() (T, bool), len(shapes)),
 	}
+	r.cellv.View = &r.view
+	return r
 }
 
-func (r *results[T]) cell() any { return &r.view }
+func (r *results[T]) cell() any { return &r.cellv }
 
 func (r *results[T]) bind(b *feature.Binder, ring int) error {
 	node := r.newNode(b)

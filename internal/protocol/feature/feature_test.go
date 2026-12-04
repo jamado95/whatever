@@ -1,6 +1,7 @@
 package feature
 
 import (
+	"math/rand/v2"
 	"slices"
 	"testing"
 
@@ -79,7 +80,7 @@ func TestBindInputs(t *testing.T) {
 	candles, results := buffers()
 	var cv frame.View[proto.Candle]
 	var rv frame.View[float64]
-	deps := map[string]any{"rsi": &rv}
+	deps := map[string]any{"rsi": &Cell[float64]{View: &rv}}
 	history := make([][]proto.Candle, 3)
 
 	single := NewBinder([2]int{1, -1}, &cv, history, deps)
@@ -133,7 +134,8 @@ func TestPairDataBars(t *testing.T) {
 	}
 	cv := frame.NewView(6, 300_000, frame.Current, true, candles)
 	rv := frame.Pin(cv, results)
-	a, b := PairDep[float64](NewBinder([2]int{0, 2}, &cv, nil, map[string]any{"rsi": &rv}), "rsi")
+	deps := map[string]any{"rsi": &Cell[float64]{View: &rv}}
+	a, b := PairDep[float64](NewBinder([2]int{0, 2}, &cv, nil, deps), "rsi")
 
 	xa, na := a.Data(3, nil)
 	xb, nb := b.Data(3, nil)
@@ -145,12 +147,126 @@ func TestPairDataBars(t *testing.T) {
 	}
 }
 
+/*
+TestInputCopy checks a dependency input reading the engine's copy against frame.Ring.Data, over random
+rings — direct and rolling; Fresh, Gap and missing updates; an end; writes wrapping past the slots —
+with a copy of random depth refilled at each written column as the engine refills it. Every read equals
+the ring's, in values and bars walked. It is the copy's exactly when no bar of the copy was skipped and
+n is within its depth, and is in dst otherwise.
+*/
+func TestInputCopy(t *testing.T) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	reads := [2]int{} // by whether the copy was read; empty reads not counted
+	for trial := range 300 {
+		period, window := int64(1+rng.IntN(3)), int64(1)
+		if rng.IntN(2) == 0 {
+			period, window = 1, int64(2+rng.IntN(3)) // rolling
+		}
+		bars := int64(2 + rng.IntN(12))
+		sh := frame.Shape{Slots: bars * window, Period: period, Window: window, Bars: bars}
+		buf := frame.NewBuffer[float64]([]frame.Shape{sh})
+		ring := buf.Ring(0)
+		first := period * int64(rng.IntN(3))
+		ring.Start(first)
+
+		var rv frame.View[float64]
+		depth := 1 + rng.IntN(int(bars)+2) // beyond the ring's bars at times
+		cell := &Cell[float64]{View: &rv, Copies: []Copy[float64]{{Vals: make([]float64, 0, depth)}}}
+		in := Dep[float64](NewBinder([2]int{0, -1}, nil, nil, map[string]any{"rsi": cell}), "rsi")
+		cp := &cell.Copies[0]
+
+		end := first + period*int64(rng.IntN(int(3*bars*window)))
+		for col := first; col <= end; col += period {
+			state := frame.Fresh
+			switch r := rng.IntN(10); {
+			case col == end && rng.IntN(3) == 0:
+				state = frame.Ended
+			case r < 2:
+				state = frame.Gap
+			case r < 3:
+				continue // no update: its slot holds an older column
+			}
+			ring.Put(col, float64(col), state)
+			rv = frame.NewView(col, 300_000, frame.Current, true, buf)
+			cp.Vals, cp.Walked = ring.Data(col, depth, cp.Vals) // the engine's refill
+
+			for n := 0; n <= depth+1; n++ {
+				got, walked := in.Data(n, make([]float64, 0, n))
+				want, wantWalked := ring.Data(col, n, nil)
+				if !slices.Equal(got, want) || walked != wantWalked {
+					t.Fatalf("trial %d, col %d, depth %d: Data(%d) = %v in %d bars, want %v in %d",
+						trial, col, depth, n, got, walked, want, wantWalked)
+				}
+				if len(got) == 0 {
+					continue
+				}
+				fromCopy := &got[0] == &cp.Vals[:1][0]
+				if want := cp.Walked == len(cp.Vals) && n <= depth; fromCopy != want {
+					t.Fatalf("trial %d, col %d, depth %d: Data(%d) read the copy: %v, want %v",
+						trial, col, depth, n, fromCopy, want)
+				}
+				if fromCopy {
+					reads[1]++
+				} else {
+					reads[0]++
+				}
+			}
+		}
+	}
+	if reads[0] == 0 || reads[1] == 0 {
+		t.Errorf("reads from the ring and the copy: %v, want both", reads)
+	}
+}
+
+/*
+TestInputCopyEnds covers which copy an input reads: a pair node's ends each read their own stream's, a
+stream whose copy has no depth reads the ring, and so does a dependency without copies.
+*/
+func TestInputCopyEnds(t *testing.T) {
+	candles, results := buffers()
+	cv := frame.NewView(3, 300_000, frame.Current, true, candles)
+	rv := frame.Pin(cv, results)
+	copies := make([]Copy[float64], 3) // stream 1 has no depth
+	for _, s := range []int{0, 2} {
+		copies[s].Vals, copies[s].Walked = rv.Data(s, 3, make([]float64, 0, 3))
+	}
+	withCopies := map[string]any{"rsi": &Cell[float64]{View: &rv, Copies: copies}}
+	without := map[string]any{"rsi": &Cell[float64]{View: &rv}}
+
+	a, b := PairDep[float64](NewBinder([2]int{0, 2}, &cv, nil, withCopies), "rsi")
+	for _, c := range []struct {
+		name string
+		in   Input[float64]
+		s    int
+		copy *Copy[float64] // nil when read from the ring
+	}{
+		{"first end", a, 0, &copies[0]},
+		{"second end", b, 2, &copies[2]},
+		{"a stream without depth", Dep[float64](NewBinder([2]int{1, -1}, &cv, nil, withCopies), "rsi"), 1, nil},
+		{"no copies", Dep[float64](NewBinder([2]int{0, -1}, &cv, nil, without), "rsi"), 0, nil},
+	} {
+		dst := make([]float64, 0, 3)
+		got, walked := c.in.Data(3, dst)
+		want := []float64{val(c.s, 3), val(c.s, 2), val(c.s, 1)}
+		if !slices.Equal(got, want) || walked != 3 {
+			t.Errorf("%s: Data = %v in %d bars, want %v in 3", c.name, got, walked, want)
+			continue
+		}
+		if c.copy != nil && &got[0] != &c.copy.Vals[0] {
+			t.Errorf("%s: read stream %d's copy", c.name, c.s)
+		}
+		if c.copy == nil && &got[0] != &dst[:1][0] {
+			t.Errorf("%s: did not read the ring into dst", c.name)
+		}
+	}
+}
+
 // TestBindErrors covers what a binder records: the wrong arity's function, an undeclared dependency,
-// and a dependency read as the wrong value type.
+// a dependency read as the wrong value type, and a dependency not held in a Cell.
 func TestBindErrors(t *testing.T) {
 	var cv frame.View[proto.Candle]
 	var rv frame.View[float64]
-	deps := map[string]any{"rsi": &rv}
+	deps := map[string]any{"rsi": &Cell[float64]{View: &rv}}
 	single, pair := [2]int{1, -1}, [2]int{0, 2}
 
 	for _, c := range []struct {
@@ -200,6 +316,12 @@ func TestBindErrors(t *testing.T) {
 			t.Errorf("%s: Err = %v, want %q", c.name, err, c.want)
 		}
 	}
+
+	b := NewBinder(single, &cv, nil, map[string]any{"rsi": &rv})
+	Dep[float64](b, "rsi")
+	if err, want := b.Err(), `feature: dependency "rsi" is not float64`; err == nil || err.Error() != want {
+		t.Errorf("a view instead of a cell: Err = %v, want %q", err, want)
+	}
 }
 
 // TestValidate covers the checks on one variant: an empty ID, a '-' in it, and an empty or repeated
@@ -230,16 +352,21 @@ func TestValidate(t *testing.T) {
 }
 
 // TestInputAllocations checks the hot path: with dst capacity, input reads allocate nothing, nor do
-// reads of a candle copy.
+// reads of a candle copy or of a dependency's copy.
 func TestInputAllocations(t *testing.T) {
 	candles, results := buffers()
 	cv := frame.NewView(3, 300_000, frame.Current, true, candles)
 	rv := frame.Pin(cv, results)
 	copied, _ := cv.Data(1, 4, nil)
 	history := [][]proto.Candle{nil, copied, nil}
-	b := NewBinder([2]int{1, -1}, &cv, history, map[string]any{"rsi": &rv})
+	b := NewBinder([2]int{1, -1}, &cv, history, map[string]any{"rsi": &Cell[float64]{View: &rv}})
 	c := Candles(b)
 	d := Dep[float64](b, "rsi")
+
+	copies := make([]Copy[float64], 3)
+	copies[1].Vals, copies[1].Walked = rv.Data(1, 4, make([]float64, 0, 4))
+	cb := NewBinder([2]int{1, -1}, &cv, nil, map[string]any{"rsi": &Cell[float64]{View: &rv, Copies: copies}})
+	cd := Dep[float64](cb, "rsi")
 
 	cdst := make([]proto.Candle, 0, 4)
 	ddst := make([]float64, 0, 4)
@@ -249,6 +376,7 @@ func TestInputAllocations(t *testing.T) {
 		c.Latest()
 		ddst, _ = d.Data(4, ddst)
 		d.Latest()
+		cd.Data(4, nil)
 	})
 	if allocs != 0 {
 		t.Errorf("%v allocations per read, want 0", allocs)
