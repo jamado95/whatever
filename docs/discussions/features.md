@@ -287,9 +287,10 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
   consumers resolve a composed ID once with `ViewOf` or `PairViewOf`, and a pair with
   `FeaturesView.Pair`.
 - **Memory warning.** `features.New` estimates the feature buffer's memory (results × slots × slot
-  size, and the candle copies) and logs a warning above 1 GiB, naming the lookback and the composed
-  IDs holding the most memory. Not universes: a result is stored once per composed ID and
-  coordinate, so universes sharing a pulled dependency cannot each be charged for it.
+  size, the dependency copies and the candle copies) and logs a warning above 1 GiB, naming the
+  lookback and the composed IDs holding the most memory, a dependency's copies counted in its ID.
+  Not universes: a result is stored once per composed ID and coordinate, so universes sharing a
+  pulled dependency cannot each be charged for it.
 
 ### Universes
 
@@ -388,7 +389,8 @@ per due pattern, `Step` runs a frame), `stage-7-data-logger-v2.md` (`data_logger
 engine, the bridge deleted, exporters reading results without their value type),
 `stage-8-returns-zscore.md` (`returns` and `zscore`, the first types only in the new registry, and the
 first struct result), `stage-9-corr.md` (`corr`, the first real pair feature, `Data`'s bar count, the
-universe injected into feature factories, and `BenchmarkStepGraph`).
+universe injected into feature factories, and `BenchmarkStepGraph`), `stage-10-dependency-copies.md`
+(dependency results read from a copy per stream, refilled when they fire).
 
 ### Node shape
 
@@ -408,7 +410,7 @@ universe injected into feature factories, and `BenchmarkStepGraph`).
 | Stream table | One entry per direct subscription and derived window; the index space of every layer | Composition root | `internal/protocol` |
 | Registry, config and universes | Type → factory; variants decoded strictly; `universes` block, `universe` per feature; universes built by their type | Config parse, composition root | `internal/registry`, `internal/config`, `internal/domains/universe` (universe types) |
 | Expansion | Variants × dependency variants × coordinates; validation; composed IDs; each variant's value type recovered; every node bound; the `Graph` | Engine construction | `internal/engine/features` (pure function) |
-| Feature engine | Allocate the rings (`frame.Buffer[T]` per composed ID) and one candle copy per stream, due-pattern schedules; `Step(view)` | `Run`, then each frame | `internal/engine/features` |
+| Feature engine | Allocate the rings (`frame.Buffer[T]` per composed ID), one candle copy per stream and each dependency's copies, due-pattern schedules; `Step(view)` | `Run`, then each frame | `internal/engine/features` |
 | Frame primitives | Generic rings and buffers, pinned `View[T]` | — | `internal/protocol/frame` |
 | Consumers | Exporter and strategies read through `feature.FeaturesView` | After `Step` | — |
 
@@ -444,8 +446,10 @@ type Bind[T any] = func(b *Binder) func() (T, bool)
   never reads an input.
 - Nodes read candles through `Input.Last(n)`, a prefix of the engine's copy of their stream, and
   dependencies through `Data(n, dst)`, which also returns the bars it walked: a pair node reading
-  history computes only when both ends read `n` values in `n` bars. Scratch, allocated in `Bind`,
-  holds dependency reads and working memory, never carried values.
+  history computes only when both ends read `n` values in `n` bars. Dependents bind to a `Cell`, the
+  dependency's view and the engine's copies of its results. Up to a copy's depth, when the copy has
+  no gap, `Data` returns the copy's values, read-only and valid during the call, and ignores `dst`.
+  Scratch, allocated in `Bind`, holds ring reads and working memory, never carried values.
 
 ### Scheduling
 
@@ -623,6 +627,13 @@ bound up with the strategy input contract ([[strategy-layer]]).
   with five references, 31 µs per frame at 10 streams, 0.40 ms at 100 and 5.2 ms at 1000 (35, 485 and
   4,985 pairs); with every pair, 37 µs at 10 and 3.2 ms at 100 (45 and 4,950); no allocation.
   `BenchmarkStep` is unchanged: 7.9 µs, 80 µs and 0.94 ms.
+- Dependency results are read from a copy per stream: a dependency whose history its dependents
+  read keeps a copy at each of their streams, as deep as their longest `Lookback`, refilled when it
+  fires with a value. `Input.Data` reads the copy when it has no gap, and the ring otherwise —
+  `docs/plans/features-layer-v2/stage-10-dependency-copies.md`. `BenchmarkStepGraph`, back to back
+  with stage 9's code: with five references per stream, 24 µs per frame at 10 streams, 0.30 ms at
+  100 and 4.0 ms at 1000 (21–26% faster); with every pair, 28 µs at 10 and 1.9 ms at 100 (23% and
+  39% faster); no allocation. `BenchmarkStep` unchanged: 7.8 µs, 80 µs and 0.98 ms.
 - Registered and working: `sma`, `ema`, `rsi`, `vwap`, `engulfing_candle`; on the feature engine only,
   `returns`, `zscore` and `corr`.
 - `swing_highlow` is broken behind a `wip` build tag. It duplicates swing-detection logic that also

@@ -29,9 +29,11 @@ Core Architecture
   - internal/engine/features: the feature engine — `Expand`, turning the composition root's specs
     (one per configured variant) and resolved universes into the feature graph; a typed result ring
     per composed ID and coordinate, one candle copy per stream that nodes read through
-    `Input.Last`; `New`, allocating them, building one schedule per due pattern and warning above
-    1 GiB; `Step`, running a frame serially and handing consumers its `feature.FeaturesView`, as
-    built per `docs/plans/features-layer-v2`
+    `Input.Last`, and a copy per stream of each dependency's results whose history its dependents
+    read, refilled when it fires with a value and read through `Input.Data` when it has no gap;
+    `New`, allocating them, building one schedule per due pattern and warning above 1 GiB; `Step`,
+    running a frame serially and handing consumers its `feature.FeaturesView`, as built per
+    `docs/plans/features-layer-v2`
 - internal/flow: data-flow primitives — pipe (generic combinators, fanout), align (cross-stream synchronizers), timing (tickers)
 - internal/protocol: the types layers exchange, each with its own invariants: domain interfaces,
   the stream table (`Streams`: one entry per direct subscription and derived window, built once by
@@ -43,9 +45,10 @@ Core Architecture
     beside the `Fresh` values; `Buffer.LatestAny`, the one read without the value type
   - internal/protocol/feature: the feature contract — `Feature` (what a factory configures: `ID`,
     `Lookback`, `Pair`, `Deps`, `Bind`) and `Bind[T]`, which takes a node's `Input[T]` handles from a
-    `Binder` and returns the node, a function computing its value; `Feature.Validate` checks what
-    the contract requires of any variant; `Spec`, one configured variant the composition root hands
-    the engine; `FeaturesView`, the feature layer at a frame that consumers read results through,
+    `Binder` and returns the node, a function computing its value; `Cell` and `Copy`, a dependency's
+    view and the engine's copies of its results, which dependents bind to; `Feature.Validate` checks
+    what the contract requires of any variant; `Spec`, one configured variant the composition root
+    hands the engine; `FeaturesView`, the feature layer at a frame that consumers read results through,
     valid until the next `Step`: `ViewOf` for stream results and `PairViewOf` for pair results, which
     `Results` holds apart, and `StreamResults` and `LatestAny` for readers that do not know the value
     type, as an exporter. Holds no buffer of its own: results live in the feature engine, whose

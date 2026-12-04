@@ -152,6 +152,50 @@ func pdiff() feature.Feature {
 	}
 }
 
+// window is its read of n bars of its dependency last's history, as readHash encodes it.
+func window(n int) feature.Feature {
+	return feature.Feature{
+		ID:       fmt.Sprintf("window_%d", n),
+		Lookback: n,
+		Deps:     []string{"last"},
+		Bind: func(b *feature.Binder) func() (float64, bool) {
+			in := feature.Dep[float64](b, "last")
+			scratch := make([]float64, 0, n)
+			return func() (float64, bool) {
+				return readHash(in.Data(n, scratch)), true
+			}
+		},
+	}
+}
+
+// pwindow is a pair feature over last: its first stream's read of n bars, as readHash encodes it,
+// less three times its second's.
+func pwindow(n int) feature.Feature {
+	return feature.Feature{
+		ID:       fmt.Sprintf("pwindow_%d", n),
+		Lookback: n,
+		Pair:     true,
+		Deps:     []string{"last"},
+		Bind: func(b *feature.Binder) func() (float64, bool) {
+			x, y := feature.PairDep[float64](b, "last")
+			sx, sy := make([]float64, 0, n), make([]float64, 0, n)
+			return func() (float64, bool) {
+				return readHash(x.Data(n, sx)) - 3*readHash(y.Data(n, sy)), true
+			}
+		},
+	}
+}
+
+// readHash encodes a history read: its values weighted by position, and the bars walked. Test closes
+// are integers, so it is exact.
+func readHash(vals []float64, walked int) float64 {
+	h := float64(walked) * 1e12
+	for k, v := range vals {
+		h += float64(k+1) * v
+	}
+	return h
+}
+
 // ratio is its dependency sum's value over its dependency last's.
 func ratio() feature.Feature {
 	return feature.Feature{

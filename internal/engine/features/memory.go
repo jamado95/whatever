@@ -14,10 +14,11 @@ import (
 const memoryLimit = 1 << 30
 
 /*
-memoryWarning estimates what New allocates for g — every result ring's slots and each stream's candle
-copy — from their sizes, allocating nothing. Above memoryLimit it returns a warning naming the total,
-the lookback every result ring holds, and the three composed IDs holding the most memory, ties by ID.
-Candle copies count in the total only: they belong to streams, not IDs.
+memoryWarning estimates what New allocates for g — every result ring's slots, every dependency copy and
+each stream's candle copy — from their sizes, allocating nothing. Above memoryLimit it returns a
+warning naming the total, the lookback every result ring holds, and the three composed IDs holding the
+most memory, ties by ID. Dependency copies count in their ID's; candle copies in the total only: they
+belong to streams, not IDs.
 */
 func memoryWarning(g *Graph) (string, bool) {
 	type usage struct {

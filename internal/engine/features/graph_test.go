@@ -1,6 +1,7 @@
 package features
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -12,8 +13,10 @@ import (
 // pair is the coordinate of the pair (a, b).
 func pair(a, b int) [2]int { return [2]int{a, b} }
 
-// TestGraphNoRings covers the split between graph and engine: newGraph binds every node and allocates
-// no ring, and New allocates them, the nodes then reading and writing without being bound again.
+/*
+TestGraphNoRings covers the split between graph and engine: newGraph binds every node and allocates no
+ring or copy, and New allocates them, the nodes then reading and writing without being bound again.
+*/
 func TestGraphNoRings(t *testing.T) {
 	st := testStreams()
 	g, err := newGraph(st, slices.Concat(
@@ -24,10 +27,13 @@ func TestGraphNoRings(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	lastCol := g.columns["last"].(*results[float64])
+	lastCol := resultsOf[float64](t, g.columns["last"]) // diff reads its history: a copy on btc5m
 	diffCol := g.columns["diff-last"].(*results[float64])
 	if lastCol.buf != nil || diffCol.buf != nil {
 		t.Fatalf("newGraph allocated a buffer")
+	}
+	if lastCol.cellv.Copies[btc5m].Vals != nil {
+		t.Fatalf("newGraph allocated a copy")
 	}
 	if lastCol.nodes[btc5m] == nil || diffCol.nodes[btc5m] == nil {
 		t.Errorf("a node on btc5m is not bound")
@@ -37,10 +43,13 @@ func TestGraphNoRings(t *testing.T) {
 	}
 
 	e := New(g, quietLog())
+	if c := lastCol.cellv.Copies[btc5m].Vals; cap(c) != 2 {
+		t.Fatalf("New allocated a copy of capacity %d, want 2", cap(c))
+	}
 	buf := streamCandles(st, 3)
 	for col := int64(0); col < 3; col++ {
 		e.pin(at(buf, col))
-		lastCol.fire(btc5m, col)
+		g.columns["last"].fire(btc5m, col)
 		diffCol.fire(btc5m, col)
 	}
 	want := closeAt(btc5m, 2) - closeAt(btc5m, 1)
@@ -83,6 +92,43 @@ func TestGraphDepths(t *testing.T) {
 	for s, h := range g.history {
 		if cap(h) != want[s] || (want[s] == 0) != (h == nil) {
 			t.Errorf("stream %d: copy of capacity %d (nil %t), want %d", s, cap(h), h == nil, want[s])
+		}
+	}
+}
+
+/*
+TestGraphCopyDepths covers dependency copy sizes: a dependency's depth at a stream is the longest
+Lookback among the instances reading it there, a pair's counting on both ends; readers with a Lookback
+of 1 leave none, and each dependency of a chain has its own. newGraph makes the columns with a depth
+copied, with those depths, and leaves the rest without copies.
+*/
+func TestGraphCopyDepths(t *testing.T) {
+	st := testStreams()
+	deps := map[string]string{"last": "last"}
+	instances := slices.Concat(
+		on(last(), stream(direct1h), stream(btc5m), stream(eth5m), stream(rolling1h)),
+		over(window(3), "window_3-last", deps, stream(btc5m)),
+		over(window(6), "window_6-last", deps, stream(btc5m), stream(rolling1h)),
+		over(pwindow(4), "pwindow_4-last", deps, pair(btc5m, eth5m)),
+		over(pdiff(), "pdiff-last", deps, pair(direct1h, rolling1h)), // Lookback 1
+		over(seen(), "seen-last", deps, stream(eth5m)),               // Lookback 1
+		over(diff(), "diff-last", deps, stream(direct1h)),
+		over(ddiff(), "ddiff-diff-last", map[string]string{"diff": "diff-last"}, stream(direct1h)),
+	)
+
+	want := map[string][]int{"last": make([]int, 4), "diff-last": make([]int, 4)}
+	want["last"][direct1h], want["last"][btc5m], want["last"][eth5m], want["last"][rolling1h] = 2, 6, 4, 6
+	want["diff-last"][direct1h] = 2
+	got := copyDepths(st, instances)
+	if !maps.EqualFunc(got, want, slices.Equal) {
+		t.Errorf("depths = %v, want %v", got, want)
+	}
+
+	g := mustGraph(t, st, instances)
+	for id, c := range g.columns {
+		cp, ok := c.(*copied[float64])
+		if ok != (want[id] != nil) || ok && !slices.Equal(cp.depths, want[id]) {
+			t.Errorf("%s: column %T, want copied %t with depths %v", id, c, want[id] != nil, want[id])
 		}
 	}
 }

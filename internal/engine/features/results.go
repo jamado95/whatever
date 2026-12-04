@@ -15,7 +15,7 @@ type column interface {
 	cell() any                               // the *feature.Cell[T] dependents bind to
 	bind(b *feature.Binder, ring int) error  // the feature at b's coordinate, its node writing ring
 	alloc()                                  // the buffer, one ring per shape; New calls it once
-	bytes() int64                            // the buffer's size, from its shapes; allocates nothing
+	bytes() int64                            // the buffer's size and its copies', from their sizes; allocates nothing
 	buffer() any                             // the *frame.Buffer[T] consumers' views pin; nil until alloc
 	pair() bool                              // whether its rings are pairs', not streams'
 	pin(v frame.View[proto.Candle])          // view at v's frame; every read follows it
@@ -31,27 +31,37 @@ type results[T any] struct {
 	buf     *frame.Buffer[T]   // nil until alloc
 	view    frame.View[T]      // re-pinned each frame; nodes hold its address from Bind
 	nodes   []func() (T, bool) // by ring; nil where the ID does not run
-	cellv   feature.Cell[T]    // what dependents bind to: &view
+	cellv   feature.Cell[T]    // what dependents bind to: &view, and copied's copies
+}
+
+/*
+copied is a column whose history dependents read: results with a copy at each stream with a depth,
+refilled when its node fires with a value. Columns without copies stay results, so their firing pays
+nothing for them.
+*/
+type copied[T any] struct {
+	*results[T]
+	depths []int // by stream; 0 without a copy
 }
 
 /*
 newColumn is the engine's switch: one case per supported value type. A struct value type adds a case,
-importing its feature's domain package, as featv2.Returns does. It allocates no ring, so any feature
-can be checked with it.
+importing its feature's domain package, as featv2.Returns does. It returns a copied column when given
+depths, by stream (copyDepths), and allocates no ring or copy, so any feature can be checked with it.
 */
-func newColumn(f feature.Feature, shapes []frame.Shape) (column, error) {
+func newColumn(f feature.Feature, shapes []frame.Shape, depths []int) (column, error) {
 	switch bind := f.Bind.(type) {
 	case feature.Bind[float64]:
-		return newResults(f.Pair, bind, shapes), nil
+		return newResults(f.Pair, bind, shapes, depths), nil
 	case feature.Bind[int]:
-		return newResults(f.Pair, bind, shapes), nil
+		return newResults(f.Pair, bind, shapes, depths), nil
 	case feature.Bind[featv2.Returns]:
-		return newResults(f.Pair, bind, shapes), nil
+		return newResults(f.Pair, bind, shapes, depths), nil
 	}
 	return nil, fmt.Errorf("features: %s: unsupported Bind %T", f.ID, f.Bind)
 }
 
-func newResults[T any](pair bool, bind feature.Bind[T], shapes []frame.Shape) *results[T] {
+func newResults[T any](pair bool, bind feature.Bind[T], shapes []frame.Shape, depths []int) column {
 	r := &results[T]{
 		onPairs: pair,
 		newNode: bind,
@@ -59,7 +69,11 @@ func newResults[T any](pair bool, bind feature.Bind[T], shapes []frame.Shape) *r
 		nodes:   make([]func() (T, bool), len(shapes)),
 	}
 	r.cellv.View = &r.view
-	return r
+	if depths == nil {
+		return r
+	}
+	r.cellv.Copies = make([]feature.Copy[T], len(depths)) // binders take their addresses
+	return &copied[T]{results: r, depths: depths}
 }
 
 func (r *results[T]) cell() any { return &r.cellv }
@@ -102,4 +116,38 @@ func (r *results[T]) fire(ring int, col int64) bool {
 func (r *results[T]) skip(ring int, col int64, s frame.State) {
 	var zero T
 	r.buf.Ring(ring).Put(col, zero, s)
+}
+
+// alloc allocates the buffer, then each copy as deep as its stream's depth.
+func (c *copied[T]) alloc() {
+	c.results.alloc()
+	for s, d := range c.depths {
+		if d > 0 {
+			c.cellv.Copies[s].Vals = make([]T, 0, d)
+		}
+	}
+}
+
+// bytes is the buffer's size and the copies'.
+func (c *copied[T]) bytes() int64 {
+	var vals int64
+	for _, d := range c.depths {
+		vals += int64(d)
+	}
+	var zero T
+	return c.results.bytes() + vals*int64(unsafe.Sizeof(zero))
+}
+
+/*
+fire runs the node as results does and, after a value, refills the ring's copy where it has one: the
+ring's Data at the copy's depth and the column, before any dependent runs.
+*/
+func (c *copied[T]) fire(ring int, col int64) bool {
+	if !c.results.fire(ring, col) {
+		return false
+	}
+	if cp := &c.cellv.Copies[ring]; cap(cp.Vals) > 0 {
+		cp.Vals, cp.Walked = c.buf.Ring(ring).Data(col, cap(cp.Vals), cp.Vals)
+	}
+	return true
 }

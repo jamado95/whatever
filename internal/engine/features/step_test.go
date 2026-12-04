@@ -97,8 +97,8 @@ func TestStepLegs(t *testing.T) {
 	}
 	diffAt := func(s int, col int64) float64 { return closeAt(s, col) - closeAt(s, col-1) }
 
-	lasts := r.g.columns["last"].(*results[float64])
-	diffs := r.g.columns["diff-last"].(*results[float64])
+	lasts := resultsOf[float64](t, r.g.columns["last"])
+	diffs := resultsOf[float64](t, r.g.columns["diff-last"])
 	for col := int64(0); col <= 12; col++ {
 		v := r.e.Step(frame.NewView(col, testStride, frame.Current, col != 5, r.buf))
 		lastAt, diffOf := mustView[float64](t, v, "last"), mustView[float64](t, v, "diff-last")
@@ -290,6 +290,83 @@ func TestStepBruteForce(t *testing.T) {
 }
 
 /*
+TestStepCopies covers dependents reading history through their dependency's copies. Over random legs
+on direct and rolling streams, every read by window_3, window_6 and pwindow_4 over last, as its result
+encodes it, equals last's own read through ViewOf at the frame, whether last's copy had a gap or not;
+both occur.
+*/
+func TestStepCopies(t *testing.T) {
+	st := testStreams()
+	deps := map[string]string{"last": "last"}
+	all := [][2]int{stream(direct1h), stream(btc5m), stream(eth5m), stream(rolling1h)}
+	pairs := [][2]int{pair(btc5m, eth5m), pair(direct1h, rolling1h)}
+	windows := map[string]int{"window_3-last": 3, "window_6-last": 6}
+	instances := slices.Concat(
+		on(last(), all...),
+		over(window(3), "window_3-last", deps, all...),
+		over(window(6), "window_6-last", deps, all...),
+		over(pwindow(4), "pwindow_4-last", deps, pairs...),
+	)
+	fired := func(v frame.View[float64], i int) bool {
+		_, s, age := v.Latest(i)
+		return s == frame.Fresh && age == 0
+	}
+
+	const cols = 200
+	var reads [2]int // by whether last's copy at the read's stream had no gap
+	for seed := uint64(1); seed <= 4; seed++ {
+		buf := randomLegs(st, cols, rand.New(rand.NewPCG(seed, seed)))
+		g := mustGraph(t, st, instances)
+		e := New(g, quietLog())
+		copies := resultsOf[float64](t, g.columns["last"]).cellv.Copies
+		count := func(s int) {
+			if c := copies[s]; c.Walked == len(c.Vals) {
+				reads[1]++
+			} else {
+				reads[0]++
+			}
+		}
+
+		for col := int64(0); col < cols; col++ {
+			fv := e.Step(at(buf, col))
+			lv := mustView[float64](t, fv, "last")
+			for id, n := range windows {
+				v := mustView[float64](t, fv, id)
+				for s := range st.All {
+					if !fired(v, s) {
+						continue
+					}
+					got, _, _ := v.Latest(s)
+					if want := readHash(lv.Data(s, n, nil)); got != want {
+						t.Fatalf("seed %d, %s on %s at %d: read %v, want %v",
+							seed, id, coordinate(st, stream(s)), col, got, want)
+					}
+					count(s)
+				}
+			}
+
+			pv := mustPairView[float64](t, fv, "pwindow_4-last")
+			for _, p := range pairs {
+				i, _ := fv.Pair(p[0], p[1])
+				if !fired(pv, i) {
+					continue
+				}
+				got, _, _ := pv.Latest(i)
+				if want := readHash(lv.Data(p[0], 4, nil)) - 3*readHash(lv.Data(p[1], 4, nil)); got != want {
+					t.Fatalf("seed %d, pwindow_4-last on %s at %d: read %v, want %v",
+						seed, coordinate(st, p), col, got, want)
+				}
+				count(p[0])
+				count(p[1])
+			}
+		}
+	}
+	if reads[0] == 0 || reads[1] == 0 {
+		t.Errorf("reads with a gap in the copy and without: %v, want both", reads)
+	}
+}
+
+/*
 randomLegs is a buffer over st with its test closes at every due column below cols, its legs drawn
 from rng per stream: a start in the first quarter, an end in the second half for about half of them,
 and a Gap at about one due column in ten between.
@@ -411,6 +488,10 @@ func readSlot(c column, ring int, col int64) (frame.Slot[any], bool, frame.State
 	case *results[float64]:
 		return readRing(r.buf.Ring(ring), col)
 	case *results[int]:
+		return readRing(r.buf.Ring(ring), col)
+	case *copied[float64]:
+		return readRing(r.buf.Ring(ring), col)
+	case *copied[int]:
 		return readRing(r.buf.Ring(ring), col)
 	}
 	panic(fmt.Sprintf("column %T", c))

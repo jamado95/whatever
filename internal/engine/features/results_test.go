@@ -17,7 +17,7 @@ func stream(i int) [2]int { return [2]int{i, -1} }
 // mustColumn builds f's column over shapes, its results typed T.
 func mustColumn[T any](t *testing.T, f feature.Feature, sh []frame.Shape) *results[T] {
 	t.Helper()
-	col, err := newColumn(f, sh)
+	col, err := newColumn(f, sh, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,6 +26,19 @@ func mustColumn[T any](t *testing.T, f feature.Feature, sh []frame.Shape) *resul
 		t.Fatalf("%s: column is %T", f.ID, col)
 	}
 	return r
+}
+
+// resultsOf is column c's results typed T, whether it keeps copies or not.
+func resultsOf[T any](t *testing.T, c column) *results[T] {
+	t.Helper()
+	switch c := c.(type) {
+	case *results[T]:
+		return c
+	case *copied[T]:
+		return c.results
+	}
+	t.Fatalf("column is %T", c)
+	return nil
 }
 
 // bound builds f's column over n rings, binds it on stream i at its ring, reading candle copies from
@@ -97,7 +110,7 @@ func TestColumnValueTypes(t *testing.T) {
 		}}, "features: old: unsupported Bind func(*feature.Binder) (func() (float64, bool), error)"},
 		{feature.Feature{ID: "none"}, "features: none: unsupported Bind <nil>"},
 	} {
-		if _, err := newColumn(c.f, shapes(1)); err == nil || err.Error() != c.want {
+		if _, err := newColumn(c.f, shapes(1), nil); err == nil || err.Error() != c.want {
 			t.Errorf("%s: err = %v, want %q", c.f.ID, err, c.want)
 		}
 	}
@@ -265,13 +278,87 @@ func TestColumnSkip(t *testing.T) {
 	}
 }
 
-// TestColumnAllocations checks the hot path: pinning, firing and skipping allocate nothing.
+/*
+TestColumnCopies covers a column whose history dependents read: newColumn makes it copied only when
+given depths; after a fire with a value, a stream's copy holds the ring's read at its depth and that
+column, gaps included; after a fire returning false or a skip, it keeps what it held; a stream without
+a depth has no copy; and its size counts the copies.
+*/
+func TestColumnCopies(t *testing.T) {
+	mustColumn[float64](t, last(), shapes(2)) // without depths: results
+	c, err := newColumn(last(), shapes(2), []int{3, 0})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cp, ok := c.(*copied[float64])
+	if !ok {
+		t.Fatalf("with depths: column %T, want copied", c)
+	}
+
+	buf := candles(2, 8)
+	buf.Ring(0).Put(5, proto.Candle{}, frame.Gap) // last cannot compute at 5
+	var cv frame.View[proto.Candle]
+	for i := range 2 {
+		if err := c.bind(feature.NewBinder(stream(i), &cv, nil, nil), i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.alloc()
+	copies := cp.cellv.Copies
+	if cap(copies[0].Vals) != 3 || copies[1].Vals != nil {
+		t.Fatalf("copies of capacity %d and %d (nil %t), want 3 and none",
+			cap(copies[0].Vals), cap(copies[1].Vals), copies[1].Vals == nil)
+	}
+
+	holds := func(col, at int64) {
+		t.Helper()
+		want, walked := cp.buf.Ring(0).Data(at, 3, nil)
+		if got := copies[0]; !slices.Equal(got.Vals, want) || got.Walked != walked {
+			t.Errorf("at %d: copy %v in %d bars, want the read at %d: %v in %d",
+				col, got.Vals, got.Walked, at, want, walked)
+		}
+	}
+	for col := int64(0); col < 8; col++ {
+		cv = at(buf, col)
+		c.pin(cv)
+		if col == 4 {
+			c.skip(0, col, frame.Gap)
+		} else {
+			c.fire(0, col)
+		}
+		c.fire(1, col)
+		switch col {
+		case 3, 4, 5:
+			holds(col, 3) // a value at 3, then a skip and a fire returning false
+		case 7:
+			holds(col, 7) // across the Gap slots at 4 and 5
+		}
+	}
+	if copies[1].Vals != nil {
+		t.Errorf("stream 1 has a copy")
+	}
+
+	if got, want := c.bytes(), resultsOf[float64](t, c).bytes()+3*8; got != want {
+		t.Errorf("bytes = %d, want %d", got, want)
+	}
+}
+
+// TestColumnAllocations checks the hot path: pinning, firing, refilling copies and skipping allocate
+// nothing.
 func TestColumnAllocations(t *testing.T) {
 	buf := candles(1, 6)
 	var cv frame.View[proto.Candle]
 	history := [][]proto.Candle{make([]proto.Candle, 0, 3)}
 	sumCol := bound[float64](t, sum(3), 1, 0, &cv, history)
 	signCol := bound[int](t, sign(), 1, 0, &cv, nil)
+	lastCol, err := newColumn(last(), shapes(1), []int{3})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lastCol.bind(feature.NewBinder(stream(0), &cv, nil, nil), 0); err != nil {
+		t.Fatal(err)
+	}
+	lastCol.alloc()
 	view := at(buf, 5)
 	cv = view
 	refill(history, []int{3}, []frame.State{streamLeg(view, 0)}, view)
@@ -281,8 +368,10 @@ func TestColumnAllocations(t *testing.T) {
 	allocs := testing.AllocsPerRun(100, func() {
 		col.pin(view)
 		ints.pin(view)
+		lastCol.pin(view)
 		col.fire(0, 5)
 		ints.fire(0, 5)
+		lastCol.fire(0, 5)
 		col.skip(0, 6, frame.Gap)
 		ints.skip(0, 6, frame.Gap)
 	})

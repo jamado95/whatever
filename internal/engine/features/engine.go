@@ -24,8 +24,9 @@ type Engine struct {
 
 /*
 New warns on log when the feature buffers would exceed memoryLimit, then allocates every column's
-buffer and each read stream's candle copy, indexes the columns' buffers for consumers, and builds the
-schedules: the nodes' periods, and for each due pattern the nodes due there, in serial order.
+buffer and dependency copies and each read stream's candle copy, indexes the columns' buffers for
+consumers, and builds the schedules: the nodes' periods, and for each due pattern the nodes due there,
+in serial order.
 */
 func New(g *Graph, log *logger.Logger) *Engine {
 	if msg, ok := memoryWarning(g); ok {

@@ -33,8 +33,8 @@ type node struct {
 
 /*
 Graph is a validated feature graph: one column per composed ID with every node bound, and no ring or
-candle copy allocated. The engine's factory builds it, so --validate-only covers it. It runs once: its
-nodes hold the addresses of its views and candle copies.
+copy allocated. The engine's factory builds it, so --validate-only covers it. It runs once: its nodes
+hold the addresses of its views, candle copies and dependency copies.
 */
 type Graph struct {
 	columns  map[string]column        // by composed ID
@@ -52,10 +52,10 @@ type Graph struct {
 func (g *Graph) Lookback() int { return g.lookback }
 
 /*
-newGraph builds the pair table from the pair instances, sizes one column per composed ID and each
-stream's candle copy, and binds every instance. Rings hold L bars, L the longest Lookback, at least 1:
-a stream's at its Period and Window, a pair's at max(Pa, Pb) with its coarser end's bar. Every problem
-is reported, joined.
+newGraph builds the pair table from the pair instances, sizes one column per composed ID, each
+stream's candle copy and each dependency's copies, and binds every instance. Rings hold L bars, L the
+longest Lookback, at least 1: a stream's at its Period and Window, a pair's at max(Pa, Pb) with its
+coarser end's bar. Every problem is reported, joined.
 */
 func newGraph(streams *proto.Streams, instances []instance) (*Graph, error) {
 	fit, errs := check(streams, instances)
@@ -67,7 +67,7 @@ func newGraph(streams *proto.Streams, instances []instance) (*Graph, error) {
 		depth:    depths(streams, fit),
 		lookback: lookback(fit),
 	}
-	shapes := g.shapes(streams, fit)
+	shapes, copies := g.shapes(streams, fit), copyDepths(streams, fit)
 	for _, in := range fit {
 		sh, ok := shapes[in.id]
 		if !ok {
@@ -75,7 +75,7 @@ func newGraph(streams *proto.Streams, instances []instance) (*Graph, error) {
 		}
 		delete(shapes, in.id)
 
-		c, err := newColumn(in.feature, sh)
+		c, err := newColumn(in.feature, sh, copies[in.id])
 		if err != nil {
 			errs = append(errs, err)
 			continue
@@ -306,6 +306,33 @@ func depths(st *proto.Streams, instances []instance) []int {
 		}
 	}
 	return d
+}
+
+/*
+copyDepths returns, by dependency composed ID, each stream's copy depth: the longest Lookback among the
+instances reading it there, a pair's counting on both ends; 0 below 2, as a Lookback of 1 reads only
+the latest result. An ID without a depth at any stream is absent.
+*/
+func copyDepths(st *proto.Streams, instances []instance) map[string][]int {
+	out := make(map[string][]int)
+	for _, in := range instances {
+		if in.feature.Lookback < 2 {
+			continue
+		}
+		for _, id := range in.deps {
+			d, ok := out[id]
+			if !ok {
+				d = make([]int, len(st.All))
+				out[id] = d
+			}
+			for _, s := range in.at {
+				if s >= 0 {
+					d[s] = max(d[s], in.feature.Lookback)
+				}
+			}
+		}
+	}
+	return out
 }
 
 // ring returns the ring of a coordinate: a stream's index, or its pair's in the pair table.
