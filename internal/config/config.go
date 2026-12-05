@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -14,14 +15,60 @@ type Config struct {
 	Providers     []ComponentConfig    `json:"providers"`
 	Strategies    []ComponentConfig    `json:"strategies"`
 	Features      []FeatureConfig      `json:"features"`
-	Subscriptions []proto.Subscription `json:"subscriptions"`
+	Universes     []UniverseConfig     `json:"universes"`
+	Subscriptions []SubscriptionConfig `json:"subscriptions"`
 	Engine        EngineConfig         `json:"engine"`
+}
+
+// SubscriptionConfig is a subscriptions entry, built by the composition root with
+// proto.NewSubscription.
+type SubscriptionConfig struct {
+	Symbol    string                       `json:"symbol"`
+	Timeframe proto.Timeframe              `json:"timeframe"`
+	Provider  string                       `json:"provider"`
+	Derive    proto.TimeframeDerivationSet `json:"derive"`
 }
 
 type FeatureConfig struct {
 	Type     string           `json:"type"`
 	Disabled bool             `json:"disabled"`
+	Universe string           `json:"universe"` // a universe's name; every variant runs on it
 	Variants []map[string]any `json:"variants"`
+}
+
+// UniverseConfig is a universes entry: a named component whose non-reserved keys are its type's
+// options, checked by its factory rather than here.
+type UniverseConfig struct {
+	Name string
+	Type string
+	Opts map[string]any
+}
+
+// UnmarshalJSON takes name and type, each a string if present, and leaves every other key in Opts.
+func (u *UniverseConfig) UnmarshalJSON(data []byte) error {
+	var raw map[string]any
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+
+	for _, f := range []struct {
+		key string
+		dst *string
+	}{{"name", &u.Name}, {"type", &u.Type}} {
+		v, ok := raw[f.key]
+		if !ok {
+			continue
+		}
+		s, ok := v.(string)
+		if !ok {
+			return fmt.Errorf("universe '%s' must be a string", f.key)
+		}
+		*f.dst = s
+		delete(raw, f.key)
+	}
+	u.Opts = raw
+
+	return nil
 }
 
 // ComponentConfig is a component block whose non-reserved keys are the
@@ -124,50 +171,37 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("failed to parse config: %w", err)
 	}
 
-	if err := cfg.validate(); err != nil {
-		return nil, err
+	if errs := cfg.validate(); len(errs) > 0 {
+		return nil, errors.Join(errs...)
 	}
 
 	return &cfg, nil
 }
 
-func (c *Config) validate() error {
+// validate returns every shape error in the file: features, subscriptions, providers, universes and
+// the engine, each path-named. Subscriptions are checked when built.
+func (c *Config) validate() []error {
+	var errs []error
+	fail := func(format string, args ...any) {
+		errs = append(errs, fmt.Errorf(format, args...))
+	}
+
+	universes := make(map[string]bool, len(c.Universes))
+	for _, u := range c.Universes {
+		universes[u.Name] = true
+	}
+
 	for i, f := range c.Features {
 		if f.Type == "" {
-			return fmt.Errorf("features[%d]: missing required 'type' field", i)
+			fail("features[%d]: missing required 'type' field", i)
+		}
+		if !f.Disabled && f.Universe != "" && !universes[f.Universe] {
+			fail("features[%d] (%s): unknown universe %q", i, f.Type, f.Universe)
 		}
 	}
 
 	if len(c.Subscriptions) == 0 {
-		return fmt.Errorf("subscriptions: at least one subscription is required")
-	}
-	seen := make(map[string]bool, len(c.Subscriptions))
-	for i, s := range c.Subscriptions {
-		if s.Symbol == "" {
-			return fmt.Errorf("subscriptions[%d]: missing required 'symbol' field", i)
-		}
-		if s.Timeframe == "" {
-			return fmt.Errorf("subscriptions[%d]: missing required 'timeframe' field", i)
-		}
-		if s.Provider == "" {
-			return fmt.Errorf("subscriptions[%d]: missing required 'provider' field", i)
-		}
-		if seen[s.ID()] {
-			return fmt.Errorf("subscriptions[%d]: duplicate subscription %q", i, s.ID())
-		}
-		seen[s.ID()] = true
-
-		// Each derived window must be coarser than its source and a multiple of it.
-		for _, tf := range s.Derive.List() {
-			if tf.TimeframeMs() <= s.Timeframe.TimeframeMs() {
-				return fmt.Errorf("subscriptions[%d] (%s): derive %q must be coarser than %q",
-					i, s.ID(), tf, s.Timeframe)
-			}
-			if tf.TimeframeMs()%s.Timeframe.TimeframeMs() != 0 {
-				return fmt.Errorf("subscriptions[%d] (%s): derive %q must be a multiple of %q",
-					i, s.ID(), tf, s.Timeframe)
-			}
-		}
+		fail("subscriptions: at least one subscription is required")
 	}
 
 	// Provider instance names must be unique so a subscription's provider
@@ -178,19 +212,40 @@ func (c *Config) validate() error {
 			continue
 		}
 		if names[p.Name] {
-			return fmt.Errorf("providers[%d]: duplicate provider name %q", i, p.Name)
+			fail("providers[%d]: duplicate provider name %q", i, p.Name)
 		}
 		// Reserved for derived streams, so their IDs never collide with direct ones.
 		if strings.HasPrefix(p.Name, proto.DerivedProviderPrefix) {
-			return fmt.Errorf("providers[%d]: name %q must not start with %q",
-				i, p.Name, proto.DerivedProviderPrefix)
+			fail("providers[%d]: name %q must not start with %q", i, p.Name, proto.DerivedProviderPrefix)
 		}
 		names[p.Name] = true
 	}
 
-	if c.Engine.Type == "" {
-		return fmt.Errorf("engine: missing required 'type' field")
+	named := make(map[string]bool, len(c.Universes))
+	for i, u := range c.Universes {
+		if u.Name == "" {
+			fail("universes[%d]: missing required 'name' field", i)
+		} else if named[u.Name] {
+			fail("universes[%d]: duplicate universe name %q", i, u.Name)
+		}
+		named[u.Name] = true
+
+		if u.Type == "" {
+			fail("%s: missing required 'type' field", universePath(i, u.Name))
+		}
 	}
 
-	return nil
+	if c.Engine.Type == "" {
+		fail("engine: missing required 'type' field")
+	}
+
+	return errs
+}
+
+// universePath is universe i's error prefix, universes[i] (name).
+func universePath(i int, name string) string {
+	if name == "" {
+		return fmt.Sprintf("universes[%d]", i)
+	}
+	return fmt.Sprintf("universes[%d] (%s)", i, name)
 }

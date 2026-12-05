@@ -23,6 +23,9 @@ so there is no Python setup step.
 | `make validate [CONFIG=]` | Validate a config and exit without running anything. |
 | `./whatever [flags]` | Run a previously built binary. |
 
+The config file format — every block and field, universes by example, common errors — is in
+[configs/README.md](../configs/README.md).
+
 Engine type, provider, features, symbol and limits are all set in the config file; the two flags
 below only choose *which* file and *whether to run it*. Ctrl-C shuts down cleanly. Configs live in
 `configs/`. As checked in, `make run` executes the `data_logger_v2` engine
@@ -47,12 +50,17 @@ make validate
 ### Data layer v2 run
 
 `configs/data_logger_v2.json`, the default config, runs the `data_logger_v2` engine on the data
-layer v2 module (`internal/engine/data`): BTCUSDT 5m deriving a rolling 1h, plus a direct 1d, from
-the 2024 `binance_csv` files, with `configs/data_logger.json`'s features, `fixed` pacing at 50 ms
-and `limit` 1000 frames.
-Each frame is logged (`event=frame`); every stream update is exported once, with its features, to
-one JSONL file in `data/exports/` (`multi_multi_data_logger_v2_<start>_<end>.jsonl`) — 5m, rolling
-1h and 1d rows mixed, told apart by `timeframe`. The rolling 1h updates at every 5m close.
+layer v2 module (`internal/engine/data`) and the feature engine (`internal/engine/features`): for
+BTCUSDT and ETHUSDT each, 5m deriving a rolling 1h, 1h deriving a rolling 1d, and a direct 1d, from
+the 2024-01 `binance_csv` files, unpaced (`realtime`) and `limit` 10000 frames. Its features are
+`configs/data_logger.json`'s with `rsi` enabled, plus `returns_1`, `zscore_50` over `rsi` and
+`corr_100-returns_1` on the `same_bar` universe: the 5m pair, and every pair of the four 1h streams.
+Each frame is logged (`event=frame`); every stream update is exported once as a row to one JSONL file
+in `data/exports/` (`data_logger_v2_<start>_<end>.jsonl`), the streams' rows mixed. A row names its
+`stream`, then its `symbol`, `timeframe`, candle and `features`; a pair feature's value is keyed by the
+other stream's ID (`configs/README.md` § Engine). The rolling 1h updates at every 5m close, the rolling
+1d at every 1h close. Feature keys are the ports' IDs, defaults included (`ema_20_s2`); `data_logger`
+exports the originals' (`ema_20`). `scripts/plot_market_data.py` does not read these rows yet.
 
 ```bash
 # CONFIG defaults to configs/data_logger_v2.json
@@ -83,7 +91,7 @@ block surface on the next run, once the dependency is fixed.
 
 | Command | Description |
 |---|---|
-| `make test` | Run the Go test suite — covers `cmd`, `internal/config`, `internal/engine`, `internal/engine/data`, `internal/protocol`, `internal/flow/align`, `internal/flow/pipe`, `internal/flow/timing`, features and providers; the remaining packages report "no test files". |
+| `make test` | Run the Go test suite — covers `cmd`, `internal/config`, `internal/engine`, `internal/engine/data`, `internal/engine/features`, `internal/protocol`, `internal/protocol/feature`, `internal/protocol/frame`, `internal/flow/align`, `internal/flow/pipe`, `internal/flow/timing`, features, `internal/domains/featuresv2` and providers; the remaining packages report "no test files". |
 | `make fmt` | Format all Go sources and fix imports with `goimports -w`. |
 | `make tidy` | Prune and sync `go.mod` / `go.sum`. |
 | `make lint` | Run `staticcheck` over every package. |
@@ -93,7 +101,9 @@ block surface on the next run, once the dependency is fixed.
 | `go test -run '^$' -bench OrderedFanIn -benchmem ./internal/flow/pipe/` | Benchmark the ordered merge at 10, 100 and 1000 inputs, per value. |
 | `go test -run '^$' -bench Readiness -benchmem ./internal/engine/data/` | Benchmark align → `pipe.FanIn` → readiness at 10, 100 and 1000 1m streams, per released column and per evaluate. |
 | `go test -run '^$' -bench Aggregate -benchmem ./internal/engine/data/` | Benchmark rolling aggregation at 10, 100 and 1000 derived streams, per column and per derivation. |
+| `go test -run '^$' -bench Step -benchmem ./internal/engine/features/` | Benchmark a feature engine frame at 10, 100 and 1000 direct 5m streams, each running the enabled features of stage 7's `configs/data_logger_v2.json` (`engulfing_candle`, `vwap` 20 and 50, `ema` 20 and 50), per frame and per stream (`BenchmarkStep`); and with `returns_1`, `zscore_50-rsi_14` and `corr_100-returns_1` added, each stream paired with five references at 10, 100 and 1000 streams and every pair at 10 and 100, per frame, stream and pair (`BenchmarkStepGraph`). |
 | `go test -count=1 -run Reference -v ./internal/engine/data/` | Compare rolling 1h and 1d from 5m with the direct bars of the BTCUSDT reference dataset (`data/BTCUSDT/BTCUSDT-{5m,1h,1d}-2024-01.csv`, all of 2024) over a random four-month sample, logged. Skipped without the files; `-count=1` bypasses the test cache, which would otherwise replay the last sample. |
+| `go test -count=1 -run Reference -v ./internal/engine/features/` | Compare the ported features (`internal/domains/featuresv2`) with the originals over BTCUSDT 5m deriving 1h and 1d beside direct 1h and 1d; and `returns`, `zscore` and `corr` with a brute-force evaluation over BTCUSDT and ETHUSDT 5m deriving 1h beside direct 1h, `corr` on every pair of one bar length (`data/ETHUSDT/ETHUSDT-{5m,1h}-2024-01.csv` too). Each over a random four-month sample, logged, at every frame and updated stream or pair. Skipped without the files. |
 
 `make fmt` and `make lint` need the tools on `PATH`:
 

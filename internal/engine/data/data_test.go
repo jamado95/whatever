@@ -1,14 +1,10 @@
 package data
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"math"
-	"math/rand/v2"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -17,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"whatever/internal/domains/provider"
+	"whatever/internal/engine/data/datatest"
 	"whatever/internal/logger"
 	proto "whatever/internal/protocol"
-	reg "whatever/internal/registry"
+	"whatever/internal/protocol/frame"
 )
 
 // fakeBuffer is a fake provider's output capacity, matching binance_csv.
@@ -96,9 +92,31 @@ func (p *fakeProvider) Close() {
 	})
 }
 
+func sub(symbol string, tf proto.Timeframe, provider string, derive ...proto.Timeframe) proto.Subscription {
+	return proto.Subscription{Symbol: symbol, Timeframe: tf, Provider: provider,
+		Derive: proto.NewTimeframeDerivationSet(derive...)}
+}
+
+func testSubs() []proto.Subscription {
+	return []proto.Subscription{
+		sub("ETHUSDT", proto.Timeframe1d, "eth_1d"),
+		sub("BTCUSDT", proto.Timeframe1h, "btc_1h", proto.Timeframe1d),
+		sub("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h),
+	}
+}
+
+func mustIndex(t *testing.T, st *proto.Streams, id string) int {
+	t.Helper()
+	i, ok := st.Index(id)
+	if !ok {
+		t.Fatalf("Index(%q) not found", id)
+	}
+	return i
+}
+
 // fakes returns one fake provider per direct stream of st, initialised for its subscription, by
 // stream index and keyed by subscription.
-func fakes(st *Streams) ([]*fakeProvider, map[proto.Subscription]proto.DataProvider) {
+func fakes(st *proto.Streams) ([]*fakeProvider, map[proto.Subscription]proto.DataProvider) {
 	fs := make([]*fakeProvider, st.Directs)
 	m := make(map[proto.Subscription]proto.DataProvider, st.Directs)
 	for s := range fs {
@@ -110,12 +128,12 @@ func fakes(st *Streams) ([]*fakeProvider, map[proto.Subscription]proto.DataProvi
 }
 
 // startDataPipeline builds a layer over testSubs with fake providers fed by feed, and starts it.
-func startDataPipeline(t *testing.T, headroom int64, log *logger.Logger, feed func(*Streams, []*fakeProvider)) (*DataPipeline, []*fakeProvider) {
+func startDataPipeline(t *testing.T, headroom int64, log *logger.Logger, feed func(*proto.Streams, []*fakeProvider)) (*DataPipeline, []*fakeProvider) {
 	t.Helper()
-	st := NewStreams(testSubs())
+	st := proto.NewStreams(testSubs())
 	fs, provs := fakes(st)
 	feed(st, fs)
-	dp, err := newDataPipeline(provs, 20, headroom, log)
+	dp, err := newDataPipeline(st, provs, 20, headroom, log)
 	if err != nil {
 		t.Fatalf("newDataPipeline: %v", err)
 	}
@@ -128,21 +146,21 @@ func startDataPipeline(t *testing.T, headroom int64, log *logger.Logger, feed fu
 
 // nextAll calls Next until the run ends, passing each frame to fn and collecting it; a stall of
 // 10 s fails.
-func nextAll(t *testing.T, dp *DataPipeline, fn func(*View)) []View {
+func nextAll(t *testing.T, dp *DataPipeline, fn func(frame.View[proto.Candle])) []frame.View[proto.Candle] {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	var got []View
+	var got []frame.View[proto.Candle]
 	for {
 		v, err := dp.Next(ctx)
+		if errors.Is(err, ErrDone) {
+			return got
+		}
 		if err != nil {
 			t.Fatalf("Next after %d frames: %v", len(got), err)
 		}
-		if v == nil {
-			return got
-		}
 		fn(v)
-		got = append(got, *v)
+		got = append(got, v)
 	}
 }
 
@@ -166,7 +184,7 @@ model computes the frames expected from each stream's accepted columns by brute 
 from the earliest first candle to the latest candle, Complete when every stream that has started and
 not ended has a candle at its latest due column.
 */
-func model(buf *FrameBuffer, accepted map[int][]int64) []View {
+func model(buf *FrameBuffer, accepted map[int][]int64) []frame.View[proto.Candle] {
 	st := buf.streams
 	first, last := int64(math.MaxInt64), int64(math.MinInt64)
 	sets := make(map[int]map[int64]bool)
@@ -181,7 +199,7 @@ func model(buf *FrameBuffer, accepted map[int][]int64) []View {
 		}
 	}
 
-	var vs []View
+	var vs []frame.View[proto.Candle]
 	for col := first; col <= last; col++ {
 		complete := true
 		for s, cs := range accepted {
@@ -203,18 +221,18 @@ func model(buf *FrameBuffer, accepted map[int][]int64) []View {
 }
 
 /*
-TestNew covers construction from the provider map: a nil provider, one provider instance for two
-subscriptions and the 365-day cap are errors; the stream table comes from the keys, derived streams
-included; nothing runs.
+TestNew covers construction from the stream table and the provider map: a nil provider, one provider
+instance for two subscriptions, a provider outside the table's direct streams and the 365-day cap are
+errors; the table is used as given; nothing runs.
 */
 func TestNew(t *testing.T) {
-	st := NewStreams(testSubs())
+	st := proto.NewStreams(testSubs())
 	s5m := mustIndex(t, st, idBTC5m)
 
 	t.Run("a nil provider", func(t *testing.T) {
 		_, provs := fakes(st)
 		provs[st.All[s5m].Sub] = nil
-		if _, err := New(provs, 20, quiet()); err == nil || !strings.Contains(err.Error(), idBTC5m) {
+		if _, err := New(st, provs, 20, quiet()); err == nil || !strings.Contains(err.Error(), idBTC5m) {
 			t.Fatalf("err = %v, want one naming %s", err, idBTC5m)
 		}
 	})
@@ -222,28 +240,37 @@ func TestNew(t *testing.T) {
 	t.Run("one provider instance for two subscriptions", func(t *testing.T) {
 		fs, provs := fakes(st)
 		provs[st.All[s5m].Sub] = fs[mustIndex(t, st, idBTC1h)]
-		if _, err := New(provs, 20, quiet()); err == nil || !strings.Contains(err.Error(), idBTC5m) {
+		if _, err := New(st, provs, 20, quiet()); err == nil || !strings.Contains(err.Error(), idBTC5m) {
 			t.Fatalf("err = %v, want one naming %s", err, idBTC5m)
+		}
+	})
+
+	t.Run("a provider outside the table's direct streams", func(t *testing.T) {
+		derived := st.All[mustIndex(t, st, "BTCUSDT:1h:derived_BTCUSDT:5m:btc_5m")].Sub
+		for _, s := range []proto.Subscription{sub("SOLUSDT", proto.Timeframe1h, "sol_1h"), derived} {
+			_, provs := fakes(st)
+			provs[s] = &fakeProvider{}
+			if _, err := New(st, provs, 20, quiet()); err == nil || !strings.Contains(err.Error(), s.ID()) {
+				t.Errorf("err = %v, want one naming %s", err, s.ID())
+			}
 		}
 	})
 
 	t.Run("the 365-day cap", func(t *testing.T) {
 		_, provs := fakes(st)
-		if _, err := New(provs, 400, quiet()); err == nil || !strings.Contains(err.Error(), "365-day") {
+		if _, err := New(st, provs, 400, quiet()); err == nil || !strings.Contains(err.Error(), "365-day") {
 			t.Fatalf("err = %v, want the 365-day cap", err)
 		}
 	})
 
 	t.Run("built, not run", func(t *testing.T) {
 		fs, provs := fakes(st)
-		dp, err := New(provs, 20, quiet())
+		dp, err := New(st, provs, 20, quiet())
 		if err != nil {
 			t.Fatal(err)
 		}
-		for i, s := range st.All {
-			if j, ok := dp.Streams().Index(s.Sub.ID()); !ok || j != i {
-				t.Errorf("stream %s at %d, %v; want %d", s.Sub.ID(), j, ok, i)
-			}
+		if dp.Streams() != st {
+			t.Error("Streams() is not the table New was given")
 		}
 		for s, f := range fs {
 			if f.starts.Load()+f.closes.Load() != 0 {
@@ -265,7 +292,7 @@ func TestDataPipelineRun(t *testing.T) {
 	const d = day0
 	var s5m, s1h, s1d int
 	var fiveMin []int64
-	dp, _ := startDataPipeline(t, 4, quiet(), func(st *Streams, fs []*fakeProvider) {
+	dp, _ := startDataPipeline(t, 4, quiet(), func(st *proto.Streams, fs []*fakeProvider) {
 		s5m, s1h, s1d = mustIndex(t, st, idBTC5m), mustIndex(t, st, idBTC1h), mustIndex(t, st, idETH1d)
 		fiveMin = slices.DeleteFunc(span(d+1, d+288, 1), func(c int64) bool { return c == d+50 })
 		fs[s5m].candles = bars(st, s5m, fiveMin...)
@@ -283,14 +310,14 @@ func TestDataPipelineRun(t *testing.T) {
 	r1h, r1d := mustIndex(t, st, idRoll1h), mustIndex(t, st, idRoll1d)
 	sources := map[int]int{r1h: s5m, r1d: s1h}
 
-	got := nextAll(t, dp, func(v *View) {
-		if v.Status() != Current {
+	got := nextAll(t, dp, func(v frame.View[proto.Candle]) {
+		if v.Status() != frame.Current {
 			t.Errorf("col d+%d: status %d, want Current", v.Col()-d, v.Status())
 		}
 		for r, s := range sources {
 			want := expect(st, r, staged{fresh: accepted[s], ended: true},
 				func(x int64) proto.Candle { return bar(st, s, x) }, v.Col())
-			if g := readLeg(*v, r); !sameLeg(g, want) {
+			if g := readLeg(v, r); !sameLeg(g, want) {
 				t.Errorf("col d+%d, %s: %+v, want %+v", v.Col()-d, st.All[r].Sub.ID(), g, want)
 			}
 		}
@@ -299,8 +326,8 @@ func TestDataPipelineRun(t *testing.T) {
 		t.Fatalf("%d frames, want %d", len(got), len(want))
 	}
 	for range 2 {
-		if v, err := dp.Next(context.Background()); v != nil || err != nil {
-			t.Fatalf("Next after the run = %v, %v; want nil, nil", v, err)
+		if _, err := dp.Next(context.Background()); !errors.Is(err, ErrDone) {
+			t.Fatalf("Next after the run = %v; want ErrDone", err)
 		}
 	}
 }
@@ -308,14 +335,14 @@ func TestDataPipelineRun(t *testing.T) {
 // TestDataPipelineCancel covers a cancelled context: Next returns its error, and Close still
 // returns.
 func TestDataPipelineCancel(t *testing.T) {
-	dp, _ := startDataPipeline(t, 4, quiet(), func(st *Streams, fs []*fakeProvider) {
+	dp, _ := startDataPipeline(t, 4, quiet(), func(st *proto.Streams, fs []*fakeProvider) {
 		s := mustIndex(t, st, idBTC5m)
 		fs[s].candles = bars(st, s, span(day0, day0+1000, 1)...)
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if v, err := dp.Next(ctx); v != nil || !errors.Is(err, context.Canceled) {
-		t.Fatalf("Next = %v, %v; want nil, context.Canceled", v, err)
+	if _, err := dp.Next(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Next = %v; want context.Canceled", err)
 	}
 	within(t, "Close", dp.Close)
 }
@@ -331,7 +358,7 @@ func TestDataPipelineClose(t *testing.T) {
 	const d = day0
 	for _, headroom := range []int64{4, 600} {
 		t.Run(strconv.FormatInt(headroom, 10), func(t *testing.T) {
-			dp, fs := startDataPipeline(t, headroom, quiet(), func(st *Streams, fs []*fakeProvider) {
+			dp, fs := startDataPipeline(t, headroom, quiet(), func(st *proto.Streams, fs []*fakeProvider) {
 				for s, cols := range map[string][]int64{
 					idBTC5m: span(d, d+2000, 1), idBTC1h: span(d, d+2000, 12), idETH1d: span(d, d+2000, 288),
 				} {
@@ -339,8 +366,8 @@ func TestDataPipelineClose(t *testing.T) {
 					fs[i].candles = bars(st, i, cols...)
 				}
 			})
-			if v, err := dp.Next(context.Background()); v == nil || err != nil {
-				t.Fatalf("first Next = %v, %v", v, err)
+			if _, err := dp.Next(context.Background()); err != nil {
+				t.Fatalf("first Next = %v", err)
 			}
 
 			within(t, "Close", dp.Close)
@@ -357,8 +384,8 @@ func TestDataPipelineClose(t *testing.T) {
 			default:
 				t.Error("error channels not drained")
 			}
-			if v, err := dp.Next(context.Background()); v != nil || !errors.Is(err, ErrClosed) {
-				t.Errorf("Next after Close = %v, %v; want nil, ErrClosed", v, err)
+			if _, err := dp.Next(context.Background()); !errors.Is(err, ErrClosed) {
+				t.Errorf("Next after Close = %v; want ErrClosed", err)
 			}
 
 			dp.Close()
@@ -371,12 +398,12 @@ func TestDataPipelineClose(t *testing.T) {
 	}
 
 	t.Run("after the run ends", func(t *testing.T) {
-		dp, fs := startDataPipeline(t, 4, quiet(), func(st *Streams, fs []*fakeProvider) {
+		dp, fs := startDataPipeline(t, 4, quiet(), func(st *proto.Streams, fs []*fakeProvider) {
 			for s := range fs {
 				fs[s].candles = bars(st, s, span(d+288, d+576, st.All[s].Period)...)
 			}
 		})
-		if frames := nextAll(t, dp, func(*View) {}); len(frames) == 0 {
+		if frames := nextAll(t, dp, func(frame.View[proto.Candle]) {}); len(frames) == 0 {
 			t.Fatal("no frames")
 		}
 		dp.Close()
@@ -394,11 +421,11 @@ already running included, even one whose align stage waits on ring capacity — 
 Close; a layer starts once, and not after Close.
 */
 func TestDataPipelineStart(t *testing.T) {
-	st := NewStreams(testSubs())
+	st := proto.NewStreams(testSubs())
 	build := func(t *testing.T, fail func([]*fakeProvider)) (*DataPipeline, []*fakeProvider) {
 		fs, provs := fakes(st)
 		fail(fs)
-		dp, err := New(provs, 20, quiet())
+		dp, err := New(st, provs, 20, quiet())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -482,14 +509,14 @@ func TestDataPipelineProviderErrors(t *testing.T) {
 	const n = 25
 	var out lockedBuffer
 	dp, _ := startDataPipeline(t, 4, logger.NewLogger(logger.LoggerConfig{Level: "debug", Output: &out}),
-		func(st *Streams, fs []*fakeProvider) {
+		func(st *proto.Streams, fs []*fakeProvider) {
 			s := mustIndex(t, st, idBTC5m)
 			fs[s].candles = bars(st, s, span(day0, day0+100, 1)...)
 			for range n {
 				fs[s].errs = append(fs[s].errs, errors.New("bad record"))
 			}
 		})
-	if frames := nextAll(t, dp, func(*View) {}); len(frames) == 0 {
+	if frames := nextAll(t, dp, func(frame.View[proto.Candle]) {}); len(frames) == 0 {
 		t.Fatal("no frames")
 	}
 	dp.Close()
@@ -506,7 +533,7 @@ ahead — meaningful under -race.
 */
 func TestDataPipelineSkew(t *testing.T) {
 	const d = day0
-	st := NewStreams(testSubs())
+	st := proto.NewStreams(testSubs())
 	cols := map[int][]int64{
 		mustIndex(t, st, idBTC5m): span(d+1, d+2880, 1),
 		mustIndex(t, st, idBTC1h): span(d+12, d+2880, 12),
@@ -514,18 +541,17 @@ func TestDataPipelineSkew(t *testing.T) {
 	}
 
 	for _, slow := range [][]string{{idBTC5m}, {idBTC1h, idETH1d}} {
-		dp, _ := startDataPipeline(t, 4, quiet(), func(st *Streams, fs []*fakeProvider) {
+		dp, _ := startDataPipeline(t, 4, quiet(), func(st *proto.Streams, fs []*fakeProvider) {
 			for s, cs := range cols {
 				fs[s].candles = bars(st, s, cs...)
 				fs[s].throttle = slices.Contains(slow, st.All[s].Sub.ID())
 			}
 		})
 		dst := make([]proto.Candle, 0, 20)
-		got := nextAll(t, dp, func(v *View) {
+		got := nextAll(t, dp, func(v frame.View[proto.Candle]) {
 			for s := range st.All {
-				v.Leg(s)
-				v.Count(s)
-				dst = v.Candles(s, 20, dst)
+				v.Latest(s)
+				dst, _ = v.Data(s, 20, dst)
 			}
 		})
 		if want := model(dp.buf, cols); !slices.Equal(got, want) {
@@ -542,7 +568,7 @@ the model's frames, and every leg, direct and derived, carries the last Fresh ca
 */
 func TestDataPipelineLongGap(t *testing.T) {
 	const d = day0
-	st := NewStreams(testSubs())
+	st := proto.NewStreams(testSubs())
 	s5m, s1h, s1d := mustIndex(t, st, idBTC5m), mustIndex(t, st, idBTC1h), mustIndex(t, st, idETH1d)
 	cols := map[int][]int64{
 		s5m: slices.DeleteFunc(span(d, d+1440, 1), func(c int64) bool { return c >= d+100 && c < d+200 }),
@@ -551,21 +577,21 @@ func TestDataPipelineLongGap(t *testing.T) {
 	}
 
 	for _, slow := range []string{idBTC5m, idBTC1h} {
-		dp, _ := startDataPipeline(t, 4, quiet(), func(st *Streams, fs []*fakeProvider) {
+		dp, _ := startDataPipeline(t, 4, quiet(), func(st *proto.Streams, fs []*fakeProvider) {
 			for s, cs := range cols {
 				fs[s].candles = bars(st, s, cs...)
 				fs[s].throttle = st.All[s].Sub.ID() == slow
 			}
 		})
-		got := nextAll(t, dp, func(v *View) {
+		got := nextAll(t, dp, func(v frame.View[proto.Candle]) {
 			for s, stream := range st.All {
 				src := s
-				if stream.Kind == Derived {
+				if stream.Kind == proto.StreamDerived {
 					src = stream.Source
 				}
 				want := expect(st, s, staged{fresh: cols[src], ended: true},
 					func(x int64) proto.Candle { return bar(st, src, x) }, v.Col())
-				if g := readLeg(*v, s); !sameLeg(g, want) {
+				if g := readLeg(v, s); !sameLeg(g, want) {
 					t.Fatalf("slow %s, col d+%d, %s: %+v, want %+v", slow, v.Col()-d, stream.Sub.ID(), g, want)
 				}
 			}
@@ -573,36 +599,6 @@ func TestDataPipelineLongGap(t *testing.T) {
 		if want := model(dp.buf, cols); !slices.Equal(got, want) {
 			t.Fatalf("slow %s: %d frames, want %d", slow, len(got), len(want))
 		}
-	}
-}
-
-// sampleCSV copies the rows of src whose OpenTs (ms, first column) lies in [from, to) to dst.
-func sampleCSV(t *testing.T, src, dst string, from, to int64) {
-	t.Helper()
-	in, err := os.Open(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer in.Close()
-
-	var out bytes.Buffer
-	sc := bufio.NewScanner(in)
-	for sc.Scan() {
-		line := sc.Text()
-		ts, err := strconv.ParseInt(line[:strings.IndexByte(line, ',')], 10, 64)
-		if err != nil {
-			t.Fatalf("%s: %v", src, err)
-		}
-		if ts >= from && ts < to {
-			out.WriteString(line)
-			out.WriteByte('\n')
-		}
-	}
-	if err := sc.Err(); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(dst, out.Bytes(), 0o644); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -614,18 +610,7 @@ volume within 1e-9 relative. Rolling 1d over 5m equals rolling 1d over the rolli
 derivation's match follows. Skipped without data/BTCUSDT.
 */
 func TestDataPipelineReference(t *testing.T) {
-	const dir = "../../../data/BTCUSDT"
-	tfs := []proto.Timeframe{proto.Timeframe5m, proto.Timeframe1h, proto.Timeframe1d}
-	for _, tf := range tfs {
-		if _, err := os.Stat(filepath.Join(dir, "BTCUSDT-"+string(tf)+"-2024-01.csv")); err != nil {
-			t.Skipf("reference dataset missing: %v", err)
-		}
-	}
-
-	year := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
-	start := year.AddDate(0, 0, rand.IntN(245)) // 2024-01-01 … 2024-09-01
-	end := start.AddDate(0, 4, 0)
-	t.Logf("sample %s … %s", start.Format(time.DateOnly), end.Format(time.DateOnly))
+	sample := datatest.Reference(t, proto.Timeframe5m, proto.Timeframe1h, proto.Timeframe1d)
 
 	subs := []proto.Subscription{
 		sub("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h, proto.Timeframe1d),
@@ -633,21 +618,11 @@ func TestDataPipelineReference(t *testing.T) {
 		sub("BTCUSDT", proto.Timeframe1d, "btc_1d"),
 	}
 	provs := make(map[proto.Subscription]proto.DataProvider, len(subs))
-	for i, tf := range tfs {
-		file := filepath.Join(t.TempDir(), string(tf)+".csv")
-		sampleCSV(t, filepath.Join(dir, "BTCUSDT-"+string(tf)+"-2024-01.csv"), file,
-			start.UnixMilli(), end.UnixMilli())
-		p, err := reg.Providers.Create(provider.BinanceCSVID, map[string]any{"file": file})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := p.Init(subs[i]); err != nil { // the engine's part
-			t.Fatal(err)
-		}
-		provs[subs[i]] = p
+	for _, s := range subs {
+		provs[s] = sample.Provider(t, s)
 	}
 
-	dp, err := New(provs, 1, quiet())
+	dp, err := New(proto.NewStreams(subs), provs, 1, quiet())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -659,37 +634,36 @@ func TestDataPipelineReference(t *testing.T) {
 	st := dp.Streams()
 	pairs := []struct {
 		direct, rolling string
-		count           int
 		seen            int
 	}{
-		{"BTCUSDT:1h:btc_1h", idRoll1h, 12, 0},
-		{"BTCUSDT:1d:btc_1d", idRoll1dOf5m, 288, 0},
+		{"BTCUSDT:1h:btc_1h", idRoll1h, 0},
+		{"BTCUSDT:1d:btc_1d", idRoll1dOf5m, 0},
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
 	for {
 		v, err := dp.Next(ctx)
+		if errors.Is(err, ErrDone) {
+			break
+		}
 		if err != nil {
 			t.Fatal(err)
 		}
-		if v == nil {
-			break
-		}
 		for i := range pairs {
 			p := &pairs[i]
-			dc, state, age := v.Leg(mustIndex(t, st, p.direct))
-			if state != Fresh || age != 0 {
+			dc, state, age := v.Latest(mustIndex(t, st, p.direct))
+			if state != frame.Fresh || age != 0 {
 				continue
 			}
-			want := leg{c: dc, state: Fresh, count: p.count}
-			if got := readLeg(*v, mustIndex(t, st, p.rolling)); !sameLeg(got, want) {
+			want := leg{c: dc, state: frame.Fresh}
+			if got := readLeg(v, mustIndex(t, st, p.rolling)); !sameLeg(got, want) {
 				t.Fatalf("%s: %s %+v,\nwant %+v", time.UnixMilli(v.Boundary()).UTC(), p.rolling, got, want)
 			}
 			p.seen++
 		}
 	}
 
-	days := int(end.Sub(start).Hours() / 24)
+	days := int(sample.End.Sub(sample.Start).Hours() / 24)
 	if pairs[0].seen != 24*days || pairs[1].seen != days {
 		t.Errorf("compared %d hours and %d days, want %d and %d", pairs[0].seen, pairs[1].seen, 24*days, days)
 	}

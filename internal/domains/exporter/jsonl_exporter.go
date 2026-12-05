@@ -97,7 +97,7 @@ func (e *JSONLExporter) Init() error {
 	return nil
 }
 
-func (e *JSONLExporter) Export(md proto.MarketData, snap *proto.Snapshot) error {
+func (e *JSONLExporter) Export(md proto.MarketData, features map[string]any) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -124,9 +124,7 @@ func (e *JSONLExporter) Export(md proto.MarketData, snap *proto.Snapshot) error 
 		"volume":    md.Candle.Volume,
 	}
 
-	if snap != nil {
-		maps.Copy(record, snap.Data())
-	}
+	maps.Copy(record, features)
 
 	return e.encoder.Encode(record)
 }

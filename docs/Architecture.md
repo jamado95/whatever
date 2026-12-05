@@ -13,21 +13,72 @@ Entry Point
 
 Core Architecture
 - internal/domains: domain logic (execution, market, monitor, features, provider, risk, strategy)
+  - internal/domains/featuresv2: the feature types on the feature contract (`sma`, `ema`, `rsi`,
+    `vwap`, `engulfing_candle`, and `returns`, `zscore` and `corr`, which have no original),
+    registered in `FeatureTypes`; renamed into `internal/domains/features` when the originals retire
+  - internal/domains/universe: universe types, registered in `Universes`; `rules` selects streams
+    and pairs by filters, references and pairings
 - internal/engine: orchestration (backtesting, logging, full runtime)
-  - internal/engine/data: data layer v2 module — `DataPipeline` is the data layer's pipeline:
-    stream table, FrameBuffer, per-stream lanes (provider, normalise, align), readiness joined with
-    pipe.FanIn, and rolling aggregation; API `New` (providers initialised by the engine), `Start`,
-    `Next`, `Close`, as built per `docs/plans/data-layer-v2`
+  - internal/engine/data: data layer v2 module — `DataPipeline` is the data layer's pipeline over
+    the stream table the composition root injects: FrameBuffer (a `frame.Buffer[proto.Candle]`),
+    per-stream lanes (provider, normalise, align), readiness joined with pipe.FanIn, and rolling
+    aggregation; API `New` (the stream table, providers initialised by the engine), `Start`, `Next`
+    (frames as `frame.View`s), `Close`, as built per `docs/plans/data-layer-v2`
+  - internal/engine/data/datatest: samples the reference dataset, per symbol and timeframe, for
+    reference tests
+  - internal/engine/features: the feature engine — `Expand`, turning the composition root's specs
+    (one per configured variant) and resolved universes into the feature graph; a typed result ring
+    per composed ID and coordinate, one candle copy per stream that nodes read through
+    `Input.Last`, and a copy per stream of each dependency's results whose history its dependents
+    read, refilled when it fires with a value and read through `Input.Data` when it has no gap;
+    `New`, allocating them, building one schedule per due pattern and warning above 1 GiB; `Step`,
+    running a frame serially and handing consumers its `feature.FeaturesView`, as built per
+    `docs/plans/features-layer-v2`
 - internal/flow: data-flow primitives — pipe (generic combinators, fanout), align (cross-stream synchronizers), timing (tickers)
-- internal/protocol: domain interfaces
-- internal/registry: registers all internal component factories
+- internal/protocol: the types layers exchange, each with its own invariants: domain interfaces,
+  the stream table (`Streams`: one entry per direct subscription and derived window, built once by
+  the composition root; a stream's index in it is its index in every layer), and universes
+  (`Universe`: a set of streams and pairs over the stream table — `Streams`, the table by pointer;
+  `Index`, its streams' indices; `Pairs` — filled by a universe type, checked by `Validate`), and
+  the exporters' contracts (`Exporter`, `data_logger`'s; `ExporterV2`, `data_logger_v2`'s, exporting
+  a `Row` per stream update — its subscription, candle and feature results, pair results keyed by the
+  other stream's ID)
+  - internal/protocol/frame: generic rings and buffers, and the read-only views pinned at a frame
+    that layers hand each other and consumers; `Data` reads history, returning the bars it walked
+    beside the `Fresh` values; `Buffer.LatestAny`, the one read without the value type
+  - internal/protocol/feature: the feature contract — `Feature` (what a factory configures: `ID`,
+    `Lookback`, `Pair`, `Deps`, `Bind`) and `Bind[T]`, which takes a node's `Input[T]` handles from a
+    `Binder` and returns the node, a function computing its value; `Cell` and `Copy`, a dependency's
+    view and the engine's copies of its results, which dependents bind to; `Feature.Validate` checks
+    what the contract requires of any variant; `Spec`, one configured variant the composition root
+    hands the engine; `FeaturesView`, the feature layer at a frame that consumers read results through,
+    valid until the next `Step`: `ViewOf` for stream results and `PairViewOf` for pair results, which
+    `Results` holds apart, and `StreamResults` and `LatestAny` for readers that do not know the value
+    type, as an exporter, with `PairResults`, `PairsOf` and `PairLatestAny` for pair results; the
+    pair table, `PairTable`, holds each stream's pairs, each other end and the pair's ring entry.
+    Holds no buffer of its own: results live in the feature engine, whose
+    buffers a `FeaturesView` pins
+- internal/registry: registers all internal component factories; `FeatureTypes` holds the feature
+  contract's factories by base ID, beside `Features`, `FeatureChain`'s; `Universes` holds the
+  universe types; `ExportersV2` holds `data_logger_v2`'s exporters, under `Exporters`' type names
 
 Design Rules
 - Domains contain business logic only
 - Dependency injection using a factory registry
   - Backtesting strat param optimisation needs many instances (how to handle TBD)
 - Engine wires domains together
-- Protocol defines contracts; implementations live in domains
+- Protocol holds the types layers exchange: contracts, and value types holding their own
+  invariants (`Validate`, validating `UnmarshalJSON`). Implementations live in domains, which fill
+  in protocol values rather than embed protocol types
+- A value type is built by its constructor, `NewX`, returning the value with its `Validate` errors.
+  Config parses the file; the composition root builds every block from it: value types
+  (subscriptions) by their constructors, components by registry factories, validating the protocol
+  value a factory returns (`feature.Feature`, `Universe`). It injects resolved instances as `_`
+  options (`config.DepPrefix`): the stream table into universe factories as `_streams`, and a feature
+  entry's resolved universe into its factory as `_universe`
+- `cmd` and `config` reach the core only through protocol and the registry; the core imports
+  `config` only for the factory helpers
+- `internal/protocol` and its subpackages import nothing outside `internal/protocol`
 - `flow/pipe` is the primary data/control flow mechanism
   - Pipeline stages follow `pipe.Stage`: a stage owns its goroutine and closes its output when its
     input closes. Channel hops only where parallelism or blocking needs them; steps
@@ -64,6 +115,6 @@ It should live in a separate module, cleanly separated from the trading engine c
 
 An exported layer is meant to interface between the core trading engine and the backtesting pipeline. Its goal is to feed data and signals produced  by the trading engine to either visualisation scripts or the backtesting pipeline. 
 
-Currently, this exported logic lives in `internal/domains/exporter` and was planned under `docs/plans/data-viz-exporter.md`.
+Currently, this exported logic lives in `internal/domains/exporter` and was planned under `docs/plans/data-viz-exporter.md`. `data_logger` exports through `Exporter`; `data_logger_v2` exports a `Row` per stream update through `ExporterV2` (`docs/plans/features-layer-v2/stage-11-pair-export.md`).
 
 This layer is fully open to expansion, deep design refactoring and further development.

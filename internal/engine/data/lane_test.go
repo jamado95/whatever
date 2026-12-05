@@ -5,6 +5,9 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	proto "whatever/internal/protocol"
+	"whatever/internal/protocol/frame"
 )
 
 /*
@@ -15,7 +18,7 @@ cancelled.
 */
 func TestLane(t *testing.T) {
 	const d = day0
-	st := NewStreams(testSubs())
+	st := proto.NewStreams(testSubs())
 	s1h, s5m, s1d := mustIndex(t, st, idBTC1h), mustIndex(t, st, idBTC5m), mustIndex(t, st, idETH1d)
 	fs, provs := fakes(st)
 
@@ -28,19 +31,19 @@ func TestLane(t *testing.T) {
 	fs[s1d].candles = bars(st, s1d, d+288)
 
 	want := map[int][]evaluate{
-		s1h: append(evals(s1h, Fresh, span(d+12, d+132, 12)...), evals(s1h, Ended, d+144)...),
-		s1d: append(evals(s1d, Fresh, d+288), evals(s1d, Ended, d+576)...),
+		s1h: append(evals(s1h, frame.Fresh, span(d+12, d+132, 12)...), evals(s1h, frame.Ended, d+144)...),
+		s1d: append(evals(s1d, frame.Fresh, d+288), evals(s1d, frame.Ended, d+576)...),
 	}
 	for col := int64(d + 1); col <= d+288; col++ {
-		state := Fresh
+		state := frame.Fresh
 		if col == d+50 || col == d+60 {
-			state = Gap
+			state = frame.Gap
 		}
 		want[s5m] = append(want[s5m], evaluate{stream: s5m, col: col, state: state})
 	}
-	want[s5m] = append(want[s5m], evals(s5m, Ended, d+289)...)
+	want[s5m] = append(want[s5m], evals(s5m, frame.Ended, d+289)...)
 
-	dp, err := newDataPipeline(provs, 20, 600, quiet())
+	dp, err := newDataPipeline(st, provs, 20, 600, quiet())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,14 +83,14 @@ their end.
 */
 func TestLaneIndependent(t *testing.T) {
 	const d = day0
-	st := NewStreams(testSubs())
+	st := proto.NewStreams(testSubs())
 	s1h, s5m, s1d := mustIndex(t, st, idBTC1h), mustIndex(t, st, idBTC5m), mustIndex(t, st, idETH1d)
 	fs, provs := fakes(st)
 	fs[s1h].candles = bars(st, s1h, span(d+12, d+12*1000, 12)...)
 	fs[s5m].candles = bars(st, s5m, span(d+1, d+288, 1)...)
 	fs[s1d].candles = bars(st, s1d, d+288)
 
-	dp, err := newDataPipeline(provs, 20, 1200, quiet()) // the read lanes' rings never make align wait
+	dp, err := newDataPipeline(st, provs, 20, 1200, quiet()) // the read lanes' rings never make align wait
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +119,7 @@ func TestLaneIndependent(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	// the provider's full output, normalise's held candle and full output, align's item held at the
 	// gate, and an evaluate per ring slot
-	slots := int64(len(dp.buf.rings[s1h].slots))
+	slots := dp.buf.ring(s1h).Len()
 	if n, want := fs[s1h].sent.Load(), fakeBuffer+laneBuffer+1+slots+1; n != want {
 		t.Fatalf("unread lane's provider sent %d bars, want %d", n, want)
 	}

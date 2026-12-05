@@ -17,8 +17,9 @@ Implemented 2026-07-26 — see Solution for the executed plan.
 ### Path from file to component
 
 `internal/config.Load` decodes the file with `DisallowUnknownFields`, then `cmd/main.go` walks the
-blocks, constructs each enabled component from its registry, and injects the resolved instances into
-the engine's option map under `_`-prefixed keys. Each factory decodes its own slice of the map into
+blocks, builds each subscription with `proto.NewSubscription`, constructs each enabled component from
+its registry, and injects the resolved instances into the engine's option map under `_`-prefixed
+keys. Each factory decodes its own slice of the map into
 a struct it declares itself.
 
 ```
@@ -71,7 +72,12 @@ engine as an injected `_subscription` dependency.
 `--validate-only` constructs every enabled component and exits before `Run`. It needs no separate
 validation machinery because `main.go` already builds everything before running anything, and no
 factory performs I/O. Errors are accumulated rather than fatal, so one pass reports every
-independent problem.
+independent problem: `Load` collects its validation errors, and `build` collects construction
+errors, subscriptions and every universe error among them: shape, options and resolution over the
+stream table. `Load`'s errors stop the run, so `build`'s surface on the next one. A subscription
+failing to build holds back the stream table, the universes and the engine, which would only restate
+it. Feature expansion, in the engine's factory, works
+the same way in stages: the first check stage with errors stops it ([[features]] § Feature layer).
 
 ## Decisions
 
@@ -87,12 +93,36 @@ independent problem.
   `--validate-only` a genuine dry run.
 - **Channel capacity is not config.** Capacity belongs to whoever owns the channel, so each owner
   carries its own default rather than exposing `bufferSize`.
-- **Feature IDs encode every identity-bearing field**, omitting defaulted ones so common IDs
-  (`ema_20`) stay stable in exports. A duplicate ID is therefore an error, not a deduplication.
+- **Feature IDs encode every identity-bearing field**, defaults included (`ema_20_s2`), built from
+  the config struct ([[features]]). The original features omit defaults (`ema_20`) until they
+  retire. A duplicate ID is therefore an error, not a deduplication.
+- **A feature type may appear in several entries**, each with its own universe ([[features]]
+  § Universes); an ID configured twice, in one entry or across entries, is still an error.
 - **Disabled blocks are not validated**, keeping them usable as scratch space.
+- **Config parses; the composition root builds** (agreed 2026-11-18, executed by
+  [`docs/plans/config-instances.md`](../plans/config-instances.md)). Every block decodes into a
+  config type, and `cmd/instantiate` builds what reaches the code from it:
+  - A value type by its protocol constructor: each `SubscriptionConfig` by `proto.NewSubscription`.
+  - A component by its registry factory, returning a protocol value: providers, strategies,
+    features, the exporter, the engine, and now universes. A value with a `Validate` is validated
+    on return (`feature.Feature`, `proto.Universe`).
+  - The stream table from the built subscriptions: it is derived, not a block.
+
+  Config checks the file's own keys: required fields it reads, names given in the file unique,
+  references between blocks by name. Identity derived from a built value is checked where it is
+  built: a duplicate subscription in `addSubscriptions`, as a duplicate feature variant in `Expand`.
+- **A subscription failing to build holds back what is built over it**: the stream table, the
+  universes, the subscription and strategy reference checks, and the engine. They would only restate
+  its error as unmatched names. A subscription naming a missing provider is still built.
+- **Universes are components.** An entry is `name`, `type` and the type's options: `name` required,
+  unique, referenced by features; `type` required, `rules` the one registered. Config checks names,
+  the type's presence and feature references. The factory decodes its options strictly, validates
+  them and resolves them over the injected `_streams`, so every universe error, shape included, is a
+  construction error prefixed `universe "name":`.
 - **An engine with an unresolved dependency is skipped, not constructed.** Constructing it would
   only restate an error already reported. Accepted cost: errors inside that engine's own options
-  surface on the next run.
+  surface on the next run. A failed optional dependency, the exporter, does not skip it: the engine
+  is built without it, so its own errors are reported in the same pass.
 
 ## Solution
 
@@ -100,13 +130,28 @@ Executed implementation plans:
 
 - [`docs/plans/config-strict-parsing.md`](../plans/config-strict-parsing.md) — strict config parsing
   and validation. Executed 2026-07-26.
+- [`docs/plans/features-layer-v2/stage-2-universes.md`](../plans/features-layer-v2/stage-2-universes.md)
+  — universes, their resolver over the stream table, and collected validation errors. Executed
+  2026-11-02.
+- [`docs/plans/protocol-types.md`](../plans/protocol-types.md) — universes and a subscription's own
+  checks moved into protocol; config keeps the checks that span entries. Executed 2026-11-17.
+- [`docs/plans/config-instances.md`](../plans/config-instances.md) — subscriptions decoded into
+  `SubscriptionConfig` and built by the composition root with `proto.NewSubscription`; universes as
+  `reg.Universes` components, the `rules` type in `internal/domains/universe`, returning a
+  `proto.Universe` that `addUniverse` validates. Executed 2026-11-18.
 
 As implemented:
 
 | Piece | Location |
 |---|---|
 | `Decode`, `DecodeOptions`, `Dep`, `OptDep`, `Duration`, `Validator` | `internal/config/decode.go` |
-| File shape, strict `Load`, `EngineConfig.Opts()` | `internal/config/config.go` |
+| File shape (`SubscriptionConfig` and `UniverseConfig` among it), strict `Load`, `EngineConfig.Opts()` | `internal/config/config.go` |
+| The `rules` universe type: `RulesConfig`, `Rule`, `Pairs`, their `Validate` and `resolve`, `newRules` | `internal/domains/universe/rules.go` |
+| Universe names, a universe's type present, feature → universe references, `universePath` | `internal/config/config.go` |
+| `NewSubscription`; `Subscription.Validate`: required fields, a known timeframe, derived windows named by the subscription's ID | `internal/protocol/subscription.go` |
+| Provider names, the path prefixes | `internal/config/config.go` |
+| Building each subscription, duplicate subscriptions, `addSubscriptions` | `cmd/instantiate.go` |
+| Building each universe from `reg.Universes` over the stream table, `addUniverse`; `parts` | `cmd/instantiate.go`, `cmd/main.go` |
 | `Timeframe.UnmarshalJSON` | `internal/protocol/provider.go` |
 | `TickerType`, `TickerConfig`, `newTicker` | `internal/engine/ticker.go` |
 | Per-component config structs | beside each factory |
@@ -135,6 +180,8 @@ Resolved by this work: silent ticker fallback, triplicated engine parsers, untyp
 - Multi-subscription. Top-level singular `subscription` bakes in the one-provider-per-engine
   assumption ([[engine]] defect 9). It makes the limit visible rather than burying it in the engine
   block, but multi-symbol work will revisit this key.
+- `disabled` on a universe. Not reserved: a universe entry carrying it is rejected by the `rules`
+  factory as an unknown option. Add it with the first use for a scratch universe.
 - Secrets. `config.json` is checked in, so credentials cannot live there — unresolved and needed
   before any live provider or executor ([[execution-layer]]).
 
@@ -149,6 +196,36 @@ Resolved by this work: silent ticker fallback, triplicated engine parsers, untyp
   validated today; enabling it will surface the mismatch.
 - `swing_highlow` was updated but sits behind a `//go:build wip` tag, so it is not in the default
   build and its `Validate()` (even period) is unexercised.
+- **Universes implemented**, agreed in [[features]] —
+  `docs/plans/features-layer-v2/stage-2-universes.md`; consumed by `data_logger_v2`'s factory,
+  whose `features.Expand` places each feature on its universe
+  (`docs/plans/features-layer-v2/stage-5-expansion.md`):
+  - **`universes` block, and `universe` per feature** — named components of a universe type; the
+    `rules` type builds stream and pair sets from self-contained rules (references, explicit pairs,
+    `*`) with filters on symbol, timeframe, provider and kind. See [features § Universes](features.md#universes); example config in
+    [features § Solution — Universes](features.md#universes-1).
+  - **Universes are components** — `Load` checks their names, each type's presence and feature
+    references (`universes[i] (name):`); the composition root builds the table once in
+    `instantiate` and each universe from `reg.Universes` over it (`addUniverse`, injecting
+    `_streams`), keeping only those built without error. The `rules` factory decodes its options
+    strictly, checks their shape and resolves them, a pure function of rules over the stream table.
+    A used universe selecting no stream is an error there. Every error there is prefixed
+    `universe "name":`. `docs/plans/config-instances.md` step 2 ([[protocol]]). See
+    [features § Feature layer](features.md#feature-layer).
+  - **Rules name streams by their stream IDs**, derived ones included, so a name matches at most one
+    stream and subscriptions need no new rule. Lookup is the only check on a name. See
+    [features § Universes](features.md#universes).
+  - **`validate()` collects every error**; `Load` returns them joined and `main` logs one per line,
+    as it does `build`'s.
+- **Config instances implemented** — [`docs/plans/config-instances.md`](../plans/config-instances.md):
+  subscriptions built by the composition root with `proto.NewSubscription`; universes as
+  `reg.Universes` components, returning a `proto.Universe` that holds its stream table and that
+  `addUniverse` validates. See § Decisions and [[protocol]] § Decisions.
+- **Composition is never in config**, agreed in [[features]] and planned in
+  `docs/plans/features-layer-v2/main.md`. Dependencies come from each configured variant's `Deps`,
+  which validation reads without binding; a dependency type with no configured variant is an error.
+  Factories keep building variant IDs. See
+  [features § Feature graph](features.md#feature-graph).
 
 ## Resources
 

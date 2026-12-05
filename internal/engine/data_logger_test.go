@@ -87,7 +87,7 @@ func (x *countingExporter) ID() string   { return "counting" }
 func (x *countingExporter) Init() error  { return nil }
 func (x *countingExporter) Close() error { return nil }
 
-func (x *countingExporter) Export(proto.MarketData, *proto.Snapshot) error {
+func (x *countingExporter) Export(proto.MarketData, map[string]any) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	x.n++

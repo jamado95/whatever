@@ -16,9 +16,11 @@ import (
 	"time"
 
 	"whatever/internal/config"
-	feat "whatever/internal/domains/features"
+	featv2 "whatever/internal/domains/featuresv2"
+	"whatever/internal/engine/features"
 	"whatever/internal/logger"
 	proto "whatever/internal/protocol"
+	"whatever/internal/protocol/feature"
 	reg "whatever/internal/registry"
 )
 
@@ -113,10 +115,10 @@ func bars(tf proto.Timeframe, from int64, n int) []proto.Candle {
 // col is the 5m-grid column a candle closing at closeTs lands in.
 func col(closeTs int64) int64 { return (closeTs + fiveMinMs - 1) / fiveMinMs }
 
-// record is one export: its market data and a copy of its snapshot.
+// record is one export: its row's stream and candle, and a copy of its features.
 type record struct {
-	md   proto.MarketData
-	snap map[string]any
+	md       proto.MarketData
+	features map[string]any
 }
 
 // recordingExporter keeps every export, and counts Init and Close.
@@ -137,12 +139,32 @@ func (x *recordingExporter) Init() error {
 	return x.initErr
 }
 
-func (x *recordingExporter) Export(md proto.MarketData, snap *proto.Snapshot) error {
+func (x *recordingExporter) Export(row proto.Row) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.records = append(x.records, record{md: md, snap: maps.Clone(snap.Data())})
+	md := proto.MarketData{Subscription: row.Sub, Candle: row.Candle}
+	x.records = append(x.records, record{md: md, features: cloneFeatures(row.Features)})
 	return nil
 }
+
+// cloneFeatures copies a row's features, each pair result's map included: the engine reuses them.
+func cloneFeatures(f map[string]any) map[string]any {
+	c := maps.Clone(f)
+	for id, v := range c {
+		if m, ok := v.(map[string]any); ok {
+			c[id] = maps.Clone(m)
+		}
+	}
+	return c
+}
+
+// v1Exporter is an Exporter without a v2 form.
+type v1Exporter struct{}
+
+func (v1Exporter) ID() string                                    { return "v1only" }
+func (v1Exporter) Init() error                                   { return nil }
+func (v1Exporter) Export(proto.MarketData, map[string]any) error { return nil }
+func (v1Exporter) Close() error                                  { return nil }
 
 func (x *recordingExporter) Close() error {
 	x.mu.Lock()
@@ -204,23 +226,36 @@ func frames(t *testing.T, b *lockedBuffer) []frameLog {
 }
 
 // newTestDataLoggerV2 builds the engine directly over the given providers, exporter (nil for none)
-// and features, logging JSON at info level to the returned buffer.
-func newTestDataLoggerV2(t *testing.T, cfg DataLoggerOptions, exp proto.Exporter,
-	provs map[proto.Subscription]*barProvider, features ...proto.Feature) (*DataLoggerV2, *lockedBuffer) {
+// and feature specs, logging JSON at info level to the returned buffer. Its one universe, "all", holds
+// every stream and every pair.
+func newTestDataLoggerV2(t *testing.T, cfg DataLoggerOptions, exp proto.ExporterV2,
+	provs map[proto.Subscription]*barProvider, specs ...feature.Spec) (*DataLoggerV2, *lockedBuffer) {
 	t.Helper()
-	chain, err := feat.NewFeatureChain(features)
-	if err != nil {
-		t.Fatalf("NewFeatureChain: %v", err)
-	}
 	m := make(map[proto.Subscription]proto.DataProvider, len(provs))
+	subs := make([]proto.Subscription, 0, len(provs))
 	for sub, p := range provs {
 		m[sub] = p
+		subs = append(subs, sub)
 	}
+	streams := proto.NewStreams(subs)
+	all := proto.Universe{Streams: streams}
+	for i := range streams.All {
+		all.Index = append(all.Index, i)
+		for j := i + 1; j < len(streams.All); j++ {
+			all.Pairs = append(all.Pairs, [2]int{i, j})
+		}
+	}
+	graph, err := features.Expand(streams, map[string]proto.Universe{"all": all}, specs)
+	if err != nil {
+		t.Fatalf("Expand: %v", err)
+	}
+
 	out := &lockedBuffer{}
 	return &DataLoggerV2{
 		id:        "test",
+		streams:   streams,
 		providers: m,
-		chain:     chain,
+		graph:     graph,
 		exporter:  exp,
 		logger:    logger.NewLogger(logger.LoggerConfig{Level: "info", Output: out}),
 		cfg:       cfg,
@@ -254,18 +289,56 @@ var (
 	sub1d = proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1d, Provider: "p1d"}
 )
 
-// TestDataLoggerV2Factory covers construction through the registry: derivations are accepted, bad
-// options and duplicate features are errors, and no provider is initialised.
-func TestDataLoggerV2Factory(t *testing.T) {
-	sma, err := reg.Features.Create(feat.SMAID, map[string]any{"period": 3})
+// sma3 is the port sma_3 as a spec on every stream.
+func sma3(t *testing.T) feature.Spec {
+	t.Helper()
+	f, err := reg.FeatureTypes.Create(featv2.SMAID, map[string]any{"period": 3})
 	if err != nil {
 		t.Fatalf("create sma: %v", err)
 	}
+	return feature.Spec{Type: featv2.SMAID, Feature: f}
+}
+
+// returns1 is returns_1 as a spec on every stream.
+func returns1(t *testing.T) feature.Spec {
+	t.Helper()
+	f, err := reg.FeatureTypes.Create(featv2.ReturnsID, map[string]any{"period": 1})
+	if err != nil {
+		t.Fatalf("create returns: %v", err)
+	}
+	return feature.Spec{Type: featv2.ReturnsID, Feature: f}
+}
+
+// spread is a pair feature, its ends' closes apart, as a spec on every pair; fired counts its values.
+func spread(fired *int) feature.Spec {
+	bind := func(b *feature.Binder) func() (float64, bool) {
+		x, y := feature.PairCandles(b)
+		return func() (float64, bool) {
+			cx, _, _ := x.Latest()
+			cy, _, _ := y.Latest()
+			*fired++
+			return cx.Close - cy.Close, true
+		}
+	}
+	return feature.Spec{Type: "spread", Universe: "all",
+		Feature: feature.Feature{ID: "spread", Lookback: 1, Pair: true, Bind: bind}}
+}
+
+/*
+TestDataLoggerV2Factory covers construction through the registry: derivations are accepted and the
+feature graph is expanded; a missing stream table, feature specs or universes, bad options, a variant
+configured twice and an exporter without a v2 form are errors; no provider is initialised.
+*/
+func TestDataLoggerV2Factory(t *testing.T) {
+	spec := sma3(t)
+
 	p := &barProvider{}
-	opts := func(features []proto.Feature, options map[string]any) map[string]any {
+	opts := func(specs []feature.Spec, options map[string]any) map[string]any {
 		o := map[string]any{
-			"_providers": map[proto.Subscription]proto.DataProvider{sub5mDerive1h: p},
-			"_features":  features,
+			"_streams":    proto.NewStreams([]proto.Subscription{sub5mDerive1h}),
+			"_providers":  map[proto.Subscription]proto.DataProvider{sub5mDerive1h: p},
+			"_featuresv2": specs,
+			"_universes":  map[string]proto.Universe{},
 		}
 		if options != nil {
 			o[config.OptionsKey] = options
@@ -273,16 +346,46 @@ func TestDataLoggerV2Factory(t *testing.T) {
 		return o
 	}
 
-	if _, err := reg.Engines.Create(DataLoggerV2ID, opts([]proto.Feature{sma}, nil)); err != nil {
+	eng, err := reg.Engines.Create(DataLoggerV2ID, opts([]feature.Spec{spec}, nil))
+	if err != nil {
 		t.Fatalf("derived subscription: %v", err)
 	}
-	for name, o := range map[string]map[string]any{
-		"negative limit":     opts(nil, map[string]any{"limit": float64(-1)}),
-		"invalid ticker":     opts(nil, map[string]any{"ticker": map[string]any{"type": "fixedinterval"}}),
-		"duplicate features": opts([]proto.Feature{sma, sma}, nil),
+	if lb := eng.(*DataLoggerV2).graph.Lookback(); lb != 3 {
+		t.Errorf("graph lookback %d, want 3", lb)
+	}
+
+	without := func(key string) map[string]any {
+		o := opts(nil, nil)
+		delete(o, key)
+		return o
+	}
+	exporters := func(v1 proto.Exporter, v2 proto.ExporterV2) map[string]any {
+		o := opts(nil, nil)
+		o["_exporter"] = v1
+		if v2 != nil {
+			o["_exporterv2"] = v2
+		}
+		return o
+	}
+	if _, err := reg.Engines.Create(DataLoggerV2ID, exporters(v1Exporter{}, &recordingExporter{})); err != nil {
+		t.Errorf("both exporters: %v", err)
+	}
+	for name, c := range map[string]struct {
+		opts map[string]any
+		want string // "" for any error
+	}{
+		"no stream table":  {without("_streams"), ""},
+		"no feature specs": {without("_featuresv2"), ""},
+		"no universes":     {without("_universes"), ""},
+		"negative limit":   {opts(nil, map[string]any{"limit": float64(-1)}), ""},
+		"invalid ticker":   {opts(nil, map[string]any{"ticker": map[string]any{"type": "fixedinterval"}}), ""},
+		"a variant twice":  {opts([]feature.Spec{spec, spec}, nil), "features: sma_3 is configured twice"},
+		"a v1-only exporter": {exporters(v1Exporter{}, nil),
+			`exporter "v1only" has no v2 form, which data_logger_v2 runs`},
 	} {
-		if _, err := reg.Engines.Create(DataLoggerV2ID, o); err == nil {
-			t.Errorf("%s: no error", name)
+		_, err := reg.Engines.Create(DataLoggerV2ID, c.opts)
+		if err == nil || (c.want != "" && err.Error() != c.want) {
+			t.Errorf("%s: error %v, want %q", name, err, c.want)
 		}
 	}
 	if n := p.inits.Load(); n != 0 {
@@ -294,22 +397,21 @@ func TestDataLoggerV2Factory(t *testing.T) {
 TestDataLoggerV2Exports covers a day of BTCUSDT 5m deriving 1h beside a direct 1h, the 5m bar
 closing at 10:00 missing, with sma_3: every stream update is exported once under its own
 subscription, in column order; each column is one frame, the 10:00 one Partial without the 5m and
-rolling legs; sma_3 reads each stream's own history — the rolling one stepped by 12 columns.
+rolling legs; sma_3 reads each stream's own history — the rolling one stepped by 12 columns — and
+returns_1 is exported as its struct. A pair feature runs beside them, on every pair: each value it
+fires lands in both ends' rows, keyed by the other stream's ID — the 5m with the rolling 1h at every
+column, with the direct 1h at hour closes.
 */
 func TestDataLoggerV2Exports(t *testing.T) {
-	sma, err := reg.Features.Create(feat.SMAID, map[string]any{"period": 3})
-	if err != nil {
-		t.Fatalf("create sma: %v", err)
-	}
 	b5m := bars(proto.Timeframe5m, day0, 288)
 	b5m = slices.Delete(b5m, 119, 120) // closes at 10:00
 	gapCol := col(day0 + 10*60*60*1000)
 
-	exp := &recordingExporter{}
+	exp, fired := &recordingExporter{}, 0
 	e, out := newTestDataLoggerV2(t, DataLoggerOptions{}, exp, map[proto.Subscription]*barProvider{
 		sub5mDerive1h: {candles: b5m},
 		sub1h:         {candles: bars(proto.Timeframe1h, day0, 24)},
-	}, sma)
+	}, sma3(t), returns1(t), spread(&fired))
 	if err := runWithin(t, e, context.Background(), 10*time.Second); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -342,9 +444,85 @@ func TestDataLoggerV2Exports(t *testing.T) {
 		}
 	}
 
+	if fired == 0 {
+		t.Error("the pair feature never fired")
+	}
+	for i, r := range exp.records {
+		for id := range r.features {
+			if id != "sma_3" && id != "returns_1" && id != "spread" {
+				t.Errorf("record %d carries %s, want sma_3, returns_1 and spread only", i, id)
+			}
+		}
+	}
+
+	// spread: the ends' closes apart, lower stream index first, in both ends' rows
+	index := make(map[string]int)
+	for i, st := range e.streams.All {
+		index[st.Sub.ID()] = i
+	}
+	type at struct {
+		id  string
+		col int64
+	}
+	closes := make(map[at]float64, len(exp.records))
+	for _, r := range exp.records {
+		closes[at{r.md.Subscription.ID(), col(r.md.Candle.CloseTs)}] = r.md.Candle.Close
+	}
+	hours := make(map[int64]bool, len(r1h))
+	for _, r := range r1h {
+		hours[col(r.md.Candle.CloseTs)] = true
+	}
+	entries := 0
+	for _, r := range exp.records {
+		self, c := r.md.Subscription.ID(), col(r.md.Candle.CloseTs)
+		others, _ := r.features["spread"].(map[string]any)
+		for other, x := range others {
+			entries++
+			lo, hi := self, other
+			if index[lo] > index[hi] {
+				lo, hi = hi, lo
+			}
+			if want := closes[at{lo, c}] - closes[at{hi, c}]; x != want {
+				t.Errorf("%s at column %d: spread with %s = %v, want %v", self, c, other, x, want)
+			}
+		}
+		if self == id5m {
+			if _, ok := others[idRolling]; !ok {
+				t.Errorf("5m at column %d: no spread with the rolling 1h", c)
+			}
+			if _, ok := others[id1h]; ok != hours[c] {
+				t.Errorf("5m at column %d: spread with the direct 1h %t, want %t", c, ok, hours[c])
+			}
+		}
+		if c == gapCol {
+			if _, ok := others[id5m]; ok {
+				t.Errorf("%s at the 10:00 gap: spread with the 5m", self)
+			}
+		}
+	}
+	if entries != 2*fired {
+		t.Errorf("%d spread entries in rows, want %d: each of %d values in both ends' rows", entries, 2*fired, fired)
+	}
+
+	// returns_1: each direct stream's close against its previous record's; none on its first
+	for name, rs := range map[string][]record{"5m": r5m, "direct 1h": r1h} {
+		for i, r := range rs {
+			got, ok := r.features["returns_1"]
+			if i == 0 {
+				if ok {
+					t.Errorf("%s record 0: returns_1 = %v without a previous close", name, got)
+				}
+				continue
+			}
+			if want := wantReturns(r.md.Candle.Close, rs[i-1].md.Candle.Close); !ok || got != want {
+				t.Errorf("%s record %d: returns_1 = %v, want %v", name, i, got, want)
+			}
+		}
+	}
+
 	// 5m: the mean of the last three 5m closes
 	for i, r := range r5m {
-		got, ok := r.snap["sma_3"]
+		got, ok := r.features["sma_3"]
 		if i < 2 {
 			if ok {
 				t.Errorf("5m record %d: sma_3 = %v with fewer than three bars", i, got)
@@ -365,7 +543,7 @@ func TestDataLoggerV2Exports(t *testing.T) {
 	checked := 0
 	for _, r := range rRolling {
 		c := col(r.md.Candle.CloseTs)
-		got, ok := r.snap["sma_3"]
+		got, ok := r.features["sma_3"]
 		c0, ok0 := rolling[c-12]
 		c1, ok1 := rolling[c-24]
 		if !ok0 || !ok1 {
@@ -385,8 +563,28 @@ func TestDataLoggerV2Exports(t *testing.T) {
 	}
 }
 
-// roundTo6 rounds to 6 decimals, as the features do.
+// TestDataLoggerV2NoExporter covers a run without an exporter: the features still run at every frame.
+func TestDataLoggerV2NoExporter(t *testing.T) {
+	fired := 0
+	e, out := newTestDataLoggerV2(t, DataLoggerOptions{}, nil, map[proto.Subscription]*barProvider{
+		sub5mDerive1h: {candles: bars(proto.Timeframe5m, day0, 24)},
+	}, spread(&fired))
+	if err := runWithin(t, e, context.Background(), 10*time.Second); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if n := len(frames(t, out)); n != 24 || fired != 24 {
+		t.Errorf("%d frames and %d pair values, want 24 and 24", n, fired)
+	}
+}
+
+// roundTo6 rounds to 6 decimals, as the ported features do.
 func roundTo6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
+
+// wantReturns is returns' value of now against prev, as the feature computes it.
+func wantReturns(now, prev float64) featv2.Returns {
+	r := now / prev
+	return featv2.Returns{Simple: r - 1, Log: math.Log(r)}
+}
 
 /*
 TestDataLoggerV2FixedPacerSkew covers the original skew problem: two days of 5m, 1h and 1d, every

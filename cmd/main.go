@@ -16,10 +16,12 @@ import (
 	_ "whatever/internal/domains/execution"
 	_ "whatever/internal/domains/exporter"
 	_ "whatever/internal/domains/features"
+	_ "whatever/internal/domains/featuresv2"
 	_ "whatever/internal/domains/market"
 	_ "whatever/internal/domains/provider"
 	_ "whatever/internal/domains/risk"
 	_ "whatever/internal/domains/strategy"
+	_ "whatever/internal/domains/universe"
 	_ "whatever/internal/engine"
 )
 
@@ -35,7 +37,7 @@ func main() {
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
-		log.Error(err, fmt.Sprintf("%s: %v", *configPath, err))
+		reportErrors(log, *configPath, []error{err})
 		os.Exit(1)
 	}
 
@@ -44,11 +46,7 @@ func main() {
 	// than fatal so that one pass reports every problem in the file.
 	eng, errs := build(cfg, log)
 	if len(errs) > 0 {
-		for _, e := range errs {
-			log.Error(e, fmt.Sprintf("%s: %v", *configPath, e))
-		}
-		log.Error(fmt.Errorf("%d config error(s)", len(errs)),
-			fmt.Sprintf("%s: %d config error(s)", *configPath, len(errs)))
+		reportErrors(log, *configPath, errs)
 		os.Exit(1)
 	}
 
@@ -69,6 +67,29 @@ func main() {
 	}
 
 	log.Info("whtv shutdown complete")
+}
+
+// parts returns a joined error's parts, or err alone.
+func parts(err error) []error {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		return joined.Unwrap()
+	}
+	return []error{err}
+}
+
+// reportErrors logs each config error on its own line, a joined error split into its parts, then
+// their count.
+func reportErrors(log *logger.Logger, path string, errs []error) {
+	var all []error
+	for _, err := range errs {
+		all = append(all, parts(err)...)
+	}
+
+	for _, e := range all {
+		log.Error(e, fmt.Sprintf("%s: %v", path, e))
+	}
+	log.Error(fmt.Errorf("%d config error(s)", len(all)),
+		fmt.Sprintf("%s: %d config error(s)", path, len(all)))
 }
 
 // build instantiates every enabled component and wires the engine. Errors from
