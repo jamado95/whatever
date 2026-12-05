@@ -64,7 +64,7 @@ Features without enough history write nothing; exported rows have ragged columns
 | `engulfing_candle` | `DirectionalMarker` (int) | Strict engulfing; documented rationale in-file. |
 | `returns` | `featv2.Returns{Simple, Log}` | Feature engine only. The newest close against the close `period` `Fresh` bars before it; no value when either is not positive. Not rounded. |
 | `zscore` | `float64` | Feature engine only, over `rsi` (`zscore_50-rsi_14`). The newest of its last `period` `Fresh` `rsi` results against them, population deviation; no value when they are all equal. Not rounded. |
-| `corr` | `float64` | Feature engine only, a pair feature over `returns` (`corr_100-returns_1`). The Pearson correlation of its ends' `Log` returns over their last `period` bars; no value unless both ends read `period` results in `period` bars, or when either end's are all equal. Its universe's pairs share a bar length. Not rounded. |
+| `corr` | `float64` | Feature engine only, a pair feature over `returns` (`corr_100-returns_1`). The Pearson correlation of its ends' `Log` returns over their last `period` bars; no value unless both ends read `period` results in `period` bars, or when either end's are all equal. Its universe's pairs share a bar length. Not rounded. `data_logger_v2` exports it in both ends' rows, keyed by the other stream's ID. |
 | `swing_highlow` | `DirectionalMarker` | Behind `//go:build wip`, **does not compile** — empty `for neigh := range candles {}` and references to undefined `checkIdx`/`state`/`engulfing`. |
 
 All float outputs are rounded to 6 decimals via `roundDecimals`. `ema` and `rsi` therefore differ
@@ -233,7 +233,11 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
   sorted; `LatestAny` reads one at a stream with its value as `any`, erased only at
   `frame.Buffer.LatestAny`, so no consumer names a value type and the engine's switch stays the only
   list. Boxing may allocate, so strategies keep `ViewOf[T]`
-  (`docs/plans/features-layer-v2/stage-7-data-logger-v2.md`).
+  (`docs/plans/features-layer-v2/stage-7-data-logger-v2.md`). Pair results read the same way:
+  `PairResults` lists the pair composed IDs, `PairsOf(s)` a stream's pairs — each other end and the
+  pair's ring entry — and `PairLatestAny` reads one at a ring entry. The pair table is kept by stream
+  (`feature.PairTable`), each pair listed at both ends, and `Pair(a, b)` searches it
+  (`docs/plans/features-layer-v2/stage-11-pair-export.md`).
 - **One ring per result, each result stored once.** A result is a feature instance at its
   coordinate. Each composed ID has one typed buffer — not each variant ID, which `zscore_50-rsi_14`
   and `zscore_50-rsi_21` share — with one ring per stream of the stream table, or per pair of the
@@ -390,7 +394,9 @@ engine, the bridge deleted, exporters reading results without their value type),
 `stage-8-returns-zscore.md` (`returns` and `zscore`, the first types only in the new registry, and the
 first struct result), `stage-9-corr.md` (`corr`, the first real pair feature, `Data`'s bar count, the
 universe injected into feature factories, and `BenchmarkStepGraph`), `stage-10-dependency-copies.md`
-(dependency results read from a copy per stream, refilled when they fire).
+(dependency results read from a copy per stream, refilled when they fire),
+`stage-11-pair-export.md` (rows exported through `ExporterV2`, pair results among their features, and
+the pair table kept by stream).
 
 ### Node shape
 
@@ -636,6 +642,12 @@ bound up with the strategy input contract ([[strategy-layer]]).
   frame at 10 streams, 0.29 ms at 100 and 3.9 ms at 1000 (21–26% faster); with every pair, 27 µs at
   10 and 1.9 ms at 100 (24% and 39% faster); no allocation. `BenchmarkStep` unchanged: 7.7 µs, 78 µs
   and 0.96 ms.
+- Pair results exported: `data_logger_v2` exports a row per stream update through its own
+  `ExporterV2`, and a pair feature is a feature like the others in the row, its value keyed by the
+  other stream's ID, in both ends' rows. The pair table is kept by stream, and `FeaturesView` reads
+  pair results without their type. `configs/data_logger_v2.json` runs `returns`, `zscore` and `corr`
+  over BTCUSDT and ETHUSDT — `docs/plans/features-layer-v2/stage-11-pair-export.md`. Iteration 3 is
+  complete.
 - Registered and working: `sma`, `ema`, `rsi`, `vwap`, `engulfing_candle`; on the feature engine only,
   `returns`, `zscore` and `corr`.
 - `swing_highlow` is broken behind a `wip` build tag. It duplicates swing-detection logic that also

@@ -686,6 +686,9 @@ func Records[T any](v frame.View[proto.Candle], s Section[T]) []T
 - Feature entries live in the feature layer ([[features]]), and `data_logger_v2`'s feature bridge is
   gone: it steps the feature engine, and `data.New`'s lookback is the feature graph's —
   `docs/plans/features-layer-v2/stage-7-data-logger-v2.md`.
+- `data_logger_v2` exports a row per stream update through its own `ExporterV2`, filled from the
+  feature layer's view; each row names its stream, so a rolling and a direct stream of one timeframe
+  are told apart — `docs/plans/features-layer-v2/stage-11-pair-export.md`.
 
 ## Resources
 

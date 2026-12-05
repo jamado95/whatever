@@ -13,7 +13,8 @@ import (
 	reg "whatever/internal/registry"
 )
 
-// benchVariants are configs/data_logger_v2.json's enabled variants. The longest lookback is 100.
+// benchVariants are the enabled variants of stage 7's configs/data_logger_v2.json, which the stage 7
+// and stage 9 numbers measured. The longest lookback is 100.
 var benchVariants = []variant{
 	{feat.EngulfingID, nil},
 	{feat.VWAPID, period(20)}, {feat.VWAPID, period(50)},

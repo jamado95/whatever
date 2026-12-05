@@ -117,7 +117,7 @@ Tiered. Stage docs live beside this one, produced iteratively:
 - `stage-8-returns-zscore.md` — *implemented* (iteration 3).
 - `stage-9-corr.md` — *implemented* (iteration 3).
 - `stage-10-dependency-copies.md` — *implemented* (iteration 3).
-- `stage-11-pair-export.md` — *planned* (iteration 3).
+- `stage-11-pair-export.md` — *implemented* (iteration 3).
 
 Ordering: 1 and 2 are independent; 3 depends on 1; 4 on 3; 5 on 2 and 3; 6 on 1, 3 and 5; 7 on 4
 and 6; 8 on 7; 9 on 8; 10 and 11 on 9, 10 first.
@@ -387,12 +387,12 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read from the e
   - no allocation per frame.
 - Plan: `stage-10-dependency-copies.md`.
 
-### Stage 11 — pair export
+### Stage 11 — pair export ✅ implemented
 
 - **Goal:** `data_logger_v2` exports pair results; its config runs the three types over BTCUSDT and
   ETHUSDT.
-- **Touches:** `internal/protocol/feature` (`PairResults`, `PairsOf`, `PairLatestAny`);
-  `internal/engine/features` (`index`); `internal/protocol` (`Row`, `ExporterV2`); `internal/registry`
+- **Touches:** `internal/protocol/feature` (`PairTable`, `PairResults`, `PairsOf`, `PairLatestAny`);
+  `internal/engine/features` (the pair table kept by stream); `internal/protocol` (`Row`, `ExporterV2`); `internal/registry`
   (`ExportersV2`); `internal/domains/exporter` (`JSONLExporterV2`); `cmd` (both exporters built and
   injected); `internal/engine/data_logger_v2.go`; `configs/data_logger_v2.json`; tests; docs.
 - **Acceptance:**
@@ -403,7 +403,7 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read from the e
   - `data_logger` unchanged; `make check` clean.
 - Plan: `stage-11-pair-export.md`.
 
-### Iteration 3 — done when
+### Iteration 3 — done when ✅ met (stage 11)
 
 - `make check` and `go test -race` on `internal/protocol/...`, `internal/domains/featuresv2`,
   `internal/engine/features` and `internal/engine` clean.

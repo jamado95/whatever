@@ -39,7 +39,10 @@ Core Architecture
   the stream table (`Streams`: one entry per direct subscription and derived window, built once by
   the composition root; a stream's index in it is its index in every layer), and universes
   (`Universe`: a set of streams and pairs over the stream table — `Streams`, the table by pointer;
-  `Index`, its streams' indices; `Pairs` — filled by a universe type, checked by `Validate`)
+  `Index`, its streams' indices; `Pairs` — filled by a universe type, checked by `Validate`), and
+  the exporters' contracts (`Exporter`, `data_logger`'s; `ExporterV2`, `data_logger_v2`'s, exporting
+  a `Row` per stream update — its subscription, candle and feature results, pair results keyed by the
+  other stream's ID)
   - internal/protocol/frame: generic rings and buffers, and the read-only views pinned at a frame
     that layers hand each other and consumers; `Data` reads history, returning the bars it walked
     beside the `Fresh` values; `Buffer.LatestAny`, the one read without the value type
@@ -51,11 +54,13 @@ Core Architecture
     hands the engine; `FeaturesView`, the feature layer at a frame that consumers read results through,
     valid until the next `Step`: `ViewOf` for stream results and `PairViewOf` for pair results, which
     `Results` holds apart, and `StreamResults` and `LatestAny` for readers that do not know the value
-    type, as an exporter. Holds no buffer of its own: results live in the feature engine, whose
+    type, as an exporter, with `PairResults`, `PairsOf` and `PairLatestAny` for pair results; the
+    pair table, `PairTable`, holds each stream's pairs, each other end and the pair's ring entry.
+    Holds no buffer of its own: results live in the feature engine, whose
     buffers a `FeaturesView` pins
 - internal/registry: registers all internal component factories; `FeatureTypes` holds the feature
   contract's factories by base ID, beside `Features`, `FeatureChain`'s; `Universes` holds the
-  universe types
+  universe types; `ExportersV2` holds `data_logger_v2`'s exporters, under `Exporters`' type names
 
 Design Rules
 - Domains contain business logic only
@@ -110,6 +115,6 @@ It should live in a separate module, cleanly separated from the trading engine c
 
 An exported layer is meant to interface between the core trading engine and the backtesting pipeline. Its goal is to feed data and signals produced  by the trading engine to either visualisation scripts or the backtesting pipeline. 
 
-Currently, this exported logic lives in `internal/domains/exporter` and was planned under `docs/plans/data-viz-exporter.md`.
+Currently, this exported logic lives in `internal/domains/exporter` and was planned under `docs/plans/data-viz-exporter.md`. `data_logger` exports through `Exporter`; `data_logger_v2` exports a `Row` per stream update through `ExporterV2` (`docs/plans/features-layer-v2/stage-11-pair-export.md`).
 
 This layer is fully open to expansion, deep design refactoring and further development.

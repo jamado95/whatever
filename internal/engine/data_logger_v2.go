@@ -49,9 +49,12 @@ func init() {
 			return nil, err
 		}
 
-		exporter, _, err := config.OptDep[proto.Exporter](opts, "_exporter")
+		exporter, ok, err := config.OptDep[proto.ExporterV2](opts, "_exporterv2")
 		if err != nil {
 			return nil, err
+		}
+		if v1, v1ok, _ := config.OptDep[proto.Exporter](opts, "_exporter"); v1ok && !ok {
+			return nil, fmt.Errorf("exporter %q has no v2 form, which data_logger_v2 runs", v1.ID())
 		}
 
 		cfg, err := parseDataLoggerOptions(opts)
@@ -80,19 +83,19 @@ func init() {
 }
 
 /*
-DataLoggerV2 runs the data layer in replay and exports every stream update with its features. Its
-factory expands the feature graph. Run initialises each provider with its subscription, then builds
-the data layer and the feature engine and starts the former; each frame is paced and stepped by the
-feature engine, every stream updated at its column is exported with its results, and the frame is
-logged. The run ends with the data, at limit frames, or when ctx is done or Close is called; the data
+DataLoggerV2 runs the data layer in replay and exports every stream update as a row with its
+features, pair results included. Its factory expands the feature graph. Run initialises each provider
+with its subscription, then builds the data layer and the feature engine and starts the former; each
+frame is paced and stepped by the feature engine, every stream updated at its column is exported as a
+row, and the frame is logged. The run ends with the data, at limit frames, or when ctx is done or Close is called; the data
 layer is then closed, then the exporter. It runs once, as its graph does.
 */
 type DataLoggerV2 struct {
 	id        string
 	streams   *proto.Streams
 	providers map[proto.Subscription]proto.DataProvider
-	graph     *features.Graph // validated and bound by the factory
-	exporter  proto.Exporter  // nil: frames are logged only
+	graph     *features.Graph  // validated and bound by the factory
+	exporter  proto.ExporterV2 // nil: frames are logged only
 	logger    *logger.Logger
 	cfg       DataLoggerOptions
 
@@ -162,7 +165,7 @@ func (e *DataLoggerV2) Run(ctx context.Context) error {
 /*
 consume takes frames until the data ends, limit frames are done or ctx is done. Each frame is paced
 and stepped, exporter or not; then every stream updated at its column — a Fresh leg at age 0 — is
-exported with its results Fresh there, and the frame is logged. Pair results are not exported.
+exported as a row with its results Fresh there, pair results included, and the frame is logged.
 */
 func (e *DataLoggerV2) consume(
 	ctx context.Context,
@@ -171,8 +174,13 @@ func (e *DataLoggerV2) consume(
 	pacer timing.Pacer,
 ) error {
 	streams := dp.Streams().All
+	ids := make([]string, len(streams))
+	for s, st := range streams {
+		ids[s] = st.Sub.ID()
+	}
 	updated := make([]string, 0, len(streams))
-	results := make(map[string]any) // the exported stream's, refilled per export
+	row := proto.Row{Features: make(map[string]any)} // the exported stream's, refilled per export
+	byPair := make(map[string]map[string]any)        // a row's pair results, by pair ID; refilled likewise
 
 	count := 0
 	for e.cfg.Limit == 0 || count < e.cfg.Limit {
@@ -197,19 +205,14 @@ func (e *DataLoggerV2) consume(
 				continue
 			}
 
-			updated = append(updated, st.Sub.ID())
+			updated = append(updated, ids[s])
 			if e.exporter == nil {
 				continue
 			}
 
-			clear(results)
-			for _, id := range fv.StreamResults() {
-				// a Gap carries an earlier value
-				if x, state, age, _ := fv.LatestAny(id, s); state == frame.Fresh && age == 0 {
-					results[id] = x
-				}
-			}
-			if err := e.exporter.Export(proto.MarketData{Subscription: st.Sub, Candle: c}, results); err != nil {
+			row.Sub, row.Candle = st.Sub, c
+			fillFeatures(row.Features, fv, s, ids, byPair)
+			if err := e.exporter.Export(row); err != nil {
 				e.logger.Error(err, "exporter error")
 			}
 		}
@@ -219,6 +222,38 @@ func (e *DataLoggerV2) consume(
 
 	e.logger.With("count", count).Info("limit reached")
 	return nil
+}
+
+/*
+fillFeatures refills dst with stream s's results Fresh at fv's column, by composed ID, and with each
+pair result Fresh there at one of s's pairs, as a map from the other stream's ID to its value. The maps
+are byPair's, by pair ID, reused across calls.
+*/
+func fillFeatures(dst map[string]any, fv feature.FeaturesView, s int, ids []string,
+	byPair map[string]map[string]any) {
+	clear(dst)
+	for _, id := range fv.StreamResults() {
+		// a Gap carries an earlier value
+		if x, state, age, _ := fv.LatestAny(id, s); state == frame.Fresh && age == 0 {
+			dst[id] = x
+		}
+	}
+	for _, id := range fv.PairResults() {
+		m := byPair[id]
+		if m == nil {
+			m = make(map[string]any)
+			byPair[id] = m
+		}
+		clear(m)
+		for _, p := range fv.PairsOf(s) {
+			if x, state, age, _ := fv.PairLatestAny(id, p.RingEntry); state == frame.Fresh && age == 0 {
+				m[ids[p.Stream]] = x
+			}
+		}
+		if len(m) > 0 {
+			dst[id] = m
+		}
+	}
 }
 
 // Close stops Run and waits for it to return; before Run, Run returns at once. Idempotent.

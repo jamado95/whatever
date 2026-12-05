@@ -232,6 +232,17 @@ Bound to features:
 
 `rsi_14` runs on A–F, `ema_20_s2` on A–G.
 
+Pairing by bar length, as `corr` needs, with one rule per timeframe (`configs/data_logger_v2.json`):
+
+```json
+{ "name": "same_bar", "type": "rules", "rules": [
+  { "pairs": "*", "timeframe": ["5m"] },
+  { "pairs": "*", "timeframe": ["1h"] }
+] }
+```
+
+Each rule pairs only its own streams, so no 5m stream is paired with a 1h one.
+
 ## Strategies
 
 | Field | Meaning |
@@ -251,6 +262,22 @@ Any other key is the strategy's own option. No strategy is registered in the def
 | `exporter` | Optional: `type` `jsonl`, `output_dir` (required), `disabled` |
 | `options.limit` | Frames to run, `0` = unlimited |
 | `options.ticker` | Pacing: `{ "type": "fixed", "interval": "50ms" }` waits between frames; `realtime`, or no `ticker`, runs as fast as the data allows |
+
+`data_logger_v2`'s `jsonl` exporter writes `data_logger_v2_<first close>_<last close>.jsonl`, one row
+per stream update:
+
+```json
+{"stream": "BTCUSDT:1h:btcusdt_1h", "symbol": "BTCUSDT", "timeframe": "1h", "timestamp": 1704430799999,
+ "open": 43465.21, "high": 43629.99, "low": 43187.89, "close": 43589.88, "volume": 1790.05634,
+ "features": {"returns_1": {"simple": 0.0029, "log": 0.0029}, "rsi_14": 48.39,
+              "corr_100-returns_1": {"ETHUSDT:1h:ethusdt_1h": 0.885,
+                                     "BTCUSDT:1h:derived_BTCUSDT:5m:btcusdt_5m": 1}}}
+```
+
+- `stream` is the stream's ID; a derived stream's `timeframe` is its window's.
+- `features` holds the values computed at the row's close, `{}` when none. A pair feature's value is
+  keyed by the other stream's ID, and the same value is in the other stream's row.
+- `data_logger`'s `jsonl` exporter keeps its flat records.
 
 ## Common errors
 

@@ -3,17 +3,32 @@
     {
       "type": "binance_csv",
       "name": "btcusdt_5m",
-      "file": "./data/BTCUSDT/BTCUSDT-5m-2024-01.csv"
+      "file": "./data/binance/BTCUSDT/BTCUSDT-5m-2024-01.csv"
     },
     {
       "type": "binance_csv",
       "name": "btcusdt_1h",
-      "file": "./data/BTCUSDT/BTCUSDT-1h-2024-01.csv"
+      "file": "./data/binance/BTCUSDT/BTCUSDT-1h-2024-01.csv"
     },
     {
       "type": "binance_csv",
       "name": "btcusdt_1d",
-      "file": "./data/BTCUSDT/BTCUSDT-1d-2024-01.csv"
+      "file": "./data/binance/BTCUSDT/BTCUSDT-1d-2024-01.csv"
+    },
+    {
+      "type": "binance_csv",
+      "name": "ethusdt_5m",
+      "file": "./data/binance/ETHUSDT/ETHUSDT-5m-2024-01.csv"
+    },
+    {
+      "type": "binance_csv",
+      "name": "ethusdt_1h",
+      "file": "./data/binance/ETHUSDT/ETHUSDT-1h-2024-01.csv"
+    },
+    {
+      "type": "binance_csv",
+      "name": "ethusdt_1d",
+      "file": "./data/binance/ETHUSDT/ETHUSDT-1d-2024-01.csv"
     }
   ],
   "features": [
@@ -29,7 +44,6 @@
     },
     {
       "type": "rsi",
-      "disabled": true,
       "variants": [
         { "period": 14 },
         { "period": 21 }
@@ -50,6 +64,35 @@
         { "period": 20, "smoothing": 2.0 },
         { "period": 50 }
       ]
+    },
+    {
+      "type": "returns",
+      "variants": [
+        { "period": 1 }
+      ]
+    },
+    {
+      "type": "zscore",
+      "variants": [
+        { "period": 50 }
+      ]
+    },
+    {
+      "type": "corr",
+      "universe": "same_bar",
+      "variants": [
+        { "period": 100 }
+      ]
+    }
+  ],
+  "universes": [
+    {
+      "name": "same_bar",
+      "type": "rules",
+      "rules": [
+        { "pairs": "*", "timeframe": ["5m"] },
+        { "pairs": "*", "timeframe": ["1h"] }
+      ]
     }
   ],
   "subscriptions": [
@@ -69,6 +112,23 @@
       "symbol": "BTCUSDT",
       "timeframe": "1d",
       "provider": "btcusdt_1d"
+    },
+    {
+      "symbol": "ETHUSDT",
+      "timeframe": "5m",
+      "provider": "ethusdt_5m",
+      "derive": ["1h"]
+    },
+    {
+      "symbol": "ETHUSDT",
+      "timeframe": "1h",
+      "provider": "ethusdt_1h",
+      "derive": ["1d"]
+    },
+    {
+      "symbol": "ETHUSDT",
+      "timeframe": "1d",
+      "provider": "ethusdt_1d"
     }
   ],
   "engine": {

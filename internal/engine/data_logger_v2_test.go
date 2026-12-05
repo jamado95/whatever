@@ -115,7 +115,7 @@ func bars(tf proto.Timeframe, from int64, n int) []proto.Candle {
 // col is the 5m-grid column a candle closing at closeTs lands in.
 func col(closeTs int64) int64 { return (closeTs + fiveMinMs - 1) / fiveMinMs }
 
-// record is one export: its market data and a copy of its features.
+// record is one export: its row's stream and candle, and a copy of its features.
 type record struct {
 	md       proto.MarketData
 	features map[string]any
@@ -139,12 +139,32 @@ func (x *recordingExporter) Init() error {
 	return x.initErr
 }
 
-func (x *recordingExporter) Export(md proto.MarketData, features map[string]any) error {
+func (x *recordingExporter) Export(row proto.Row) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	x.records = append(x.records, record{md: md, features: maps.Clone(features)})
+	md := proto.MarketData{Subscription: row.Sub, Candle: row.Candle}
+	x.records = append(x.records, record{md: md, features: cloneFeatures(row.Features)})
 	return nil
 }
+
+// cloneFeatures copies a row's features, each pair result's map included: the engine reuses them.
+func cloneFeatures(f map[string]any) map[string]any {
+	c := maps.Clone(f)
+	for id, v := range c {
+		if m, ok := v.(map[string]any); ok {
+			c[id] = maps.Clone(m)
+		}
+	}
+	return c
+}
+
+// v1Exporter is an Exporter without a v2 form.
+type v1Exporter struct{}
+
+func (v1Exporter) ID() string                                    { return "v1only" }
+func (v1Exporter) Init() error                                   { return nil }
+func (v1Exporter) Export(proto.MarketData, map[string]any) error { return nil }
+func (v1Exporter) Close() error                                  { return nil }
 
 func (x *recordingExporter) Close() error {
 	x.mu.Lock()
@@ -208,7 +228,7 @@ func frames(t *testing.T, b *lockedBuffer) []frameLog {
 // newTestDataLoggerV2 builds the engine directly over the given providers, exporter (nil for none)
 // and feature specs, logging JSON at info level to the returned buffer. Its one universe, "all", holds
 // every stream and every pair.
-func newTestDataLoggerV2(t *testing.T, cfg DataLoggerOptions, exp proto.Exporter,
+func newTestDataLoggerV2(t *testing.T, cfg DataLoggerOptions, exp proto.ExporterV2,
 	provs map[proto.Subscription]*barProvider, specs ...feature.Spec) (*DataLoggerV2, *lockedBuffer) {
 	t.Helper()
 	m := make(map[proto.Subscription]proto.DataProvider, len(provs))
@@ -306,8 +326,8 @@ func spread(fired *int) feature.Spec {
 
 /*
 TestDataLoggerV2Factory covers construction through the registry: derivations are accepted and the
-feature graph is expanded; a missing stream table, feature specs or universes, bad options and a
-variant configured twice are errors; no provider is initialised.
+feature graph is expanded; a missing stream table, feature specs or universes, bad options, a variant
+configured twice and an exporter without a v2 form are errors; no provider is initialised.
 */
 func TestDataLoggerV2Factory(t *testing.T) {
 	spec := sma3(t)
@@ -339,6 +359,17 @@ func TestDataLoggerV2Factory(t *testing.T) {
 		delete(o, key)
 		return o
 	}
+	exporters := func(v1 proto.Exporter, v2 proto.ExporterV2) map[string]any {
+		o := opts(nil, nil)
+		o["_exporter"] = v1
+		if v2 != nil {
+			o["_exporterv2"] = v2
+		}
+		return o
+	}
+	if _, err := reg.Engines.Create(DataLoggerV2ID, exporters(v1Exporter{}, &recordingExporter{})); err != nil {
+		t.Errorf("both exporters: %v", err)
+	}
 	for name, c := range map[string]struct {
 		opts map[string]any
 		want string // "" for any error
@@ -349,6 +380,8 @@ func TestDataLoggerV2Factory(t *testing.T) {
 		"negative limit":   {opts(nil, map[string]any{"limit": float64(-1)}), ""},
 		"invalid ticker":   {opts(nil, map[string]any{"ticker": map[string]any{"type": "fixedinterval"}}), ""},
 		"a variant twice":  {opts([]feature.Spec{spec, spec}, nil), "features: sma_3 is configured twice"},
+		"a v1-only exporter": {exporters(v1Exporter{}, nil),
+			`exporter "v1only" has no v2 form, which data_logger_v2 runs`},
 	} {
 		_, err := reg.Engines.Create(DataLoggerV2ID, c.opts)
 		if err == nil || (c.want != "" && err.Error() != c.want) {
@@ -365,8 +398,9 @@ TestDataLoggerV2Exports covers a day of BTCUSDT 5m deriving 1h beside a direct 1
 closing at 10:00 missing, with sma_3: every stream update is exported once under its own
 subscription, in column order; each column is one frame, the 10:00 one Partial without the 5m and
 rolling legs; sma_3 reads each stream's own history — the rolling one stepped by 12 columns — and
-returns_1 is exported as its struct. A pair feature runs beside them, on every pair, and no record
-carries it.
+returns_1 is exported as its struct. A pair feature runs beside them, on every pair: each value it
+fires lands in both ends' rows, keyed by the other stream's ID — the 5m with the rolling 1h at every
+column, with the direct 1h at hour closes.
 */
 func TestDataLoggerV2Exports(t *testing.T) {
 	b5m := bars(proto.Timeframe5m, day0, 288)
@@ -415,10 +449,59 @@ func TestDataLoggerV2Exports(t *testing.T) {
 	}
 	for i, r := range exp.records {
 		for id := range r.features {
-			if id != "sma_3" && id != "returns_1" {
-				t.Errorf("record %d carries %s, want sma_3 and returns_1 only", i, id)
+			if id != "sma_3" && id != "returns_1" && id != "spread" {
+				t.Errorf("record %d carries %s, want sma_3, returns_1 and spread only", i, id)
 			}
 		}
+	}
+
+	// spread: the ends' closes apart, lower stream index first, in both ends' rows
+	index := make(map[string]int)
+	for i, st := range e.streams.All {
+		index[st.Sub.ID()] = i
+	}
+	type at struct {
+		id  string
+		col int64
+	}
+	closes := make(map[at]float64, len(exp.records))
+	for _, r := range exp.records {
+		closes[at{r.md.Subscription.ID(), col(r.md.Candle.CloseTs)}] = r.md.Candle.Close
+	}
+	hours := make(map[int64]bool, len(r1h))
+	for _, r := range r1h {
+		hours[col(r.md.Candle.CloseTs)] = true
+	}
+	entries := 0
+	for _, r := range exp.records {
+		self, c := r.md.Subscription.ID(), col(r.md.Candle.CloseTs)
+		others, _ := r.features["spread"].(map[string]any)
+		for other, x := range others {
+			entries++
+			lo, hi := self, other
+			if index[lo] > index[hi] {
+				lo, hi = hi, lo
+			}
+			if want := closes[at{lo, c}] - closes[at{hi, c}]; x != want {
+				t.Errorf("%s at column %d: spread with %s = %v, want %v", self, c, other, x, want)
+			}
+		}
+		if self == id5m {
+			if _, ok := others[idRolling]; !ok {
+				t.Errorf("5m at column %d: no spread with the rolling 1h", c)
+			}
+			if _, ok := others[id1h]; ok != hours[c] {
+				t.Errorf("5m at column %d: spread with the direct 1h %t, want %t", c, ok, hours[c])
+			}
+		}
+		if c == gapCol {
+			if _, ok := others[id5m]; ok {
+				t.Errorf("%s at the 10:00 gap: spread with the 5m", self)
+			}
+		}
+	}
+	if entries != 2*fired {
+		t.Errorf("%d spread entries in rows, want %d: each of %d values in both ends' rows", entries, 2*fired, fired)
 	}
 
 	// returns_1: each direct stream's close against its previous record's; none on its first

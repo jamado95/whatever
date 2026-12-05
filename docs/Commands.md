@@ -50,14 +50,17 @@ make validate
 ### Data layer v2 run
 
 `configs/data_logger_v2.json`, the default config, runs the `data_logger_v2` engine on the data
-layer v2 module (`internal/engine/data`) and the feature engine (`internal/engine/features`): BTCUSDT
-5m deriving a rolling 1h, 1h deriving a rolling 1d, and a direct 1d, from the 2024 `binance_csv`
-files, with `configs/data_logger.json`'s features, unpaced (`realtime`) and `limit` 10000 frames.
-Each frame is logged (`event=frame`); every stream update is exported once, with its features, to
-one JSONL file in `data/exports/` (`multi_multi_data_logger_v2_<start>_<end>.jsonl`), the streams'
-rows mixed. `timeframe` does not tell a rolling row from a direct one of its timeframe. The rolling 1h
-updates at every 5m close, the rolling 1d at every 1h close. Feature keys are the ports' IDs, defaults
-included (`ema_20_s2`); `data_logger` exports the originals' (`ema_20`).
+layer v2 module (`internal/engine/data`) and the feature engine (`internal/engine/features`): for
+BTCUSDT and ETHUSDT each, 5m deriving a rolling 1h, 1h deriving a rolling 1d, and a direct 1d, from
+the 2024-01 `binance_csv` files, unpaced (`realtime`) and `limit` 10000 frames. Its features are
+`configs/data_logger.json`'s with `rsi` enabled, plus `returns_1`, `zscore_50` over `rsi` and
+`corr_100-returns_1` on the `same_bar` universe: the 5m pair, and every pair of the four 1h streams.
+Each frame is logged (`event=frame`); every stream update is exported once as a row to one JSONL file
+in `data/exports/` (`data_logger_v2_<start>_<end>.jsonl`), the streams' rows mixed. A row names its
+`stream`, then its `symbol`, `timeframe`, candle and `features`; a pair feature's value is keyed by the
+other stream's ID (`configs/README.md` § Engine). The rolling 1h updates at every 5m close, the rolling
+1d at every 1h close. Feature keys are the ports' IDs, defaults included (`ema_20_s2`); `data_logger`
+exports the originals' (`ema_20`). `scripts/plot_market_data.py` does not read these rows yet.
 
 ```bash
 # CONFIG defaults to configs/data_logger_v2.json
@@ -98,7 +101,7 @@ block surface on the next run, once the dependency is fixed.
 | `go test -run '^$' -bench OrderedFanIn -benchmem ./internal/flow/pipe/` | Benchmark the ordered merge at 10, 100 and 1000 inputs, per value. |
 | `go test -run '^$' -bench Readiness -benchmem ./internal/engine/data/` | Benchmark align → `pipe.FanIn` → readiness at 10, 100 and 1000 1m streams, per released column and per evaluate. |
 | `go test -run '^$' -bench Aggregate -benchmem ./internal/engine/data/` | Benchmark rolling aggregation at 10, 100 and 1000 derived streams, per column and per derivation. |
-| `go test -run '^$' -bench Step -benchmem ./internal/engine/features/` | Benchmark a feature engine frame at 10, 100 and 1000 direct 5m streams, each running `configs/data_logger_v2.json`'s enabled features, per frame and per stream (`BenchmarkStep`); and with `returns_1`, `zscore_50-rsi_14` and `corr_100-returns_1` added, each stream paired with five references at 10, 100 and 1000 streams and every pair at 10 and 100, per frame, stream and pair (`BenchmarkStepGraph`). |
+| `go test -run '^$' -bench Step -benchmem ./internal/engine/features/` | Benchmark a feature engine frame at 10, 100 and 1000 direct 5m streams, each running the enabled features of stage 7's `configs/data_logger_v2.json` (`engulfing_candle`, `vwap` 20 and 50, `ema` 20 and 50), per frame and per stream (`BenchmarkStep`); and with `returns_1`, `zscore_50-rsi_14` and `corr_100-returns_1` added, each stream paired with five references at 10, 100 and 1000 streams and every pair at 10 and 100, per frame, stream and pair (`BenchmarkStepGraph`). |
 | `go test -count=1 -run Reference -v ./internal/engine/data/` | Compare rolling 1h and 1d from 5m with the direct bars of the BTCUSDT reference dataset (`data/BTCUSDT/BTCUSDT-{5m,1h,1d}-2024-01.csv`, all of 2024) over a random four-month sample, logged. Skipped without the files; `-count=1` bypasses the test cache, which would otherwise replay the last sample. |
 | `go test -count=1 -run Reference -v ./internal/engine/features/` | Compare the ported features (`internal/domains/featuresv2`) with the originals over BTCUSDT 5m deriving 1h and 1d beside direct 1h and 1d; and `returns`, `zscore` and `corr` with a brute-force evaluation over BTCUSDT and ETHUSDT 5m deriving 1h beside direct 1h, `corr` on every pair of one bar length (`data/ETHUSDT/ETHUSDT-{5m,1h}-2024-01.csv` too). Each over a random four-month sample, logged, at every frame and updated stream or pair. Skipped without the files. |
 
