@@ -56,8 +56,44 @@ func TestInstantiateExporterFailure(t *testing.T) {
 	if !hasError(errs, `exporter "ghost_exporter" not registered`) {
 		t.Fatalf("expected an exporter error, got: %v", errs)
 	}
-	if c.exporter != nil {
+	if c.exporter != nil || c.exporterV2 != nil {
 		t.Fatal("expected no exporter")
+	}
+
+	cfg.Engine.Exporter = map[string]any{"type": "jsonl"}
+	_, errs = instantiate(cfg, testLogger())
+	n := 0
+	for _, err := range errs {
+		if strings.Contains(err.Error(), `exporter "jsonl": 'output_dir' is required`) {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Errorf("option error reported %d times, want once: %v", n, errs)
+	}
+}
+
+// TestInstantiateExporters covers a type in both registries: built from each, data_logger's and
+// data_logger_v2's, and neither when disabled.
+func TestInstantiateExporters(t *testing.T) {
+	cfg := &config.Config{
+		Engine: config.EngineConfig{Exporter: map[string]any{"type": "jsonl", "output_dir": "out"}},
+	}
+	c, errs := instantiate(cfg, testLogger())
+	if len(errs) != 0 {
+		t.Fatalf("errors: %v", errs)
+	}
+	if c.exporter == nil || c.exporterV2 == nil {
+		t.Errorf("exporter %v, v2 %v: want both", c.exporter, c.exporterV2)
+	}
+
+	cfg.Engine.Exporter["disabled"] = true
+	c, errs = instantiate(cfg, testLogger())
+	if len(errs) != 0 {
+		t.Fatalf("errors: %v", errs)
+	}
+	if c.exporter != nil || c.exporterV2 != nil {
+		t.Errorf("disabled: exporter %v, v2 %v, want neither", c.exporter, c.exporterV2)
 	}
 }
 

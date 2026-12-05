@@ -20,7 +20,8 @@ type components struct {
 	features      []proto.Feature
 	featuresV2    []feature.Spec            // the feature engine's variants, from reg.FeatureTypes
 	universes     map[string]proto.Universe // the universes built without error, by name
-	exporter      proto.Exporter            // nil when absent or disabled
+	exporter      proto.Exporter            // data_logger's (reg.Exporters); nil when absent or disabled
+	exporterV2    proto.ExporterV2          // data_logger_v2's (reg.ExportersV2); likewise
 }
 
 // instantiate constructs every enabled component from the registries,
@@ -300,8 +301,12 @@ func (c *components) addStrategy(cfg config.ComponentConfig, log *logger.Logger)
 	return nil
 }
 
-// addExporter builds the engine's exporter into c.exporter. A missing or disabled exporter
-// block is not an error: the engine treats it as optional, and c.exporter stays nil.
+/*
+addExporter builds the engine's exporter into c.exporter and c.exporterV2, from each registry
+holding its type: data_logger runs the former, data_logger_v2 the latter. A missing or disabled
+exporter block is not an error: the engine treats it as optional, and both stay nil. An option
+error is reported once, from the first build.
+*/
 func (c *components) addExporter(cfg config.EngineConfig, log *logger.Logger) error {
 	if cfg.Exporter == nil {
 		return nil
@@ -319,7 +324,8 @@ func (c *components) addExporter(cfg config.EngineConfig, log *logger.Logger) er
 		return nil
 	}
 
-	if !reg.Exporters.Has(exporterType) {
+	inV1, inV2 := reg.Exporters.Has(exporterType), reg.ExportersV2.Has(exporterType)
+	if !inV1 && !inV2 {
 		return fmt.Errorf("exporter %q not registered", exporterType)
 	}
 
@@ -334,12 +340,21 @@ func (c *components) addExporter(cfg config.EngineConfig, log *logger.Logger) er
 	opts["_timeframe"] = "multi"
 	opts["_engine"] = cfg.Type
 
-	exporter, err := reg.Exporters.Create(exporterType, opts)
-	if err != nil {
-		return fmt.Errorf("exporter %q: %w", exporterType, err)
+	if inV1 {
+		exporter, err := reg.Exporters.Create(exporterType, opts)
+		if err != nil {
+			return fmt.Errorf("exporter %q: %w", exporterType, err)
+		}
+		c.exporter = exporter
+	}
+	if inV2 {
+		exporter, err := reg.ExportersV2.Create(exporterType, opts)
+		if err != nil {
+			return fmt.Errorf("exporter %q: %w", exporterType, err)
+		}
+		c.exporterV2 = exporter
 	}
 
 	log.Info(fmt.Sprintf("created exporter: %s", exporterType))
-	c.exporter = exporter
 	return nil
 }

@@ -31,6 +31,9 @@ var (
 	Exporters = &registry[proto.Exporter]{
 		factories: make(map[string]Factory[proto.Exporter]),
 	}
+	ExportersV2 = &registry[proto.ExporterV2]{
+		factories: make(map[string]Factory[proto.ExporterV2]),
+	}
 	Universes = &registry[proto.Universe]{
 		factories: make(map[string]Factory[proto.Universe]),
 	}
