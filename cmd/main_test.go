@@ -78,44 +78,16 @@ func TestBuildUnresolvedSubscriptionProvider(t *testing.T) {
 	}
 }
 
-func TestBuildUnresolvedStrategySubscription(t *testing.T) {
-	cfg := &config.Config{
-		Providers: []config.ComponentConfig{csvProvider("binance_csv")},
-		Strategies: []config.ComponentConfig{
-			{Type: "buy_the_dip", Name: "buy_the_dip", Subscriptions: []string{"ghost:1h:binance_csv"}},
-		},
-		Subscriptions: []config.SubscriptionConfig{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "binance_csv"}},
-		Engine:        config.EngineConfig{Type: "data_logger"},
-	}
-	_, errs := build(cfg, testLogger())
-	if !hasError(errs, "not declared") {
-		t.Fatalf("expected an unresolved-subscription error, got: %v", errs)
-	}
-}
-
-func TestBuildDataLoggerRejectsDerivations(t *testing.T) {
+func TestBuildDataLoggerAcceptsDerivations(t *testing.T) {
 	cfg := &config.Config{
 		Providers: []config.ComponentConfig{csvProvider("binance_csv")},
 		Subscriptions: []config.SubscriptionConfig{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "binance_csv",
 			Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h)}},
 		Engine: config.EngineConfig{Type: "data_logger"},
 	}
-	_, errs := build(cfg, testLogger())
-	if !hasError(errs, "derived subscriptions are not supported") {
-		t.Fatalf("expected a derivations-not-supported error, got: %v", errs)
-	}
-}
-
-func TestBuildDataLoggerV2AcceptsDerivations(t *testing.T) {
-	cfg := &config.Config{
-		Providers: []config.ComponentConfig{csvProvider("binance_csv")},
-		Subscriptions: []config.SubscriptionConfig{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "binance_csv",
-			Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h)}},
-		Engine: config.EngineConfig{Type: "data_logger_v2"},
-	}
 	eng, errs := build(cfg, testLogger())
 	if len(errs) > 0 || eng == nil {
-		t.Fatalf("expected data_logger_v2 to build with derivations, got: %v", errs)
+		t.Fatalf("expected data_logger to build with derivations, got: %v", errs)
 	}
 }
 
@@ -131,7 +103,7 @@ func TestBuildReportsExpandErrors(t *testing.T) {
 			{Type: "rsi", Variants: []map[string]any{period(14)}},
 			{Type: "sma", Variants: []map[string]any{period(20), period(20)}},
 		},
-		Engine: config.EngineConfig{Type: "data_logger_v2"},
+		Engine: config.EngineConfig{Type: "data_logger"},
 	}
 	eng, errs := build(cfg, testLogger())
 
@@ -140,8 +112,8 @@ func TestBuildReportsExpandErrors(t *testing.T) {
 		got[i] = err.Error()
 	}
 	want := []string{
-		`engine "data_logger_v2": features: rsi_14 is configured twice`,
-		`engine "data_logger_v2": features: sma_20 is configured twice`,
+		`engine "data_logger": features: rsi_14 is configured twice`,
+		`engine "data_logger": features: sma_20 is configured twice`,
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("errors %q, want %q", got, want)
@@ -158,7 +130,7 @@ func TestBuildReportsExporterAndEngineErrors(t *testing.T) {
 		Providers:     []config.ComponentConfig{csvProvider("binance_csv")},
 		Subscriptions: []config.SubscriptionConfig{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "binance_csv"}},
 		Engine: config.EngineConfig{
-			Type:     "data_logger_v2",
+			Type:     "data_logger",
 			Exporter: map[string]any{"type": "ghost_exporter"},
 			Options:  map[string]any{"limit": float64(-1)},
 		},
@@ -166,7 +138,7 @@ func TestBuildReportsExporterAndEngineErrors(t *testing.T) {
 	eng, errs := build(cfg, testLogger())
 	for _, want := range []string{
 		`exporter "ghost_exporter" not registered`,
-		`engine "data_logger_v2": limit must not be negative`,
+		`engine "data_logger": limit must not be negative`,
 	} {
 		if !hasError(errs, want) {
 			t.Errorf("missing error %q, got: %v", want, errs)

@@ -13,7 +13,7 @@ import (
 	reg "whatever/internal/registry"
 )
 
-// benchVariants are the enabled variants of stage 7's configs/data_logger_v2.json, which the stage 7
+// benchVariants are the enabled variants of stage 7's default config, which the stage 7
 // and stage 9 numbers measured. The longest lookback is 100.
 var benchVariants = []variant{
 	{feat.EngulfingID, nil},

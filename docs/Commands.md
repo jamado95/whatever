@@ -1,7 +1,7 @@
 # Commands
 
 Every command runs from the **repo root** — `cmd/main.go` loads its config (default
-`configs/data_logger_v2.json`) relative to the current directory, and the `uv` project lives at the
+`configs/data_logger.json`) relative to the current directory, and the `uv` project lives at the
 root.
 
 Go tooling is driven by the `Makefile`. Python tooling is managed by [uv](https://docs.astral.sh/uv/)
@@ -19,7 +19,7 @@ so there is no Python setup step.
 | Command | Description |
 |---|---|
 | `make build` | Compile the engine to `./whatever`. |
-| `make run [CONFIG=]` | Run the engine from source (`CONFIG` defaults to `configs/data_logger_v2.json`). |
+| `make run [CONFIG=]` | Run the engine from source (`CONFIG` defaults to `configs/data_logger.json`). |
 | `make validate [CONFIG=]` | Validate a config and exit without running anything. |
 | `./whatever [flags]` | Run a previously built binary. |
 
@@ -28,42 +28,41 @@ The config file format — every block and field, universes by example, common e
 
 Engine type, provider, features, symbol and limits are all set in the config file; the two flags
 below only choose *which* file and *whether to run it*. Ctrl-C shuts down cleanly. Configs live in
-`configs/`. As checked in, `make run` executes the `data_logger_v2` engine
-([below](#data-layer-v2-run)); `configs/data_logger.json` runs the `data_logger` engine:
-`binance_csv` → feature chain → ordered synchronizer → console log + JSONL export to
-`data/exports/`.
+`configs/`. As checked in, `make run` executes the `data_logger` engine
+([below](#data-logger-run)), the only one registered.
 
 | Flag | Description |
 |---|---|
-| `--config <path>` | Config file to load. Default `configs/data_logger_v2.json`. |
+| `--config <path>` | Config file to load. Default `configs/data_logger.json`. |
 | `--validate-only` | Construct every enabled component, report any config errors, then exit without running the engine. |
 
 ```bash
 # Run against an alternative config
-make run CONFIG=configs/data_logger.json
+make run CONFIG=configs/my_config.json
 
 # Check a config without connecting to a data source or writing exports
 make validate
 ./whatever --config configs/generated-042.json --validate-only
 ```
 
-### Data layer v2 run
+### Data logger run
 
-`configs/data_logger_v2.json`, the default config, runs the `data_logger_v2` engine on the data
-layer v2 module (`internal/engine/data`) and the feature engine (`internal/engine/features`): for
-BTCUSDT and ETHUSDT each, 5m deriving a rolling 1h, 1h deriving a rolling 1d, and a direct 1d, from
-the 2024-01 `binance_csv` files, unpaced (`realtime`) and `limit` 10000 frames. Its features are
-`configs/data_logger.json`'s with `rsi` enabled, plus `returns_1`, `zscore_50` over `rsi` and
-`corr_100-returns_1` on the `same_bar` universe: the 5m pair, and every pair of the four 1h streams.
-Each frame is logged (`event=frame`); every stream update is exported once as a row to one JSONL file
-in `data/exports/` (`data_logger_v2_<start>_<end>.jsonl`), the streams' rows mixed. A row names its
+`configs/data_logger.json`, the default config, runs the `data_logger` engine on the data layer
+(`internal/engine/data`) and the feature engine (`internal/engine/features`): for BTCUSDT and ETHUSDT
+each, 5m deriving a rolling 1h, 1h deriving a rolling 1d, and a direct 1d, from the 2024-01
+`binance_csv` files, unpaced (`realtime`) and `limit` 10000 frames. Its features are
+`engulfing_candle`, `vwap` 20 and 50, `rsi` 14 and 21, `ema` 20 and 50 (`sma` disabled), `returns_1`,
+`zscore_50` over `rsi` and `corr_100-returns_1` on the `same_bar` universe: the 5m pair, and every
+pair of the four 1h streams. Each frame is logged (`event=frame`); every stream update is exported
+once as a row to one JSONL file in `data/exports/` (`data_logger_<start>_<end>.jsonl`), the streams'
+rows mixed. A row names its
 `stream`, then its `symbol`, `timeframe`, candle and `features`; a pair feature's value is keyed by the
 other stream's ID (`configs/README.md` § Engine). The rolling 1h updates at every 5m close, the rolling
-1d at every 1h close. Feature keys are the ports' IDs, defaults included (`ema_20_s2`); `data_logger`
-exports the originals' (`ema_20`). `scripts/plot_market_data.py` does not read these rows yet.
+1d at every 1h close. Feature keys are the feature IDs, defaults included (`ema_20_s2`).
+`scripts/plot_market_data.py` does not read these rows yet.
 
 ```bash
-# CONFIG defaults to configs/data_logger_v2.json
+# CONFIG defaults to configs/data_logger.json
 make validate
 make run
 ```
@@ -101,7 +100,7 @@ block surface on the next run, once the dependency is fixed.
 | `go test -run '^$' -bench OrderedFanIn -benchmem ./internal/flow/pipe/` | Benchmark the ordered merge at 10, 100 and 1000 inputs, per value. |
 | `go test -run '^$' -bench Readiness -benchmem ./internal/engine/data/` | Benchmark align → `pipe.FanIn` → readiness at 10, 100 and 1000 1m streams, per released column and per evaluate. |
 | `go test -run '^$' -bench Aggregate -benchmem ./internal/engine/data/` | Benchmark rolling aggregation at 10, 100 and 1000 derived streams, per column and per derivation. |
-| `go test -run '^$' -bench Step -benchmem ./internal/engine/features/` | Benchmark a feature engine frame at 10, 100 and 1000 direct 5m streams, each running the enabled features of stage 7's `configs/data_logger_v2.json` (`engulfing_candle`, `vwap` 20 and 50, `ema` 20 and 50), per frame and per stream (`BenchmarkStep`); and with `returns_1`, `zscore_50-rsi_14` and `corr_100-returns_1` added, each stream paired with five references at 10, 100 and 1000 streams and every pair at 10 and 100, per frame, stream and pair (`BenchmarkStepGraph`). |
+| `go test -run '^$' -bench Step -benchmem ./internal/engine/features/` | Benchmark a feature engine frame at 10, 100 and 1000 direct 5m streams, each running the enabled features of stage 7's default config (`engulfing_candle`, `vwap` 20 and 50, `ema` 20 and 50), per frame and per stream (`BenchmarkStep`); and with `returns_1`, `zscore_50-rsi_14` and `corr_100-returns_1` added, each stream paired with five references at 10, 100 and 1000 streams and every pair at 10 and 100, per frame, stream and pair (`BenchmarkStepGraph`). |
 | `go test -count=1 -run Reference -v ./internal/engine/data/` | Compare rolling 1h and 1d from 5m with the direct bars of the BTCUSDT reference dataset (`data/BTCUSDT/BTCUSDT-{5m,1h,1d}-2024-01.csv`, all of 2024) over a random four-month sample, logged. Skipped without the files; `-count=1` bypasses the test cache, which would otherwise replay the last sample. |
 | `go test -count=1 -run Reference -v ./internal/engine/features/` | Compare the ported features (`internal/domains/featuresv2`) with the originals over BTCUSDT 5m deriving 1h and 1d beside direct 1h and 1d; and `returns`, `zscore` and `corr` with a brute-force evaluation over BTCUSDT and ETHUSDT 5m deriving 1h beside direct 1h, `corr` on every pair of one bar length (`data/ETHUSDT/ETHUSDT-{5m,1h}-2024-01.csv` too). Each over a random four-month sample, logged, at every frame and updated stream or pair. Skipped without the files. |
 
@@ -178,9 +177,11 @@ uv run scripts/csv_quality.py path/to/klines.csv --interval 5m
 
 ## Visualisation
 
-The engine writes the JSONL export itself (via the `exporter` configured in the config);
-`scripts/plot_market_data.py` renders it to a standalone interactive HTML file, written next to the
-input with an `.html` suffix.
+The engine writes the JSONL export itself (via the `exporter` configured in the config).
+`scripts/plot_market_data.py` renders an export of the retired v1 `data_logger` engine — one flat
+record per candle, `<symbol>_<timeframe>_data_logger_<start>_<end>.jsonl` — to a standalone
+interactive HTML file, written next to the input with an `.html` suffix. It does not read the rows
+`data_logger` exports today; `make quick-plot` takes the newest export whatever its format.
 
 ### Python environment
 

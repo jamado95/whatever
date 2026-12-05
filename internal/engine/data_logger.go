@@ -2,17 +2,22 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
-	"time"
 
 	"whatever/internal/config"
-	feat "whatever/internal/domains/features"
-	"whatever/internal/flow/align"
-	"whatever/internal/flow/pipe"
+	"whatever/internal/engine/data"
+	"whatever/internal/engine/features"
+	"whatever/internal/flow/timing"
 	"whatever/internal/idgen"
 	"whatever/internal/logger"
 	proto "whatever/internal/protocol"
+	"whatever/internal/protocol/feature"
+	"whatever/internal/protocol/frame"
 	reg "whatever/internal/registry"
 )
 
@@ -24,7 +29,7 @@ func init() {
 		log := logger.NewLogger(logger.DefaultLoggerConfig()).
 			With("engine", id)
 
-		subscriptions, err := config.Dep[[]proto.Subscription](opts, "_subscriptions")
+		streams, err := config.Dep[*proto.Streams](opts, "_streams")
 		if err != nil {
 			return nil, err
 		}
@@ -34,14 +39,22 @@ func init() {
 			return nil, err
 		}
 
-		features, err := config.Dep[[]proto.Feature](opts, "_features")
+		specs, err := config.Dep[[]feature.Spec](opts, "_featuresv2")
 		if err != nil {
 			return nil, err
 		}
 
-		exporter, _, err := config.OptDep[proto.Exporter](opts, "_exporter")
+		universes, err := config.Dep[map[string]proto.Universe](opts, "_universes")
 		if err != nil {
 			return nil, err
+		}
+
+		exporter, ok, err := config.OptDep[proto.ExporterV2](opts, "_exporterv2")
+		if err != nil {
+			return nil, err
+		}
+		if v1, v1ok, _ := config.OptDep[proto.Exporter](opts, "_exporter"); v1ok && !ok {
+			return nil, fmt.Errorf("exporter %q has no v2 form, which data_logger runs", v1.ID())
 		}
 
 		cfg, err := parseDataLoggerOptions(opts)
@@ -49,53 +62,51 @@ func init() {
 			return nil, err
 		}
 
-		// validate every sub has a matching provider and no derivations
-		for _, sub := range subscriptions {
-			if _, ok := providers[sub]; !ok {
-				return nil, fmt.Errorf(
-					"data_logger: subscription %q has no provider injected", sub.ID())
-			}
-			if sub.Derive != 0 {
-				return nil, fmt.Errorf(
-					"data_logger: subscription %q: derived subscriptions are not supported", sub.ID())
-			}
+		// no I/O: expansion validates and binds the feature graph; its joined errors are returned
+		// unwrapped, so each is reported on its own
+		graph, err := features.Expand(streams, universes, specs)
+		if err != nil {
+			return nil, err
 		}
 
 		return &DataLogger{
-			id:            id,
-			subscriptions: subscriptions,
-			providers:     providers,
-			features:      features,
-			exporter:      exporter,
-			logger:        log,
-			cfg:           cfg,
-			done:          make(chan struct{}),
-			limitHit:      make(chan struct{}),
+			id:        id,
+			streams:   streams,
+			providers: providers,
+			graph:     graph,
+			exporter:  exporter,
+			logger:    log,
+			cfg:       cfg,
+			stopped:   make(chan struct{}),
 		}, nil
 	})
 }
 
+/*
+DataLogger runs the data layer in replay and exports every stream update as a row with its
+features, pair results included. Its factory expands the feature graph. Run initialises each provider
+with its subscription, then builds the data layer and the feature engine and starts the former; each
+frame is paced and stepped by the feature engine, every stream updated at its column is exported as a
+row, and the frame is logged. The run ends with the data, at limit frames, or when ctx is done or Close is called; the data
+layer is then closed, then the exporter. It runs once, as its graph does.
+*/
 type DataLogger struct {
-	id            string
-	subscriptions []proto.Subscription
-	providers     map[proto.Subscription]proto.DataProvider
-	features      []proto.Feature
-	exporter      proto.Exporter
-	logger        *logger.Logger
-	cfg           DataLoggerOptions
+	id        string
+	streams   *proto.Streams
+	providers map[proto.Subscription]proto.DataProvider
+	graph     *features.Graph  // validated and bound by the factory
+	exporter  proto.ExporterV2 // nil: frames are logged only
+	logger    *logger.Logger
+	cfg       DataLoggerOptions
 
-	done      chan struct{}
-	limitHit  chan struct{} // closed once Limit frames are drained
-	closeOnce sync.Once
-
-	gateMu      sync.Mutex
-	cancelGates context.CancelFunc // stops ticker gates; set by Run
-	wg          sync.WaitGroup
+	mu      sync.Mutex
+	cancel  context.CancelFunc // Run's; nil until Run
+	closed  bool
+	stopped chan struct{} // closed once Run returns
 }
 
 type DataLoggerOptions struct {
-	// Limit caps frames; reaching it closes providers and shuts down.
-	// 0 = unlimited.
+	// Limit caps frames; reaching it ends the run. 0 = unlimited.
 	Limit  int           `json:"limit"`
 	Ticker *TickerConfig `json:"ticker"`
 }
@@ -119,144 +130,165 @@ func parseDataLoggerOptions(opts map[string]any) (DataLoggerOptions, error) {
 }
 
 func (e *DataLogger) Run(ctx context.Context) error {
-	// Cancelled on shutdown so gates stop instead of draining buffers per tick.
-	gateCtx, cancelGates := context.WithCancel(ctx)
-	defer cancelGates()
-	e.gateMu.Lock()
-	e.cancelGates = cancelGates
-	e.gateMu.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	e.mu.Lock()
+	if e.closed {
+		e.mu.Unlock()
+		return nil
+	}
+	e.cancel = cancel
+	e.mu.Unlock()
+	defer close(e.stopped)
 
 	if e.exporter != nil {
 		if err := e.exporter.Init(); err != nil {
-			return fmt.Errorf("failed to initialize exporter: %w", err)
+			return fmt.Errorf("exporter: init: %w", err)
 		}
+		defer func() {
+			if err := e.exporter.Close(); err != nil {
+				e.logger.Error(err, "exporter close error")
+			}
+		}()
 	}
 
-	// Per-sub lanes: provider → feature chain
-	streams := make(map[proto.Subscription]<-chan proto.ExtendedMarketData, len(e.subscriptions))
-	errChans := make([]<-chan error, 0, len(e.subscriptions))
-
-	for _, sub := range e.subscriptions {
-		prov := e.providers[sub]
-
-		if err := prov.Init(sub); err != nil {
-			return fmt.Errorf("failed to init provider %s: %w", sub.ID(), err)
-		}
-
-		data, dataErrs := prov.Streams()
-		errChans = append(errChans, dataErrs)
-
-		chain, err := feat.NewFeatureChain(e.features)
-		if err != nil {
-			return fmt.Errorf("failed to create feature chain for %s: %w", sub.ID(), err)
-		}
-
-		streams[sub] = chain.Process(data)
-	}
-
-	ticker, _ := newTicker(e.cfg.Ticker)
-	syncOut := ticker.Gate(gateCtx, align.NewOrderedSynchronizer(nil).Sync(streams))
-
-	// Collect all provider errors.
-	e.wg.Go(func() {
-		for err := range pipe.FanIn(errChans...) {
-			e.logger.Error(err, "provider error")
-		}
-		e.logger.Debug("data logger error stream complete")
+	// in ID order, so the first failure reported is deterministic
+	subs := slices.SortedFunc(maps.Keys(e.providers), func(a, b proto.Subscription) int {
+		return strings.Compare(a.ID(), b.ID())
 	})
-
-	// Drain synchronizer: log every frame and export each leg that closed at
-	// its time, so every candle is exported once. Past Limit, discard the rest
-	// so upstream can unwind after providers close.
-	e.wg.Go(func() {
-		count := 0
-		for ev := range syncOut {
-			if e.cfg.Limit > 0 && count >= e.cfg.Limit {
-				continue
-			}
-			e.logger.SyncEvent(ev)
-			for _, emd := range ev.Data() {
-				if emd.Timestamp() != ev.Time() {
-					continue // forward-filled leg
-				}
-				if e.exporter != nil {
-					var features map[string]any
-					if emd.Indicators != nil {
-						features = emd.Indicators.Data()
-					}
-					if err := e.exporter.Export(emd.MarketData, features); err != nil {
-						e.logger.Error(err, "exporter error")
-					}
-				}
-			}
-			count++
-			if e.cfg.Limit > 0 && count == e.cfg.Limit {
-				e.logger.With("count", count).Info("limit reached")
-				close(e.limitHit)
-			}
-		}
-		e.logger.With("count", count).Info("data logger stream complete")
-	})
-
-	// Start providers and ticker
-	for _, sub := range e.subscriptions {
-		if err := e.providers[sub].Start(); err != nil {
-			e.logger.Error(err, "failed to start provider")
-			e.Close()
-			return err
+	for _, sub := range subs {
+		if err := e.providers[sub].Init(sub); err != nil {
+			return fmt.Errorf("provider of %s: init: %w", sub.ID(), err)
 		}
 	}
 
-	ticker.Start()
+	dp, err := data.New(e.streams, e.providers, e.graph.Lookback(), e.logger)
+	if err != nil {
+		return err
+	}
+	fe := features.New(e.graph, e.logger)
 
-	wait := make(chan struct{})
-	go func() {
-		e.wg.Wait()
-		close(wait)
-	}()
+	// a failed Start has closed the pipeline
+	if err := dp.Start(); err != nil {
+		return err
+	}
+	defer dp.Close()
 
-	select {
-	case <-ctx.Done():
-	case <-wait:
-	case <-e.limitHit:
+	pacer, err := newPacer(e.cfg.Ticker)
+	if err != nil {
+		return err
 	}
 
-	e.Close()
-
-	if err := ctx.Err(); err != nil && err != context.Canceled {
+	if err := e.consume(ctx, dp, fe, pacer); err != nil && !errors.Is(err, context.Canceled) {
 		return err
 	}
 	return nil
 }
 
-func (e *DataLogger) Close() {
-	e.closeOnce.Do(func() {
-		e.logger.Info("data engine close")
-		close(e.done)
+/*
+consume takes frames until the data ends, limit frames are done or ctx is done. Each frame is paced
+and stepped, exporter or not; then every stream updated at its column — a Fresh leg at age 0 — is
+exported as a row with its results Fresh there, pair results included, and the frame is logged.
+*/
+func (e *DataLogger) consume(
+	ctx context.Context,
+	dp *data.DataPipeline,
+	fe *features.Engine,
+	pacer timing.Pacer,
+) error {
+	streams := dp.Streams().All
+	ids := make([]string, len(streams))
+	for s, st := range streams {
+		ids[s] = st.Sub.ID()
+	}
+	updated := make([]string, 0, len(streams))
+	row := proto.Row{Features: make(map[string]any)} // the exported stream's, refilled per export
+	byPair := make(map[string]map[string]any)        // a row's pair results, by pair ID; refilled likewise
 
-		e.gateMu.Lock()
-		if e.cancelGates != nil {
-			e.cancelGates()
+	count := 0
+	for e.cfg.Limit == 0 || count < e.cfg.Limit {
+		view, err := dp.Next(ctx)
+		if errors.Is(err, data.ErrDone) {
+			e.logger.With("count", count).Info("data logger stream complete")
+			return nil
 		}
-		e.gateMu.Unlock()
-
-		for _, sub := range e.subscriptions {
-			e.providers[sub].Close()
+		if err != nil {
+			return err
+		}
+		if err := pacer.Wait(ctx, view.Boundary()); err != nil {
+			return err
 		}
 
-		e.wg.Wait()
+		fv := fe.Step(view)
+		updated = updated[:0]
+		for s, st := range streams {
+			c, state, age := view.Latest(s)
+			// skip non-Fresh data
+			if state != frame.Fresh || age != 0 {
+				continue
+			}
 
-		if e.exporter != nil {
-			if err := e.exporter.Close(); err != nil {
-				e.logger.Error(err, "exporter close error")
+			updated = append(updated, ids[s])
+			if e.exporter == nil {
+				continue
+			}
+
+			row.Sub, row.Candle = st.Sub, c
+			fillFeatures(row.Features, fv, s, ids, byPair)
+			if err := e.exporter.Export(row); err != nil {
+				e.logger.Error(err, "exporter error")
 			}
 		}
-	})
+		e.logger.View(view.Boundary(), view.Col(), int(view.Status()), view.Complete(), updated, len(streams))
+		count++
+	}
+
+	e.logger.With("count", count).Info("limit reached")
+	return nil
 }
 
-// RunFor runs the data engine for a specified duration then stops.
-func (e *DataLogger) RunFor(duration time.Duration) error {
-	ctx, cancel := context.WithTimeout(context.Background(), duration)
-	defer cancel()
-	return e.Run(ctx)
+/*
+fillFeatures refills dst with stream s's results Fresh at fv's column, by composed ID, and with each
+pair result Fresh there at one of s's pairs, as a map from the other stream's ID to its value. The maps
+are byPair's, by pair ID, reused across calls.
+*/
+func fillFeatures(dst map[string]any, fv feature.FeaturesView, s int, ids []string,
+	byPair map[string]map[string]any) {
+	clear(dst)
+	for _, id := range fv.StreamResults() {
+		// a Gap carries an earlier value
+		if x, state, age, _ := fv.LatestAny(id, s); state == frame.Fresh && age == 0 {
+			dst[id] = x
+		}
+	}
+	for _, id := range fv.PairResults() {
+		m := byPair[id]
+		if m == nil {
+			m = make(map[string]any)
+			byPair[id] = m
+		}
+		clear(m)
+		for _, p := range fv.PairsOf(s) {
+			if x, state, age, _ := fv.PairLatestAny(id, p.RingEntry); state == frame.Fresh && age == 0 {
+				m[ids[p.Stream]] = x
+			}
+		}
+		if len(m) > 0 {
+			dst[id] = m
+		}
+	}
+}
+
+// Close stops Run and waits for it to return; before Run, Run returns at once. Idempotent.
+func (e *DataLogger) Close() {
+	e.mu.Lock()
+	e.closed = true
+	cancel := e.cancel
+	e.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+		<-e.stopped
+	}
 }

@@ -22,7 +22,7 @@ type Row struct {
 	Features map[string]any
 }
 
-// ExporterV2 writes rows out of the engine: data_logger_v2's, beside data_logger's Exporter.
+// ExporterV2 writes rows out of the engine: data_logger's, beside the v1 Exporter, which no engine runs.
 type ExporterV2 interface {
 	ID() string
 	Init() error

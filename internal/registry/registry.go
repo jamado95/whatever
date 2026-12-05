@@ -13,9 +13,6 @@ var (
 	Providers = &registry[proto.DataProvider]{
 		factories: make(map[string]Factory[proto.DataProvider]),
 	}
-	Strategies = &registry[proto.Strategy]{
-		factories: make(map[string]Factory[proto.Strategy]),
-	}
 	Features = &registry[proto.Feature]{
 		factories: make(map[string]Factory[proto.Feature]),
 	}

@@ -14,9 +14,8 @@ import (
 
 func TestInstantiateAccumulatesErrors(t *testing.T) {
 	cfg := &config.Config{
-		Providers:  []config.ComponentConfig{{Type: "ghost_provider", Name: "p"}},
-		Strategies: []config.ComponentConfig{{Type: "ghost_strategy"}},
-		Features:   []config.FeatureConfig{{Type: "ghost_feature"}},
+		Providers: []config.ComponentConfig{{Type: "ghost_provider", Name: "p"}},
+		Features:  []config.FeatureConfig{{Type: "ghost_feature"}},
 	}
 	c, errs := instantiate(cfg, testLogger())
 	if c == nil {
@@ -24,7 +23,6 @@ func TestInstantiateAccumulatesErrors(t *testing.T) {
 	}
 	for _, want := range []string{
 		`provider "ghost_provider" not registered`,
-		`strategy "ghost_strategy" not registered`,
 		`feature "ghost_feature" not registered`,
 	} {
 		if !hasError(errs, want) {
@@ -35,15 +33,14 @@ func TestInstantiateAccumulatesErrors(t *testing.T) {
 
 func TestInstantiateSkipsDisabled(t *testing.T) {
 	cfg := &config.Config{
-		Providers:  []config.ComponentConfig{{Type: "ghost_provider", Name: "p", Disabled: true}},
-		Strategies: []config.ComponentConfig{{Type: "ghost_strategy", Disabled: true}},
-		Features:   []config.FeatureConfig{{Type: "ghost_feature", Disabled: true}},
+		Providers: []config.ComponentConfig{{Type: "ghost_provider", Name: "p", Disabled: true}},
+		Features:  []config.FeatureConfig{{Type: "ghost_feature", Disabled: true}},
 	}
 	c, errs := instantiate(cfg, testLogger())
 	if len(errs) != 0 {
 		t.Fatalf("expected disabled components to be skipped, got: %v", errs)
 	}
-	if len(c.providers)+len(c.strategies)+len(c.features) != 0 {
+	if len(c.providers)+len(c.features) != 0 {
 		t.Fatal("expected no instantiated components")
 	}
 }
@@ -73,8 +70,8 @@ func TestInstantiateExporterFailure(t *testing.T) {
 	}
 }
 
-// TestInstantiateExporters covers a type in both registries: built from each, data_logger's and
-// data_logger_v2's, and neither when disabled.
+// TestInstantiateExporters covers a type in both registries: built from each, the v1 form and
+// data_logger's, and neither when disabled.
 func TestInstantiateExporters(t *testing.T) {
 	cfg := &config.Config{
 		Engine: config.EngineConfig{Exporter: map[string]any{"type": "jsonl", "output_dir": "out"}},

@@ -16,12 +16,11 @@ type components struct {
 	subscriptions []proto.Subscription          // built and unique, as configured; nil when one failed
 	streams       *proto.Streams                // built once from the subscriptions; nil without them
 	providers     map[string]proto.DataProvider // by config name
-	strategies    map[string]proto.Strategy     // by type
 	features      []proto.Feature
 	featuresV2    []feature.Spec            // the feature engine's variants, from reg.FeatureTypes
 	universes     map[string]proto.Universe // the universes built without error, by name
-	exporter      proto.Exporter            // data_logger's (reg.Exporters); nil when absent or disabled
-	exporterV2    proto.ExporterV2          // data_logger_v2's (reg.ExportersV2); likewise
+	exporter      proto.Exporter            // reg.Exporters' form, which no engine runs; nil when absent or disabled
+	exporterV2    proto.ExporterV2          // data_logger's (reg.ExportersV2); likewise
 }
 
 // instantiate constructs every enabled component from the registries,
@@ -31,10 +30,9 @@ type components struct {
 func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) {
 	var errs []error
 	c := &components{
-		universes:  make(map[string]proto.Universe),
-		providers:  make(map[string]proto.DataProvider),
-		strategies: make(map[string]proto.Strategy),
-		features:   make([]proto.Feature, 0),
+		universes: make(map[string]proto.Universe),
+		providers: make(map[string]proto.DataProvider),
+		features:  make([]proto.Feature, 0),
 	}
 
 	// 0. Subscriptions, then the stream table and the universes built from the registry over it;
@@ -55,7 +53,7 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 		}
 	}
 
-	// 2.1 Features: the originals, one per variant, for data_logger
+	// 2.1 Features: the originals, one per variant, which no engine runs
 	for _, fc := range cfg.Features {
 		if ferrs := c.addFeature(fc, log); len(ferrs) != 0 {
 			errs = append(errs, ferrs...)
@@ -71,14 +69,7 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 		}
 	}
 
-	// 3. Strategies
-	for _, sc := range cfg.Strategies {
-		if serr := c.addStrategy(sc, log); serr != nil {
-			errs = append(errs, serr)
-		}
-	}
-
-	// 4. Exporter (optional)
+	// 3. Exporter (optional)
 	if err := c.addExporter(cfg.Engine, log); err != nil {
 		errs = append(errs, err)
 	}
@@ -199,8 +190,8 @@ func (c *components) addProvider(cfg config.ComponentConfig, log *logger.Logger)
 }
 
 /*
-addFeature builds an enabled entry's variants from reg.Features: the originals, which
-data_logger runs. An entry without variants is one without options. A type reg.Features lacks is
+addFeature builds an enabled entry's variants from reg.Features: the originals, which no
+engine runs. An entry without variants is one without options. A type reg.Features lacks is
 skipped: one only in reg.FeatureTypes runs on the feature engine only, and addFeatureV2 reports one
 in neither.
 
@@ -281,29 +272,9 @@ func (c *components) addFeatureV2(cfg config.FeatureConfig, log *logger.Logger) 
 	return errs
 }
 
-// addStrategy builds an enabled strategy, keyed by its type.
-func (c *components) addStrategy(cfg config.ComponentConfig, log *logger.Logger) error {
-	if cfg.Disabled {
-		log.Info(fmt.Sprintf("skipping disabled strategy: %s", cfg.Type))
-		return nil
-	}
-	if !reg.Strategies.Has(cfg.Type) {
-		return fmt.Errorf("strategy %q not registered", cfg.Type)
-	}
-
-	strat, err := reg.Strategies.Create(cfg.Type, cfg.Opts)
-	if err != nil {
-		return fmt.Errorf("strategy %q: %w", cfg.Type, err)
-	}
-
-	c.strategies[cfg.Type] = strat
-	log.Info(fmt.Sprintf("created strategy: %s", cfg.Type))
-	return nil
-}
-
 /*
 addExporter builds the engine's exporter into c.exporter and c.exporterV2, from each registry
-holding its type: data_logger runs the former, data_logger_v2 the latter. A missing or disabled
+holding its type: data_logger runs the latter, no engine the former. A missing or disabled
 exporter block is not an error: the engine treats it as optional, and both stay nil. An option
 error is reported once, from the first build.
 */

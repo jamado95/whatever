@@ -5,7 +5,7 @@ from, which streams to follow, what to compute on them, and which engine runs it
 
 ## Start here
 
-A complete `data_logger_v2` config: BTCUSDT 5m with a rolling 1h derived from it, plus a direct 1d.
+A complete `data_logger` config: BTCUSDT 5m with a rolling 1h derived from it, plus a direct 1d.
 
 ```json
 {
@@ -25,7 +25,7 @@ A complete `data_logger_v2` config: BTCUSDT 5m with a rolling 1h derived from it
     { "type": "ema", "variants": [{ "period": 20 }, { "period": 50 }] }
   ],
   "engine": {
-    "type": "data_logger_v2",
+    "type": "data_logger",
     "exporter": { "type": "jsonl", "output_dir": "data/exports" },
     "options": { "limit": 1000, "ticker": { "type": "fixed", "interval": "50ms" } }
   }
@@ -54,7 +54,6 @@ The config is strict:
 | `subscriptions` | yes, at least one | The streams to follow |
 | `features` | no | Indicators computed on the streams |
 | `universes` | no | Named sets of streams and pairs that features bind to |
-| `strategies` | no | Trading logic; none in the default build |
 | `engine` | yes | Which engine runs, its exporter and options |
 
 ## Providers
@@ -82,9 +81,9 @@ run starts.
 | `symbol` | The market, e.g. `BTCUSDT` |
 | `timeframe` | Bar size: `1m`, `5m`, `15m`, `1h`, `1d` |
 | `provider` | The `name` of an enabled provider |
-| `derive` | Optional, `data_logger_v2` only: rolling windows built from this stream, each coarser than `timeframe` and a multiple of it, e.g. `["1h", "1d"]` from `5m` |
+| `derive` | Optional: rolling windows built from this stream, each coarser than `timeframe` and a multiple of it, e.g. `["1h", "1d"]` from `5m` |
 
-Every stream has an ID, the name universes and strategies use:
+Every stream has an ID, the name universes use:
 
 - A direct stream's ID is its subscription's, `symbol:timeframe:provider`: `BTCUSDT:5m:btc_5m`.
 - A derived stream's is `symbol:timeframe:derived_<source ID>`: `BTCUSDT:1h:derived_BTCUSDT:5m:btc_5m`.
@@ -101,7 +100,7 @@ Every stream has an ID, the name universes and strategies use:
 | Type | Options | Instance ID |
 |---|---|---|
 | `sma` | `period`, required | `sma_20` |
-| `ema` | `period`, required; `smoothing`, default `2` | `ema_20_s2`; `ema_20_s3` with `smoothing` 3. `data_logger` omits the default: `ema_20` |
+| `ema` | `period`, required; `smoothing`, default `2` | `ema_20_s2`; `ema_20_s3` with `smoothing` 3 |
 | `rsi` | `period`, required | `rsi_14` |
 | `vwap` | `period`, required | `vwap_20` |
 | `engulfing_candle` | none | `engulfing_candle` |
@@ -114,8 +113,7 @@ several entries, each with its own universe (`rsi` 14 on one, 21 on another); an
 twice, in one entry or across entries, is still an error.
 
 A type that reads another (`zscore` reads `rsi`) runs once per variant of it, its ID naming the
-variant after a `-`; the type read needs an enabled entry, or the config is an error. `returns`,
-`zscore` and `corr` run on the feature engine only (`data_logger_v2`): `data_logger` skips them.
+variant after a `-`; the type read needs an enabled entry, or the config is an error.
 
 `corr` correlates the log returns of a pair's two streams over their last `period` bars. Its
 universe's pairs must share a bar timeframe: a 5m stream paired with a 1h one is an error, while a
@@ -124,7 +122,7 @@ have a gap.
 
 ## Universes
 
-`data_logger_v2` places its features on them when it is built, so `make validate` checks the
+`data_logger` places its features on them when it is built, so `make validate` checks the
 placement, and runs them there on the feature engine, with the feature types of
 `internal/domains/featuresv2`.
 
@@ -232,7 +230,7 @@ Bound to features:
 
 `rsi_14` runs on A–F, `ema_20_s2` on A–G.
 
-Pairing by bar length, as `corr` needs, with one rule per timeframe (`configs/data_logger_v2.json`):
+Pairing by bar length, as `corr` needs, with one rule per timeframe (`configs/data_logger.json`):
 
 ```json
 { "name": "same_bar", "type": "rules", "rules": [
@@ -243,27 +241,16 @@ Pairing by bar length, as `corr` needs, with one rule per timeframe (`configs/da
 
 Each rule pairs only its own streams, so no 5m stream is paired with a 1h one.
 
-## Strategies
-
-| Field | Meaning |
-|---|---|
-| `type` | The strategy type |
-| `disabled` | `true` skips the strategy |
-| `subscriptions` | The stream IDs it trades, each a declared subscription |
-
-Any other key is the strategy's own option. No strategy is registered in the default build.
-
 ## Engine
 
 | Field | Meaning |
 |---|---|
-| `type` | `data_logger_v2`, or `data_logger`, which rejects `derive` |
-| `strategies` | Strategy types to run, each enabled under `strategies` |
+| `type` | `data_logger` |
 | `exporter` | Optional: `type` `jsonl`, `output_dir` (required), `disabled` |
 | `options.limit` | Frames to run, `0` = unlimited |
 | `options.ticker` | Pacing: `{ "type": "fixed", "interval": "50ms" }` waits between frames; `realtime`, or no `ticker`, runs as fast as the data allows |
 
-`data_logger_v2`'s `jsonl` exporter writes `data_logger_v2_<first close>_<last close>.jsonl`, one row
+The `jsonl` exporter writes `data_logger_<first close>_<last close>.jsonl`, one row
 per stream update:
 
 ```json
@@ -277,13 +264,13 @@ per stream update:
 - `stream` is the stream's ID; a derived stream's `timeframe` is its window's.
 - `features` holds the values computed at the row's close, `{}` when none. A pair feature's value is
   keyed by the other stream's ID, and the same value is in the other stream's row.
-- `data_logger`'s `jsonl` exporter keeps its flat records.
 
 ## Common errors
 
 | Mistake | Error |
 |---|---|
 | A misspelt key | `failed to parse config: json: unknown field "subscribtions"` |
+| A `strategies` block, retired with the strategy contract | `failed to parse config: json: unknown field "strategies"` |
 | A misspelt universe option | `universe "btc": json: unknown field "refrences"` |
 | An invalid timeframe | `failed to parse config: invalid timeframe "1hr", want one of [1m 5m 15m 1h 1d]` |
 | An invalid `kind` | `universe "btc": invalid stream kind "window", want one of [direct derived]` |
@@ -305,9 +292,8 @@ per stream update:
 | An unregistered feature type | `feature "macd" not registered` |
 | A misspelt feature option | `feature "rsi" variant 0: json: unknown field "periodd"` |
 | `corr` pairing different timeframes | `feature "corr" variant 0: pairs must share a bar length, but 2 of 3 do not; the first: BTCUSDT:1h:btc_1h (1h) and BTCUSDT:5m:btc_5m (5m)` |
-| Two identical variants | `engine "data_logger_v2": features: rsi_14 is configured twice` |
-| `fixed` pacing without an interval | `engine "data_logger_v2": ticker: 'interval' is required and must be positive when type is "fixed"` |
-| `derive` on `data_logger` | `engine "data_logger": data_logger: subscription "BTCUSDT:5m:btc_5m": derived subscriptions are not supported` |
+| Two identical variants | `engine "data_logger": features: rsi_14 is configured twice` |
+| `fixed` pacing without an interval | `engine "data_logger": ticker: 'interval' is required and must be positive when type is "fixed"` |
 
 Until the original features retire, a bad option on a type in both feature registries is reported
 twice, once per registry.

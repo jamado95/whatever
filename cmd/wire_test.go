@@ -22,10 +22,11 @@ func (stubProvider) Start() error                                     { return n
 func (stubProvider) Close()                                           {}
 
 func stubComponents() *components {
+	subs := []proto.Subscription{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"}}
 	return &components{
-		subscriptions: []proto.Subscription{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"}},
+		subscriptions: subs,
+		streams:       proto.NewStreams(subs),
 		providers:     map[string]proto.DataProvider{"p": stubProvider{}},
-		strategies:    map[string]proto.Strategy{},
 	}
 }
 
@@ -146,28 +147,12 @@ func TestWireInjectsExporters(t *testing.T) {
 	}
 }
 
-func TestWireMissingEngineStrategy(t *testing.T) {
-	cfg := wireConfig()
-	cfg.Engine.Strategies = []string{"ghost"}
-
-	eng, errs := wire(cfg, stubComponents(), testLogger())
-	if !hasError(errs, `engine references strategy "ghost"`) {
-		t.Fatalf("expected a missing-strategy error, got: %v", errs)
-	}
-	if eng != nil {
-		t.Fatal("expected no engine")
-	}
-}
-
 // A subscription that failed to build skips the reference checks and the engine: its error is already
 // reported.
 func TestWireWithoutSubscriptions(t *testing.T) {
 	c := stubComponents()
 	c.subscriptions = nil
-	cfg := wireConfig()
-	cfg.Strategies = []config.ComponentConfig{{Type: "s", Subscriptions: []string{"BTCUSDT:1h:p"}}}
-
-	eng, errs := wire(cfg, c, testLogger())
+	eng, errs := wire(wireConfig(), c, testLogger())
 	if len(errs) != 0 {
 		t.Errorf("errors %v, want none", errs)
 	}
