@@ -39,7 +39,7 @@ func init() {
 			return nil, err
 		}
 
-		specs, err := config.Dep[[]feature.Spec](opts, "_featuresv2")
+		specs, err := config.Dep[[]feature.Spec](opts, "_features")
 		if err != nil {
 			return nil, err
 		}

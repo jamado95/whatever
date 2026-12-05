@@ -1,4 +1,4 @@
-package featv2
+package features
 
 import (
 	"fmt"
@@ -27,7 +27,7 @@ func (c *CorrConfig) Validate() error {
 }
 
 func init() {
-	reg.FeatureTypes.Register(CorrID, newCorr)
+	reg.Features.Register(CorrID, newCorr)
 }
 
 /*

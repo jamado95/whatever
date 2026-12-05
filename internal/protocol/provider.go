@@ -23,10 +23,6 @@ type MarketData struct {
 	ReceivedAt   *int64
 }
 
-func (m MarketData) Timestamp() int64 {
-	return m.Candle.CloseTs
-}
-
 type DataError struct {
 	Code    string
 	Message string

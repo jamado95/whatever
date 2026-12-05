@@ -1,4 +1,4 @@
-package featv2
+package features
 
 import (
 	"math"
@@ -22,7 +22,7 @@ type Returns struct {
 }
 
 func init() {
-	reg.FeatureTypes.Register(ReturnsID, newReturns)
+	reg.Features.Register(ReturnsID, newReturns)
 }
 
 /*

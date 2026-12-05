@@ -124,7 +124,7 @@ have a gap.
 
 `data_logger` places its features on them when it is built, so `make validate` checks the
 placement, and runs them there on the feature engine, with the feature types of
-`internal/domains/featuresv2`.
+`internal/domains/features`.
 
 A universe is a `name`, a `type` and the type's options. Names are unique and `type` is required.
 `rules`, the one type, takes a list of `rules`; its streams and pairs are the union of what its rules
@@ -294,9 +294,6 @@ per stream update:
 | `corr` pairing different timeframes | `feature "corr" variant 0: pairs must share a bar length, but 2 of 3 do not; the first: BTCUSDT:1h:btc_1h (1h) and BTCUSDT:5m:btc_5m (5m)` |
 | Two identical variants | `engine "data_logger": features: rsi_14 is configured twice` |
 | `fixed` pacing without an interval | `engine "data_logger": pacer: 'interval' is required and must be positive when type is "fixed"` |
-
-Until the original features retire, a bad option on a type in both feature registries is reported
-twice, once per registry.
 
 Two mistakes pass `make validate` and fail when the run starts:
 

@@ -104,7 +104,7 @@ func (x *expansion) checkDeps() {
 	for _, typ := range x.types {
 		for _, d := range x.deps(typ) {
 			switch vs, ok := x.variants[d]; {
-			case !ok && !reg.FeatureTypes.Has(d):
+			case !ok && !reg.Features.Has(d):
 				x.fail("%s: dependency type %q is not registered", typ, d)
 			case !ok:
 				x.fail("%s: no variant of dependency type %q is configured", typ, d)

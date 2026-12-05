@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"whatever/internal/config"
-	featv2 "whatever/internal/domains/featuresv2"
+	feat "whatever/internal/domains/features"
 	"whatever/internal/engine/features"
 	"whatever/internal/logger"
 	proto "whatever/internal/protocol"
@@ -294,21 +294,21 @@ var (
 // sma3 is the port sma_3 as a spec on every stream.
 func sma3(t *testing.T) feature.Spec {
 	t.Helper()
-	f, err := reg.FeatureTypes.Create(featv2.SMAID, map[string]any{"period": 3})
+	f, err := reg.Features.Create(feat.SMAID, map[string]any{"period": 3})
 	if err != nil {
 		t.Fatalf("create sma: %v", err)
 	}
-	return feature.Spec{Type: featv2.SMAID, Feature: f}
+	return feature.Spec{Type: feat.SMAID, Feature: f}
 }
 
 // returns1 is returns_1 as a spec on every stream.
 func returns1(t *testing.T) feature.Spec {
 	t.Helper()
-	f, err := reg.FeatureTypes.Create(featv2.ReturnsID, map[string]any{"period": 1})
+	f, err := reg.Features.Create(feat.ReturnsID, map[string]any{"period": 1})
 	if err != nil {
 		t.Fatalf("create returns: %v", err)
 	}
-	return feature.Spec{Type: featv2.ReturnsID, Feature: f}
+	return feature.Spec{Type: feat.ReturnsID, Feature: f}
 }
 
 // spread is a pair feature, its ends' closes apart, as a spec on every pair; fired counts its values.
@@ -337,10 +337,10 @@ func TestDataLoggerFactory(t *testing.T) {
 	p := &barProvider{}
 	opts := func(specs []feature.Spec, options map[string]any) map[string]any {
 		o := map[string]any{
-			"_streams":    proto.NewStreams([]proto.Subscription{sub5mDerive1h}),
-			"_providers":  map[proto.Subscription]proto.DataProvider{sub5mDerive1h: p},
-			"_featuresv2": specs,
-			"_universes":  map[string]proto.Universe{},
+			"_streams":   proto.NewStreams([]proto.Subscription{sub5mDerive1h}),
+			"_providers": map[proto.Subscription]proto.DataProvider{sub5mDerive1h: p},
+			"_features":  specs,
+			"_universes": map[string]proto.Universe{},
 		}
 		if options != nil {
 			o[config.OptionsKey] = options
@@ -377,7 +377,7 @@ func TestDataLoggerFactory(t *testing.T) {
 		want string // "" for any error
 	}{
 		"no stream table":  {without("_streams"), ""},
-		"no feature specs": {without("_featuresv2"), ""},
+		"no feature specs": {without("_features"), ""},
 		"no universes":     {without("_universes"), ""},
 		"negative limit":   {opts(nil, map[string]any{"limit": float64(-1)}), ""},
 		"invalid pacer":    {opts(nil, map[string]any{"pacer": map[string]any{"type": "fixedinterval"}}), ""},
@@ -583,9 +583,9 @@ func TestDataLoggerNoExporter(t *testing.T) {
 func roundTo6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
 
 // wantReturns is returns' value of now against prev, as the feature computes it.
-func wantReturns(now, prev float64) featv2.Returns {
+func wantReturns(now, prev float64) feat.Returns {
 	r := now / prev
-	return featv2.Returns{Simple: r - 1, Log: math.Log(r)}
+	return feat.Returns{Simple: r - 1, Log: math.Log(r)}
 }
 
 /*

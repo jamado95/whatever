@@ -1,8 +1,9 @@
-package feat
+package features
 
 import (
 	"whatever/internal/config"
 	proto "whatever/internal/protocol"
+	"whatever/internal/protocol/feature"
 	reg "whatever/internal/registry"
 )
 
@@ -13,76 +14,43 @@ const EngulfingID = "engulfing_candle"
 type EngulfingConfig struct{}
 
 func init() {
-	reg.Features.Register(EngulfingID, func(opts map[string]any) (proto.Feature, error) {
-		var cfg EngulfingConfig
-		if err := config.Decode(opts, &cfg); err != nil {
-			return nil, err
-		}
-
-		return &Engulfing{
-			id: proto.NewKey[DirectionalMarker](EngulfingID),
-		}, nil
-	})
+	reg.Features.Register(EngulfingID, newEngulfing)
 }
 
-// ============================================================================
-// Engulfing Candle Pattern
-// ============================================================================
-// This implementation uses STRICT engulfing definition.
-// The current candle's real body must strictly exceed the previous candle's real body
-// real body. Equality is NOT sufficient.
-//
-// Rationale:
-// - Reduces signal frequency / increased meaning
-// - More suitable for systematic / statistical strategies
-// ============================================================================
-
-type Engulfing struct {
-	id proto.Key[DirectionalMarker]
-}
-
-func (e *Engulfing) ID() proto.KeyRef {
-	return e.id.Ref()
-}
-
-func (e *Engulfing) Dependencies() []proto.KeyRef {
-	return nil
-}
-
-func (e *Engulfing) Lookback() int {
-	return 2
-}
-
-func (e *Engulfing) Update(history *proto.SortedWindow[proto.MarketData], snap *proto.Snapshot) {
-	candles := history.Last(e.Lookback())
-
-	if len(candles) != 2 {
-		return
+// newEngulfing builds engulfing_candle: the direction of an engulfing pattern on the last two candles.
+func newEngulfing(opts map[string]any) (feature.Feature, error) {
+	cfg := EngulfingConfig{}
+	if err := config.Decode(opts, &cfg); err != nil {
+		return feature.Feature{}, err
 	}
 
-	prevBullish := candles[1].Candle.Close > candles[1].Candle.Open
-	currBullish := candles[0].Candle.Close > candles[0].Candle.Open
+	period := 2
+	return feature.Feature{
+		ID:       variantID(EngulfingID, cfg),
+		Lookback: period,
+		Bind:     overCandles(period, period, engulfing),
+	}, nil
+}
 
-	// same direction candles, noop
-	if prevBullish == currBullish {
-		proto.SetSnapshot(snap, e.id, DirectionalMarkerNoop)
-		return
+/*
+engulfing is Up when the newest of two candles, newest first, is a bullish engulfing, Down when a
+bearish one, Noop otherwise. Engulfing is strict: the current real body must strictly exceed the
+previous one, equality is not enough.
+*/
+func engulfing(candles []proto.Candle) (DirectionalMarker, bool) {
+	prev, curr := candles[1], candles[0]
+	prevBullish := prev.Close > prev.Open
+	currBullish := curr.Close > curr.Open
+
+	switch {
+	case prevBullish == currBullish:
+		return DirectionalMarkerNoop, true
+	case currBullish && isBullishEngulfing(prev, curr):
+		return DirectionalMarkerUp, true
+	case !currBullish && isBearishEngulfing(prev, curr):
+		return DirectionalMarkerDown, true
 	}
-
-	// bullish engulfing detection
-	if currBullish && isBullishEngulfing(candles[1].Candle, candles[0].Candle) {
-		proto.SetSnapshot(snap, e.id, DirectionalMarkerUp)
-		return
-	}
-
-	// bearish engulfing detection
-	if !currBullish && isBearishEngulfing(candles[1].Candle, candles[0].Candle) {
-		proto.SetSnapshot(snap, e.id, DirectionalMarkerDown)
-		return
-	}
-
-	// no engulfing pattern
-	proto.SetSnapshot(snap, e.id, DirectionalMarkerNoop)
+	return DirectionalMarkerNoop, true
 }
 
 // current bullish candle engulfs previous bearish candle

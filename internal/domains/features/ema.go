@@ -1,10 +1,11 @@
-package feat
+package features
 
 import (
 	"fmt"
 
 	"whatever/internal/config"
 	proto "whatever/internal/protocol"
+	"whatever/internal/protocol/feature"
 	reg "whatever/internal/registry"
 )
 
@@ -15,13 +16,13 @@ const EMAID = "ema"
 const DefaultEMASmoothing = 2.0
 
 type EMAConfig struct {
-	Period    int     `json:"period"`
-	Smoothing float64 `json:"smoothing"`
+	PeriodConfig
+	Smoothing float64 `json:"smoothing" id:"s"`
 }
 
 func (c *EMAConfig) Validate() error {
-	if c.Period <= 0 {
-		return fmt.Errorf("'period' is required and must be positive")
+	if err := c.PeriodConfig.Validate(); err != nil {
+		return err
 	}
 	if c.Smoothing <= 0 {
 		return fmt.Errorf("'smoothing' must be positive")
@@ -30,66 +31,43 @@ func (c *EMAConfig) Validate() error {
 }
 
 func init() {
-	reg.Features.Register(EMAID, func(opts map[string]any) (proto.Feature, error) {
-		cfg := EMAConfig{Smoothing: DefaultEMASmoothing}
-		if err := config.Decode(opts, &cfg); err != nil {
-			return nil, err
-		}
-
-		id := iDWithParam(
-			iDWithPeriod(EMAID, cfg.Period),
-			"s", cfg.Smoothing, DefaultEMASmoothing,
-		)
-
-		return &EMA{
-			id:        proto.NewKey[float64](id),
-			period:    cfg.Period,
-			smoothing: cfg.Smoothing,
-		}, nil
-	})
+	reg.Features.Register(EMAID, newEMA)
 }
 
-type EMA struct {
-	id        proto.Key[float64]
-	period    int
-	smoothing float64
-}
-
-func (e *EMA) ID() proto.KeyRef {
-	return e.id.Ref()
-}
-
-func (e *EMA) Dependencies() []proto.KeyRef {
-	return nil
-}
-
-func (e *EMA) Lookback() int {
-	// need 2x for proper EMA calculation
-	return e.period * 2
-}
-
-func (e *EMA) Update(history *proto.SortedWindow[proto.MarketData], snap *proto.Snapshot) {
-	candles := history.Last(e.period * 2)
-
-	if len(candles) < e.period {
-		return
+/*
+newEMA builds ema_<period>_s<smoothing>: the exponential moving average of the last 2·period closes,
+seeded with the SMA of the oldest period of them. It needs at least period candles.
+*/
+func newEMA(opts map[string]any) (feature.Feature, error) {
+	cfg := EMAConfig{Smoothing: DefaultEMASmoothing}
+	if err := config.Decode(opts, &cfg); err != nil {
+		return feature.Feature{}, err
 	}
 
-	multiplier := e.smoothing / float64(e.period+1)
+	lb := 2 * cfg.Period
+	return feature.Feature{
+		ID:       variantID(EMAID, cfg),
+		Lookback: lb,
+		Bind: overCandles(lb, cfg.Period, func(candles []proto.Candle) (float64, bool) {
+			return ema(candles, cfg.Period, cfg.Smoothing), true
+		}),
+	}, nil
+}
 
-	// Initialize EMA with SMA of first 'period' candles
+// ema is the EMA over candles, newest first, seeded with the SMA of the oldest period of them.
+func ema(candles []proto.Candle, period int, smoothing float64) float64 {
+	multiplier := smoothing / float64(period+1)
+
 	sum := 0.0
 	startIdx := len(candles) - 1
-
-	for i := 0; i < e.period && startIdx-i >= 0; i++ {
-		sum += candles[startIdx-i].Candle.Close
+	for i := 0; i < period && startIdx-i >= 0; i++ {
+		sum += candles[startIdx-i].Close
 	}
-	ema := sum / float64(e.period)
+	ema := sum / float64(period)
 
-	// Apply EMA formula to remaining candles (oldest to newest)
-	for i := startIdx - e.period; i >= 0; i-- {
-		ema = (candles[i].Candle.Close * multiplier) + (ema * (1 - multiplier))
+	// oldest to newest
+	for i := startIdx - period; i >= 0; i-- {
+		ema = (candles[i].Close * multiplier) + (ema * (1 - multiplier))
 	}
-
-	proto.SetSnapshot(snap, e.id, roundDecimals(ema, 6))
+	return roundDecimals(ema, 6)
 }

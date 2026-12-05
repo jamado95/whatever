@@ -16,11 +16,10 @@ type components struct {
 	subscriptions []proto.Subscription          // built and unique, as configured; nil when one failed
 	streams       *proto.Streams                // built once from the subscriptions; nil without them
 	providers     map[string]proto.DataProvider // by config name
-	features      []proto.Feature
-	featuresV2    []feature.Spec            // the feature engine's variants, from reg.FeatureTypes
-	universes     map[string]proto.Universe // the universes built without error, by name
-	exporter      proto.Exporter            // reg.Exporters' form, which no engine runs; nil when absent or disabled
-	exporterV2    proto.ExporterV2          // data_logger's (reg.ExportersV2); likewise
+	features      []feature.Spec                // the feature engine's variants, from reg.Features
+	universes     map[string]proto.Universe     // the universes built without error, by name
+	exporter      proto.Exporter                // reg.Exporters' form, which no engine runs; nil when absent or disabled
+	exporterV2    proto.ExporterV2              // data_logger's (reg.ExportersV2); likewise
 }
 
 // instantiate constructs every enabled component from the registries,
@@ -32,7 +31,6 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 	c := &components{
 		universes: make(map[string]proto.Universe),
 		providers: make(map[string]proto.DataProvider),
-		features:  make([]proto.Feature, 0),
 	}
 
 	// 0. Subscriptions, then the stream table and the universes built from the registry over it;
@@ -53,18 +51,9 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 		}
 	}
 
-	// 2.1 Features: the originals, one per variant, which no engine runs
+	// 2. Feature specs: the feature engine's variants
 	for _, fc := range cfg.Features {
 		if ferrs := c.addFeature(fc, log); len(ferrs) != 0 {
-			errs = append(errs, ferrs...)
-		}
-	}
-
-	// 2.2 Feature specs: the feature engine's variants, from the same entries. An unregistered type
-	// is reported here only; until the originals retire, a bad option on a type in both registries
-	// is reported by both.
-	for _, fc := range cfg.Features {
-		if ferrs := c.addFeatureV2(fc, log); len(ferrs) != 0 {
 			errs = append(errs, ferrs...)
 		}
 	}
@@ -190,13 +179,10 @@ func (c *components) addProvider(cfg config.ComponentConfig, log *logger.Logger)
 }
 
 /*
-addFeature builds an enabled entry's variants from reg.Features: the originals, which no
-engine runs. An entry without variants is one without options. A type reg.Features lacks is
-skipped: one only in reg.FeatureTypes runs on the feature engine only, and addFeatureV2 reports one
-in neither.
-
-Deprecated: the feature engine's variants come from addFeatureV2. This goes when the
-originals retire.
+addFeature builds an enabled entry's variants from reg.Features, each validated, as specs on the
+entry's universe. An entry without variants is one without options. On a resolved universe, each
+variant's options carry it (withUniverse). A spec on a universe that failed to resolve is dropped, its
+error already reported.
 */
 func (c *components) addFeature(cfg config.FeatureConfig, log *logger.Logger) []error {
 	if cfg.Disabled {
@@ -204,44 +190,6 @@ func (c *components) addFeature(cfg config.FeatureConfig, log *logger.Logger) []
 		return nil
 	}
 	if !reg.Features.Has(cfg.Type) {
-		// addFeatureV2 reports a type neither registry has
-		if reg.FeatureTypes.Has(cfg.Type) {
-			log.Info(fmt.Sprintf("feature %s runs on the feature engine only", cfg.Type))
-		}
-		return nil
-	}
-
-	var errs []error
-
-	variants := []map[string]any{nil}
-	if len(cfg.Variants) != 0 {
-		variants = cfg.Variants
-	}
-
-	for i, opts := range variants {
-		feature, err := reg.Features.Create(cfg.Type, opts)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("feature %q variant %d: %w", cfg.Type, i, err))
-			continue
-		}
-
-		c.features = append(c.features, feature)
-	}
-
-	return errs
-}
-
-/*
-addFeatureV2 builds an enabled entry's variants from reg.FeatureTypes, each validated, as
-specs on the entry's universe. An entry without variants is one without options. On a resolved
-universe, each variant's options carry it (withUniverse). A spec on a universe that failed to resolve
-is dropped, its error already reported.
-*/
-func (c *components) addFeatureV2(cfg config.FeatureConfig, log *logger.Logger) []error {
-	if cfg.Disabled {
-		return nil
-	}
-	if !reg.FeatureTypes.Has(cfg.Type) {
 		return []error{fmt.Errorf("feature %q not registered", cfg.Type)}
 	}
 
@@ -252,7 +200,7 @@ func (c *components) addFeatureV2(cfg config.FeatureConfig, log *logger.Logger) 
 	}
 
 	for i, opts := range variants {
-		f, err := reg.FeatureTypes.Create(cfg.Type, c.withUniverse(cfg.Universe, opts))
+		f, err := reg.Features.Create(cfg.Type, c.withUniverse(cfg.Universe, opts))
 		if err == nil {
 			err = f.Validate()
 		}
@@ -265,7 +213,7 @@ func (c *components) addFeatureV2(cfg config.FeatureConfig, log *logger.Logger) 
 			continue
 		}
 
-		c.featuresV2 = append(c.featuresV2, feature.Spec{Type: cfg.Type, Universe: cfg.Universe, Feature: f})
+		c.features = append(c.features, feature.Spec{Type: cfg.Type, Universe: cfg.Universe, Feature: f})
 		log.Info(fmt.Sprintf("created feature: %s", f.ID))
 	}
 

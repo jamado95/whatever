@@ -1,4 +1,4 @@
-package featv2
+package features
 
 import (
 	"fmt"
@@ -27,7 +27,7 @@ func (c *ZScoreConfig) Validate() error {
 }
 
 func init() {
-	reg.FeatureTypes.Register(ZScoreID, newZScore)
+	reg.Features.Register(ZScoreID, newZScore)
 }
 
 /*

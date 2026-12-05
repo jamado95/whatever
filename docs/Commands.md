@@ -90,7 +90,7 @@ block surface on the next run, once the dependency is fixed.
 
 | Command | Description |
 |---|---|
-| `make test` | Run the Go test suite — covers `cmd`, `internal/config`, `internal/engine`, `internal/engine/data`, `internal/engine/features`, `internal/protocol`, `internal/protocol/feature`, `internal/protocol/frame`, `internal/flow/timing`, features, `internal/domains/featuresv2` and providers; the remaining packages report "no test files". |
+| `make test` | Run the Go test suite — covers `cmd`, `internal/config`, `internal/engine`, `internal/engine/data`, `internal/engine/features`, `internal/protocol`, `internal/protocol/feature`, `internal/protocol/frame`, `internal/flow/timing`, `internal/domains/features` and providers; the remaining packages report "no test files". |
 | `make fmt` | Format all Go sources and fix imports with `goimports -w`. |
 | `make tidy` | Prune and sync `go.mod` / `go.sum`. |
 | `make lint` | Run `staticcheck` over every package. |
@@ -101,7 +101,7 @@ block surface on the next run, once the dependency is fixed.
 | `go test -run '^$' -bench Aggregate -benchmem ./internal/engine/data/` | Benchmark rolling aggregation at 10, 100 and 1000 derived streams, per column and per derivation. |
 | `go test -run '^$' -bench Step -benchmem ./internal/engine/features/` | Benchmark a feature engine frame at 10, 100 and 1000 direct 5m streams, each running the enabled features of stage 7's default config (`engulfing_candle`, `vwap` 20 and 50, `ema` 20 and 50), per frame and per stream (`BenchmarkStep`); and with `returns_1`, `zscore_50-rsi_14` and `corr_100-returns_1` added, each stream paired with five references at 10, 100 and 1000 streams and every pair at 10 and 100, per frame, stream and pair (`BenchmarkStepGraph`). |
 | `go test -count=1 -run Reference -v ./internal/engine/data/` | Compare rolling 1h and 1d from 5m with the direct bars of the BTCUSDT reference dataset (`data/BTCUSDT/BTCUSDT-{5m,1h,1d}-2024-01.csv`, all of 2024) over a random four-month sample, logged. Skipped without the files; `-count=1` bypasses the test cache, which would otherwise replay the last sample. |
-| `go test -count=1 -run Reference -v ./internal/engine/features/` | Compare the ported features (`internal/domains/featuresv2`) with the originals over BTCUSDT 5m deriving 1h and 1d beside direct 1h and 1d; and `returns`, `zscore` and `corr` with a brute-force evaluation over BTCUSDT and ETHUSDT 5m deriving 1h beside direct 1h, `corr` on every pair of one bar length (`data/ETHUSDT/ETHUSDT-{5m,1h}-2024-01.csv` too). Each over a random four-month sample, logged, at every frame and updated stream or pair. Skipped without the files. |
+| `go test -count=1 -run Reference -v ./internal/engine/features/` | Compare every feature type (`internal/domains/features`) with a brute-force evaluation over BTCUSDT and ETHUSDT, each 5m deriving 1h and 1d beside direct 1h and 1d (`data/ETHUSDT/ETHUSDT-{5m,1h,1d}-2024-01.csv` too), `corr` on every pair of one bar length below a day. Over a random four-month sample, logged, at every frame and updated stream or pair. Skipped without the files. |
 
 `make fmt` and `make lint` need the tools on `PATH`:
 

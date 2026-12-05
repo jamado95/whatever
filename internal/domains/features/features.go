@@ -1,10 +1,9 @@
 /*
-Package featv2 holds the feature types on the feature contract (internal/protocol/feature), registered
-in reg.FeatureTypes: sma, ema, rsi, vwap and engulfing_candle, ported from internal/domains/features
-with the same config and maths, and returns, zscore and corr, which have no original and are not
-rounded. It becomes internal/domains/features when the originals retire.
+Package features holds the feature types on the feature contract (internal/protocol/feature),
+registered in reg.Features: sma, ema, rsi, vwap and engulfing_candle, rounded to 6 decimals, and
+returns, zscore and corr, which are not.
 */
-package featv2
+package features
 
 import (
 	"fmt"
