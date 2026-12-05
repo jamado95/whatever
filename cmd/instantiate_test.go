@@ -53,7 +53,7 @@ func TestInstantiateExporterFailure(t *testing.T) {
 	if !hasError(errs, `exporter "ghost_exporter" not registered`) {
 		t.Fatalf("expected an exporter error, got: %v", errs)
 	}
-	if c.exporter != nil || c.exporterV2 != nil {
+	if c.exporter != nil {
 		t.Fatal("expected no exporter")
 	}
 
@@ -70,9 +70,8 @@ func TestInstantiateExporterFailure(t *testing.T) {
 	}
 }
 
-// TestInstantiateExporters covers a type in both registries: built from each, the v1 form and
-// data_logger's, and neither when disabled.
-func TestInstantiateExporters(t *testing.T) {
+// TestInstantiateExporter covers the exporter: built from reg.Exporters, and not when disabled.
+func TestInstantiateExporter(t *testing.T) {
 	cfg := &config.Config{
 		Engine: config.EngineConfig{Exporter: map[string]any{"type": "jsonl", "output_dir": "out"}},
 	}
@@ -80,8 +79,8 @@ func TestInstantiateExporters(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)
 	}
-	if c.exporter == nil || c.exporterV2 == nil {
-		t.Errorf("exporter %v, v2 %v: want both", c.exporter, c.exporterV2)
+	if c.exporter == nil {
+		t.Error("no exporter, want one")
 	}
 
 	cfg.Engine.Exporter["disabled"] = true
@@ -89,8 +88,8 @@ func TestInstantiateExporters(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)
 	}
-	if c.exporter != nil || c.exporterV2 != nil {
-		t.Errorf("disabled: exporter %v, v2 %v, want neither", c.exporter, c.exporterV2)
+	if c.exporter != nil {
+		t.Errorf("disabled: exporter %v, want none", c.exporter)
 	}
 }
 

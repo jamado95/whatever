@@ -116,34 +116,28 @@ func TestWireInjectsSpecs(t *testing.T) {
 	}
 }
 
-// TestWireInjectsExporters covers both exporters reaching the engine's options: _exporter and
-// _exporterv2.
-func TestWireInjectsExporters(t *testing.T) {
+// TestWireInjectsExporter covers the exporter reaching the engine's options as _exporter.
+func TestWireInjectsExporter(t *testing.T) {
 	var opts map[string]any
 	reg.Engines.Register("recording_exporters_test", func(o map[string]any) (reg.Runnable, error) {
 		opts = o
 		return nil, nil
 	})
 
-	exp := map[string]any{"type": "jsonl", "output_dir": "out"}
-	v1, err := reg.Exporters.Create("jsonl", exp)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v2, err := reg.ExportersV2.Create("jsonl", exp)
+	exp, err := reg.Exporters.Create("jsonl", map[string]any{"type": "jsonl", "output_dir": "out"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := stubComponents()
-	c.exporter, c.exporterV2 = v1, v2
+	c.exporter = exp
 	cfg := wireConfig()
 	cfg.Engine.Type = "recording_exporters_test"
 
 	if _, errs := wire(cfg, c, testLogger()); len(errs) != 0 {
 		t.Fatalf("wire errors: %v", errs)
 	}
-	if opts["_exporter"] != v1 || opts["_exporterv2"] != v2 {
-		t.Errorf("_exporter = %v, _exporterv2 = %v; want %v, %v", opts["_exporter"], opts["_exporterv2"], v1, v2)
+	if opts["_exporter"] != exp {
+		t.Errorf("_exporter = %v, want %v", opts["_exporter"], exp)
 	}
 }
 

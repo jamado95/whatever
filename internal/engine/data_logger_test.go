@@ -160,14 +160,6 @@ func cloneFeatures(f map[string]any) map[string]any {
 	return c
 }
 
-// v1Exporter is an Exporter without a v2 form.
-type v1Exporter struct{}
-
-func (v1Exporter) ID() string                                    { return "v1only" }
-func (v1Exporter) Init() error                                   { return nil }
-func (v1Exporter) Export(proto.MarketData, map[string]any) error { return nil }
-func (v1Exporter) Close() error                                  { return nil }
-
 func (x *recordingExporter) Close() error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -230,7 +222,7 @@ func frames(t *testing.T, b *lockedBuffer) []frameLog {
 // newTestDataLogger builds the engine directly over the given providers, exporter (nil for none)
 // and feature specs, logging JSON at info level to the returned buffer. Its one universe, "all", holds
 // every stream and every pair.
-func newTestDataLogger(t *testing.T, cfg DataLoggerOptions, exp proto.ExporterV2,
+func newTestDataLogger(t *testing.T, cfg DataLoggerOptions, exp proto.Exporter,
 	provs map[proto.Subscription]*barProvider, specs ...feature.Spec) (*DataLogger, *lockedBuffer) {
 	t.Helper()
 	m := make(map[proto.Subscription]proto.DataProvider, len(provs))
@@ -327,9 +319,9 @@ func spread(fired *int) feature.Spec {
 }
 
 /*
-TestDataLoggerFactory covers construction through the registry: derivations are accepted and the
-feature graph is expanded; a missing stream table, feature specs or universes, bad options, a variant
-configured twice and an exporter without a v2 form are errors; no provider is initialised.
+TestDataLoggerFactory covers construction through the registry: derivations and an exporter are
+accepted and the feature graph is expanded; a missing stream table, feature specs or universes, bad
+options and a variant configured twice are errors; no provider is initialised.
 */
 func TestDataLoggerFactory(t *testing.T) {
 	spec := sma3(t)
@@ -361,16 +353,10 @@ func TestDataLoggerFactory(t *testing.T) {
 		delete(o, key)
 		return o
 	}
-	exporters := func(v1 proto.Exporter, v2 proto.ExporterV2) map[string]any {
-		o := opts(nil, nil)
-		o["_exporter"] = v1
-		if v2 != nil {
-			o["_exporterv2"] = v2
-		}
-		return o
-	}
-	if _, err := reg.Engines.Create(DataLoggerID, exporters(v1Exporter{}, &recordingExporter{})); err != nil {
-		t.Errorf("both exporters: %v", err)
+	withExporter := opts(nil, nil)
+	withExporter["_exporter"] = &recordingExporter{}
+	if _, err := reg.Engines.Create(DataLoggerID, withExporter); err != nil {
+		t.Errorf("an exporter: %v", err)
 	}
 	for name, c := range map[string]struct {
 		opts map[string]any
@@ -382,8 +368,6 @@ func TestDataLoggerFactory(t *testing.T) {
 		"negative limit":   {opts(nil, map[string]any{"limit": float64(-1)}), ""},
 		"invalid pacer":    {opts(nil, map[string]any{"pacer": map[string]any{"type": "fixedinterval"}}), ""},
 		"a variant twice":  {opts([]feature.Spec{spec, spec}, nil), "features: sma_3 is configured twice"},
-		"a v1-only exporter": {exporters(v1Exporter{}, nil),
-			`exporter "v1only" has no v2 form, which data_logger runs`},
 	} {
 		_, err := reg.Engines.Create(DataLoggerID, c.opts)
 		if err == nil || (c.want != "" && err.Error() != c.want) {

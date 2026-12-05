@@ -58,9 +58,6 @@ func wire(cfg *config.Config, c *components, log *logger.Logger) (reg.Runnable, 
 	if c.exporter != nil {
 		engineOpts["_exporter"] = c.exporter
 	}
-	if c.exporterV2 != nil {
-		engineOpts["_exporterv2"] = c.exporterV2
-	}
 
 	// 3. Create engine. With a dependency unresolved this is a guaranteed
 	// failure, so it is skipped rather than attempted — the resulting "missing

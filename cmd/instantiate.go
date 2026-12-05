@@ -18,8 +18,7 @@ type components struct {
 	providers     map[string]proto.DataProvider // by config name
 	features      []feature.Spec                // the feature engine's variants, from reg.Features
 	universes     map[string]proto.Universe     // the universes built without error, by name
-	exporter      proto.Exporter                // reg.Exporters' form, which no engine runs; nil when absent or disabled
-	exporterV2    proto.ExporterV2              // data_logger's (reg.ExportersV2); likewise
+	exporter      proto.Exporter                // nil when absent or disabled
 }
 
 // instantiate constructs every enabled component from the registries,
@@ -221,10 +220,8 @@ func (c *components) addFeature(cfg config.FeatureConfig, log *logger.Logger) []
 }
 
 /*
-addExporter builds the engine's exporter into c.exporter and c.exporterV2, from each registry
-holding its type: data_logger runs the latter, no engine the former. A missing or disabled
-exporter block is not an error: the engine treats it as optional, and both stay nil. An option
-error is reported once, from the first build.
+addExporter builds the engine's exporter from reg.Exporters into c.exporter. A missing or disabled
+exporter block is not an error: the engine treats it as optional, and it stays nil.
 */
 func (c *components) addExporter(cfg config.EngineConfig, log *logger.Logger) error {
 	if cfg.Exporter == nil {
@@ -243,36 +240,21 @@ func (c *components) addExporter(cfg config.EngineConfig, log *logger.Logger) er
 		return nil
 	}
 
-	inV1, inV2 := reg.Exporters.Has(exporterType), reg.ExportersV2.Has(exporterType)
-	if !inV1 && !inV2 {
+	if !reg.Exporters.Has(exporterType) {
 		return fmt.Errorf("exporter %q not registered", exporterType)
 	}
 
-	// Runtime context for filename generation. These are dependency keys, so
-	// config.Decode strips them rather than rejecting them as unknown fields.
-	opts := make(map[string]any, len(exporterCfg)+3)
+	// Runtime context for the file name: a dependency key, so config.Decode strips it rather than
+	// rejecting it as an unknown field.
+	opts := make(map[string]any, len(exporterCfg)+1)
 	maps.Copy(opts, exporterCfg)
-
-	// Multi-sub: inject a non-sub-specific label so the filename does not
-	// carry a single subscription's identity.
-	opts["_symbol"] = "multi"
-	opts["_timeframe"] = "multi"
 	opts["_engine"] = cfg.Type
 
-	if inV1 {
-		exporter, err := reg.Exporters.Create(exporterType, opts)
-		if err != nil {
-			return fmt.Errorf("exporter %q: %w", exporterType, err)
-		}
-		c.exporter = exporter
+	exporter, err := reg.Exporters.Create(exporterType, opts)
+	if err != nil {
+		return fmt.Errorf("exporter %q: %w", exporterType, err)
 	}
-	if inV2 {
-		exporter, err := reg.ExportersV2.Create(exporterType, opts)
-		if err != nil {
-			return fmt.Errorf("exporter %q: %w", exporterType, err)
-		}
-		c.exporterV2 = exporter
-	}
+	c.exporter = exporter
 
 	log.Info(fmt.Sprintf("created exporter: %s", exporterType))
 	return nil

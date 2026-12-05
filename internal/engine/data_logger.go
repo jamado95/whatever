@@ -49,12 +49,9 @@ func init() {
 			return nil, err
 		}
 
-		exporter, ok, err := config.OptDep[proto.ExporterV2](opts, "_exporterv2")
+		exporter, _, err := config.OptDep[proto.Exporter](opts, "_exporter")
 		if err != nil {
 			return nil, err
-		}
-		if v1, v1ok, _ := config.OptDep[proto.Exporter](opts, "_exporter"); v1ok && !ok {
-			return nil, fmt.Errorf("exporter %q has no v2 form, which data_logger runs", v1.ID())
 		}
 
 		cfg, err := parseDataLoggerOptions(opts)
@@ -94,8 +91,8 @@ type DataLogger struct {
 	id        string
 	streams   *proto.Streams
 	providers map[proto.Subscription]proto.DataProvider
-	graph     *features.Graph  // validated and bound by the factory
-	exporter  proto.ExporterV2 // nil: frames are logged only
+	graph     *features.Graph // validated and bound by the factory
+	exporter  proto.Exporter  // nil: frames are logged only
 	logger    *logger.Logger
 	cfg       DataLoggerOptions
 
