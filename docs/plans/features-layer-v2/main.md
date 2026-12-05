@@ -91,7 +91,8 @@ From [features.md](../../discussions/features.md):
   `proto.Feature`, `Snapshot`, `SortedWindow`, the existing feature implementations and
   `reg.Features` stay as they are, as `data_logger` stayed beside `data_logger_v2`. The exporter
   contract alone changes, in stage 7: `Export` takes a feature map, valid only during the call,
-  instead of a `Snapshot`, and `data_logger` changes at its call site only.
+  instead of a `Snapshot`, and `data_logger` changes at its call site only. Stage 11 gives
+  `data_logger_v2` its own `ExporterV2` beside it; `data_logger` keeps `Exporter`.
 - **The five features are ported beside the originals.** `sma`, `ema`, `rsi`, `vwap` and
   `engulfing_candle` get implementations on the new contract with their maths copied unchanged,
   rounding included, registered in a new registry under the same type names.
@@ -116,7 +117,7 @@ Tiered. Stage docs live beside this one, produced iteratively:
 - `stage-8-returns-zscore.md` — *implemented* (iteration 3).
 - `stage-9-corr.md` — *implemented* (iteration 3).
 - `stage-10-dependency-copies.md` — *implemented* (iteration 3).
-- `stage-11-pair-export.md` — *to plan* (iteration 3).
+- `stage-11-pair-export.md` — *planned* (iteration 3).
 
 Ordering: 1 and 2 are independent; 3 depends on 1; 4 on 3; 5 on 2 and 3; 6 on 1, 3 and 5; 7 on 4
 and 6; 8 on 7; 9 on 8; 10 and 11 on 9, 10 first.
@@ -329,6 +330,12 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read from the e
   `reg.FeatureTypes` has and `reg.Features` lacks, so `data_logger` does not run it; a type in neither
   is reported once.
 - **Pair export is the last stage.** Until stage 11, pair results are tested, not exported.
+- **`data_logger_v2` exports rows through its own exporter** (stage 11). A row is one stream's
+  update: its stream ID, symbol and timeframe, candle, and feature results. A pair result is a
+  feature like the others, its value keyed by each partner's stream ID, in both ends' rows. Later
+  sections, strategy signals among them, are added as fields of the row. `ExporterV2` is registered
+  in `reg.ExportersV2` under the same type names as `reg.Exporters`; `data_logger` and its `Exporter`
+  are unchanged. `FeaturesView` gains untyped pair reads mirroring the stream ones.
 
 ### Stage 8 — `returns` and `zscore` ✅ implemented
 
@@ -384,9 +391,17 @@ rsi_14    ─▶ zscore_50-rsi_14            (dependency history read from the e
 
 - **Goal:** `data_logger_v2` exports pair results; its config runs the three types over BTCUSDT and
   ETHUSDT.
-- **Touches:** set by its stage plan — the record shape, the `Exporter` contract and the JSONL
-  exporter, `data_logger_v2`, `configs/data_logger_v2.json`.
-- **Acceptance:** set by its stage plan.
+- **Touches:** `internal/protocol/feature` (`PairResults`, `PairsOf`, `PairLatestAny`);
+  `internal/engine/features` (`index`); `internal/protocol` (`Row`, `ExporterV2`); `internal/registry`
+  (`ExportersV2`); `internal/domains/exporter` (`JSONLExporterV2`); `cmd` (both exporters built and
+  injected); `internal/engine/data_logger_v2.go`; `configs/data_logger_v2.json`; tests; docs.
+- **Acceptance:**
+  - each row names its stream, and carries each pair feature's `Fresh` values keyed by the partner's
+    ID, the same value in both ends' rows;
+  - `--validate-only` valid for both configs, with an exporter lacking a v2 form reported;
+  - `make run` exports `corr_100-returns_1` for the config's 7 pairs;
+  - `data_logger` unchanged; `make check` clean.
+- Plan: `stage-11-pair-export.md`.
 
 ### Iteration 3 — done when
 
@@ -455,7 +470,8 @@ Iteration 3:
   10); WIP and Solution per stage.
 - [data-layer-v2.md](../../discussions/data-layer-v2.md): § Open Questions, *Exporter*, resolved or
   narrowed by stage 11.
-- `docs/Architecture.md`: `feature.Cell`, `feature.Copy` and the engine's dependency copies (stage 10).
+- `docs/Architecture.md`: `feature.Cell`, `feature.Copy` and the engine's dependency copies (stage 10);
+  `proto.Row`, `proto.ExporterV2`, `reg.ExportersV2` and the pair reads (stage 11).
 - `docs/Commands.md`: the extended benchmark (stage 9); the data layer v2 run's config (stage 11).
 - `configs/README.md`: types only in the new registry, `returns` and `zscore` (stage 8); `corr` and the
   bar-length rule (stage 9); pair results in the export (stage 11).
@@ -513,7 +529,9 @@ Iteration 3:
   in stage 9: `BenchmarkStepGraph` pairs each stream with five references at 10, 100 and 1000 streams,
   and runs `*` at 10 and 100.
 - The pair record's shape, and whether every record carries its stream ID
-  ([data-layer-v2.md](../../discussions/data-layer-v2.md) § Open Questions, *Exporter*) (stage 11).
+  ([data-layer-v2.md](../../discussions/data-layer-v2.md) § Open Questions, *Exporter*) — resolved at
+  stage 11's planning: one row per stream update, naming its stream, with each pair feature under
+  `features`, its value keyed by partner stream ID.
 - Where a struct value type lives for strategies stays open
   ([features.md](../../discussions/features.md) § Open Questions); the exporter reads `Returns`
   through `LatestAny` and encodes its fields.

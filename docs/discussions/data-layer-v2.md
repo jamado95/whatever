@@ -650,9 +650,6 @@ func Records[T any](v frame.View[proto.Candle], s Section[T]) []T
   due column (a delay, never early).
 - **Multiplexing providers** — `Init([]Subscription)` from [[data-layer]] still open; the module's
   input edge should not preclude it.
-- **Exporter** — read from the `FrameBuffer` directly? Until the record carries the stream, a
-  rolling and a direct stream of one timeframe export identical `symbol` / `timeframe`;
-  `configs/data_logger_v2.json` avoids the pair.
 
 ## WIP
 
