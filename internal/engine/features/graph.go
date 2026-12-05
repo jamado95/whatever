@@ -40,7 +40,7 @@ type Graph struct {
 	columns  map[string]column        // by composed ID
 	all      []column                 // pinned each frame
 	nodes    []node                   // every bound instance, in newGraph's order
-	pairs    map[[2]int]int           // the pair table: (a, b), a < b → ring
+	pairs    feature.PairTable        // the pair table
 	candles  frame.View[proto.Candle] // the candles nodes read, re-pinned each frame
 	history  [][]proto.Candle         // one candle copy per stream, read through Input.Last; nil until New
 	depth    []int                    // each stream's copy depth; 0 where nothing reads its candles
@@ -62,7 +62,7 @@ func newGraph(streams *proto.Streams, instances []instance) (*Graph, error) {
 
 	g := &Graph{
 		columns:  make(map[string]column),
-		pairs:    pairTable(fit),
+		pairs:    pairTable(len(streams.All), fit),
 		history:  make([][]proto.Candle, len(streams.All)),
 		depth:    depths(streams, fit),
 		lookback: lookback(fit),
@@ -226,8 +226,9 @@ func placement(st *proto.Streams, in instance) error {
 	return nil
 }
 
-// pairTable numbers every pair a pair instance runs on, sorted.
-func pairTable(instances []instance) map[[2]int]int {
+// pairTable numbers every pair a pair instance runs on, sorted, and lists each at both its ends, so
+// each stream's pairs come out ascending.
+func pairTable(streams int, instances []instance) feature.PairTable {
 	set := make(map[[2]int]bool)
 	for _, in := range instances {
 		if in.at[1] >= 0 {
@@ -238,9 +239,10 @@ func pairTable(instances []instance) map[[2]int]int {
 		return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
 	})
 
-	pairs := make(map[[2]int]int, len(sorted))
+	pairs := make(feature.PairTable, streams)
 	for i, p := range sorted {
-		pairs[p] = i
+		pairs[p[0]] = append(pairs[p[0]], feature.Pair{Stream: p[1], RingEntry: i})
+		pairs[p[1]] = append(pairs[p[1]], feature.Pair{Stream: p[0], RingEntry: i})
 	}
 	return pairs
 }
@@ -254,7 +256,7 @@ func (g *Graph) shapes(st *proto.Streams, instances []instance) map[string][]fra
 		if !ok {
 			n := len(st.All)
 			if in.feature.Pair {
-				n = len(g.pairs)
+				n = g.pairs.Len()
 			}
 			sh = make([]frame.Shape, n)
 			shapes[in.id] = sh
@@ -340,7 +342,8 @@ func (g *Graph) ring(at [2]int) int {
 	if at[1] < 0 {
 		return at[0]
 	}
-	return g.pairs[at]
+	i, _ := g.pairs.RingEntry(at[0], at[1])
+	return i
 }
 
 // cells returns the views an instance's dependencies are read through, or false when one has no

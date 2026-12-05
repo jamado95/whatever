@@ -162,7 +162,8 @@ func TestEngineHistory(t *testing.T) {
 }
 
 // TestEnginePairs covers pair results: one sorted pair table shared by every pair ID, a result per
-// pair, read on both ends, stepping at the pair's sampling period with its coarser end's bar.
+// pair, read on both ends, stepping at the pair's sampling period with its coarser end's bar; the
+// view lists the pair IDs and each stream's pairsOf.
 func TestEnginePairs(t *testing.T) {
 	coarse, fine := pair(direct1h, rolling1h), pair(eth5m, rolling1h)
 	r := newRun(t, 25, slices.Concat(
@@ -192,6 +193,20 @@ func TestEnginePairs(t *testing.T) {
 	}
 	if _, ok := v.Pair(btc5m, eth5m); ok {
 		t.Errorf("Pair of two streams no instance runs on: found")
+	}
+	if ids := v.PairResults(); !slices.Equal(ids, []string{"pdiff-last", "spread"}) {
+		t.Errorf("pair results = %v, want [pdiff-last spread]", ids)
+	}
+	pairsOf := map[int][]feature.Pair{
+		direct1h:  {{Stream: rolling1h, RingEntry: c}},
+		btc5m:     nil,
+		eth5m:     {{Stream: rolling1h, RingEntry: f}},
+		rolling1h: {{Stream: direct1h, RingEntry: c}, {Stream: eth5m, RingEntry: f}},
+	}
+	for s, want := range pairsOf {
+		if got := v.PairsOf(s); !slices.Equal(got, want) {
+			t.Errorf("PairsOf(%d) = %v, want %v", s, got, want)
+		}
 	}
 
 	spreadCol := r.g.columns["spread"].(*results[float64])

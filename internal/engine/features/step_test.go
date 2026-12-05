@@ -212,7 +212,7 @@ func TestStepPairs(t *testing.T) {
 		return "Fresh"
 	}
 
-	c, f := r.g.pairs[coarse], r.g.pairs[fine]
+	c, f := r.g.ring(coarse), r.g.ring(fine)
 	for col := int64(0); col <= 49; col++ {
 		r.step(col)
 		for _, w := range []struct {

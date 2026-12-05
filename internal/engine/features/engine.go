@@ -55,7 +55,7 @@ func New(g *Graph, log *logger.Logger) *Engine {
 }
 
 // index returns g's results as consumers read them: the columns' buffers, stream and pair results
-// apart, once allocated.
+// apart, once allocated, with their sorted IDs and the pair table.
 func index(g *Graph) *feature.Results {
 	r := &feature.Results{
 		Streams: make(map[string]any, len(g.columns)),
@@ -70,6 +70,7 @@ func index(g *Graph) *feature.Results {
 		}
 	}
 	r.IDs = slices.Sorted(maps.Keys(r.Streams))
+	r.PairIDs = slices.Sorted(maps.Keys(r.Pairs))
 	return r
 }
 

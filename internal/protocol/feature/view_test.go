@@ -21,8 +21,8 @@ func TestFeaturesView(t *testing.T) {
 	index := &Results{
 		Streams: map[string]any{"x": results},
 		Pairs:   map[string]any{"p": pairBuf},
-		Table:   map[[2]int]int{{0, 2}: 0},
 		IDs:     []string{"x"},
+		Table:   PairTable{{{2, 0}}, nil, {{0, 0}}},
 	}
 	fv := NewFeaturesView(cv, index)
 
@@ -106,6 +106,69 @@ func TestFeaturesView(t *testing.T) {
 		PairViewOf[float64](fv, "p")
 		fv.Pair(2, 0)
 		fv.StreamResults()
+	})
+	if allocs != 0 {
+		t.Errorf("%v allocations per read, want 0", allocs)
+	}
+}
+
+/*
+TestFeaturesViewPairs covers the pair table and the untyped pair reads over four streams, pairs (0, 1)
+and (1, 2), and two pair IDs: PairResults lists the IDs, PairsOf each stream's pairs, Len counts
+each pair once, and PairLatestAny reads as PairViewOf does; stream and pair IDs stay apart.
+*/
+func TestFeaturesViewPairs(t *testing.T) {
+	candles, results := buffers()
+	shapes := []frame.Shape{{Slots: 8, Period: 1, Window: 1, Bars: 8}, {Slots: 8, Period: 1, Window: 1, Bars: 8}}
+	p, q := frame.NewBuffer[float64](shapes), frame.NewBuffer[float64](shapes)
+	p.Ring(0).Put(3, 42, frame.Fresh)
+	p.Ring(1).Put(2, 7, frame.Fresh)
+	q.Ring(1).Put(3, 9, frame.Gap)
+	index := &Results{
+		Streams: map[string]any{"x": results},
+		Pairs:   map[string]any{"p": p, "q": q},
+		IDs:     []string{"x"},
+		PairIDs: []string{"p", "q"},
+		Table:   PairTable{{{1, 0}}, {{0, 0}, {2, 1}}, {{1, 1}}, nil},
+	}
+	fv := NewFeaturesView(frame.NewView(3, 300_000, frame.Current, true, candles), index)
+
+	if ids := fv.PairResults(); !slices.Equal(ids, []string{"p", "q"}) {
+		t.Errorf("pair results = %v, want [p q]", ids)
+	}
+	for s, want := range [][]Pair{{{1, 0}}, {{0, 0}, {2, 1}}, {{1, 1}}, nil} {
+		if got := fv.PairsOf(s); !slices.Equal(got, want) {
+			t.Errorf("PairsOf(%d) = %v, want %v", s, got, want)
+		}
+	}
+	if n := index.Table.Len(); n != 2 {
+		t.Errorf("Len = %d, want 2 pairs", n)
+	}
+	if i, ok := fv.Pair(2, 1); !ok || i != 1 {
+		t.Errorf("Pair(2, 1) = %d %t, want 1 true", i, ok)
+	}
+
+	for _, id := range []string{"p", "q"} {
+		pv, err := PairViewOf[float64](fv, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i := range 2 {
+			x, s, age := pv.Latest(i)
+			if v, gs, gage, ok := fv.PairLatestAny(id, i); v != any(x) || gs != s || gage != age || !ok {
+				t.Errorf("PairLatestAny(%q, %d) = %v %d %d %t, want %v %d %d true", id, i, v, gs, gage, ok, x, s, age)
+			}
+		}
+	}
+	for _, id := range []string{"x", "y"} {
+		if v, s, age, ok := fv.PairLatestAny(id, 0); v != nil || s != frame.Gap || age != -1 || ok {
+			t.Errorf("PairLatestAny(%q) = %v %d %d %t, want nil Gap -1 false", id, v, s, age, ok)
+		}
+	}
+
+	allocs := testing.AllocsPerRun(100, func() {
+		fv.PairResults()
+		fv.PairsOf(1)
 	})
 	if allocs != 0 {
 		t.Errorf("%v allocations per read, want 0", allocs)

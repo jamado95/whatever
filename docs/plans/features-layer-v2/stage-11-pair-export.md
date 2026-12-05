@@ -16,8 +16,8 @@ Agreed on 2026-12-04:
   that is the stream, the candle and its feature results, pair results included. Strategy signals and
   other sections are added to the row later, not in this stage.
 - A pair feature is a feature like any other in the row, under `features`. A stream may sit in several
-  pairs of one ID, so its value is an object from each partner's stream ID to that pair's value. A
-  consumer looks a partner up directly.
+  pairs of one ID, so its value is an object from each pair's other stream ID to that pair's value.
+  A consumer looks the other stream up directly.
 - `FeaturesView` gains untyped pair reads that mirror the stream ones. Today an exporter cannot list
   pair IDs: they sit behind the view's unexported field, and `PairViewOf` needs the ID and value type
   up front.
@@ -26,7 +26,7 @@ Agreed on 2026-12-04:
 ```
 fe.Step ─▶ FeaturesView ─▶ data_logger_v2 fills a Row per updated stream ─▶ ExporterV2.Export(row)
              StreamResults / LatestAny                → row.Features[ID]
-             PairsOf(s) / PairResults / PairLatestAny → row.Features[pair ID][partner ID]
+             PairsOf(s) / PairResults / PairLatestAny → row.Features[pair ID][other stream ID]
 ```
 
 A row of `BTCUSDT:1h:btcusdt_1h` in JSONL:
@@ -48,7 +48,7 @@ the tree building, tested and `make check` clean.
 
 | Step | Adds | Commit |
 |---|---|---|
-| 1 | Untyped pair reads on `FeaturesView`, indexed once by the engine | `feat(feature): read pair results untyped` |
+| 1 | The pair table kept by stream; untyped pair reads on `FeaturesView` | `feat(feature): read pair results untyped` |
 | 2 | `proto.Row`, `proto.ExporterV2`, `reg.ExportersV2`, the JSONL exporter v2, and the composition root building it | `feat(exporter): add row exporter v2` |
 | 3 | `data_logger_v2` exporting rows with pair results; its config over BTCUSDT and ETHUSDT; the stage's documentation | `feat(engine): export pair results from data_logger_v2` |
 
@@ -84,26 +84,29 @@ the tree building, tested and `make check` clean.
   - The file is named `<engine>_<start>_<end>.jsonl`, for example
     `data_logger_v2_<start>_<end>.jsonl`. It drops v1's `multi_multi_` prefix, a leftover of
     single-subscription runs.
-- **A pair result is a feature keyed by partner, in both ends' rows.**
-  - `row.Features[id]` for a pair composed ID is a `map[string]any` from the partner's stream ID to
+- **A pair result is a feature keyed by the other stream, in both ends' rows.**
+  - `row.Features[id]` for a pair composed ID is a `map[string]any` from the other stream's ID to
     that pair's value `Fresh` at the column.
   - A pair steps at its ends' larger period, where both ends are due. A pair value that is `Fresh` at
     age 0 therefore lands in two rows, one per end, and nowhere else.
-  - A partner appears only when its pair's value is `Fresh` at the column, and the ID only with at
-    least one partner. This is the stream results' rule: a `Gap` carries an earlier value.
+  - The other stream appears only when the pair's value is `Fresh` at the column, and the ID only
+    with at least one pair. This is the stream results' rule: a `Gap` carries an earlier value.
   - The value's shape does not tell a pair feature from a struct value such as `returns_1`'s: both
     are objects. Consumers know which types are pair features. Composed IDs are unique across stream
     and pair results, as a type is either a pair feature or not.
 - **Pair reads mirror stream reads on `FeaturesView`.**
   - `PairResults()` returns the pair composed IDs, sorted.
   - `PairLatestAny(id, entry)` reads one pair result without its type.
-  - `PairsOf(s)` returns stream `s`'s pairs in the pair table: each partner's stream index and the
-    pair's entry, partners ascending.
-  - `features.New` indexes all three once, from the pair table, into `feature.Results`.
+  - `PairsOf(s)` returns stream `s`'s pairs: each other end's stream index and the pair's ring entry,
+    other ends ascending.
   - A row reads only the stream's own pairs. It does not scan every stream with `Pair(a, b)`, which
     would cost O(N²) lookups per frame.
+- **The pair table is kept by stream.** `feature.PairTable`, each stream's pairs with their other end
+  and ring entry, replaces the `(a, b) → entry` map in the graph and in `feature.Results`. `Pair(a, b)` and the
+  graph's ring lookup search `a`'s pairs; `Len` counts the pairs. The table is built once, at
+  expansion, and the engine hands the same one to consumers.
 - **`data_logger_v2` builds its rows without per-row maps.**
-  - It keeps one `Row`, plus one partner map per pair ID, cleared before each export.
+  - It keeps one `Row`, plus one map per pair ID, cleared before each export.
   - The stream IDs are computed once, and the frame log's `updated` reads them too.
   - Allocation on the export path is not measured: `LatestAny` boxing already allocates.
 - **The config runs the three types over BTCUSDT and ETHUSDT.**
@@ -124,26 +127,34 @@ the tree building, tested and `make check` clean.
 
 ```go
 type Results struct {
-	Streams  map[string]any
-	Pairs    map[string]any
-	Table    map[[2]int]int
-	IDs      []string    // Streams' keys, sorted
-	PairIDs  []string    // Pairs' keys, sorted
-	Partners [][]Partner // by stream: its pairs in Table, partners ascending
+	Streams map[string]any
+	Pairs   map[string]any
+	IDs     []string  // Streams' keys, sorted
+	PairIDs []string  // Pairs' keys, sorted
+	Table   PairTable // the pair table, by stream; replaces the (a, b) → entry map
 }
 
-// Partner is one of a stream's pairs in the pair table: the other end, and the pair's entry in pair
-// results.
-type Partner struct {
-	Stream int // the other end's index in the stream table
-	Entry  int // the pair's entry: ring Entry of every pair result
+// Pair is one of a stream's pairs: its other end, and its ring in pair results.
+type Pair struct {
+	Stream    int // the other end's index in the stream table
+	RingEntry int // the pair's ring in every pair result's buffer
 }
+
+// PairTable holds each stream's pairs, other ends ascending, every pair listed at both ends. Pairs are
+// numbered in (a, b) order, a < b.
+type PairTable [][]Pair
+
+// RingEntry returns the pair (a, b)'s ring entry, in either order: a binary search of a's pairs.
+func (t PairTable) RingEntry(a, b int) (int, bool)
+
+// Len returns the number of pairs.
+func (t PairTable) Len() int
 
 // PairResults returns the pair composed IDs, sorted: shared, never written.
 func (v FeaturesView) PairResults() []string
 
-// PairsOf returns stream s's pairs in the pair table, partners ascending: shared, never written.
-func (v FeaturesView) PairsOf(s int) []Partner
+// PairsOf returns stream s's pairs, other ends ascending: shared, never written.
+func (v FeaturesView) PairsOf(s int) []Pair
 
 // PairLatestAny returns pair result id's Latest at pair entry i with the value as any, or false when
 // id is not a pair result. For readers that do not know the value type; boxing may allocate.
@@ -151,24 +162,33 @@ func (v FeaturesView) PairLatestAny(id string, i int) (any, frame.State, int, bo
 ```
 
 - `LatestAny` and `PairLatestAny` share one unexported helper over a results map.
+- `Pair(a, b)` returns `Table.RingEntry(a, b)`.
 
-### Changes — `internal/engine/features/engine.go`
+### Changes — `internal/engine/features`
 
-- `index` also fills `PairIDs`, sorted, and `Partners`, one slice per stream of the table: each pair
-  `(a, b) → e` of `g.pairs` adds `{b, e}` to `a` and `{a, e}` to `b`, each slice sorted by partner.
-- `index`'s comment: pair IDs and each stream's partners included.
+- `graph.go`:
+  - `Graph.pairs` is a `feature.PairTable`;
+  - `pairTable` numbers the sorted pairs as before and appends each to both ends' lists, which come
+    out ascending;
+  - `ring` takes a pair's entry from `RingEntry`, and `shapes` sizes pair columns with `Len`.
+- `engine.go`: `index` hands `g.pairs` to `Results.Table` and fills `PairIDs`, sorted.
 
 ### Tests
 
-- **`internal/protocol/feature/view_test.go`**: **`TestFeaturesViewPairs`** (new):
-  - over three streams, with pairs `(0, 1)` and `(1, 2)` and two pair IDs:
+- **`internal/protocol/feature/view_test.go`**:
+  - `TestFeaturesView` builds its `Results` with a `PairTable`; `Pair` behaves as before;
+  - **`TestFeaturesViewPairs`** (new), over four streams, with pairs `(0, 1)` and `(1, 2)` and two
+    pair IDs:
     - `PairResults` is the IDs, sorted;
-    - `PairsOf(1)` is both partners, ascending; `PairsOf(0)` is one;
+    - `PairsOf(1)` is both pairs, ascending; `PairsOf(0)` is one;
+    - `Len` is 2, and `Pair` finds a pair in either order;
   - a stream in no pair has none;
   - `PairLatestAny` equals `PairViewOf[float64]`'s `Latest` at each entry, in value, state and age;
   - an unknown ID, and a stream ID, read false. Stream and pair results stay apart.
 - **`internal/engine/features/engine_test.go`**: `TestEnginePairs` also checks the view's
-  `PairResults` and `PairsOf` against the graph's pair table, at every stream.
+  `PairResults` and `PairsOf` at every stream.
+- **`expand_test.go`**: `TestExpandPlacement` compares the graph's `PairTable`.
+- **`step_test.go`**: pair rings found through `ring`.
 
 ### Acceptance
 
@@ -189,7 +209,7 @@ type Row struct {
 	Sub      Subscription              // the stream's: its ID, symbol and timeframe
 	Candle   Candle                    // its update at the frame
 	Features map[string]any // its results Fresh at the column, by composed ID; a pair result's value is
-	// a map[string]any from the partner stream's ID to that pair's value
+	// a map[string]any from the other stream's ID to that pair's value
 }
 
 // ExporterV2 writes rows out of the engine: data_logger_v2's exporter, beside data_logger's Exporter.
@@ -245,7 +265,7 @@ type ExporterV2 interface {
   - after `Init`, two `Export`s and `Close`, the output directory holds one file,
     `<engine>_<first close>_<last close>.jsonl`;
   - each line decodes to its row: the sections in order, a `Returns`-like struct value encoded as an
-    object, and a pair feature's partner object;
+    object, and a pair feature's object keyed by the other stream;
   - a row with nil `Features` writes `features` as `{}`;
   - clearing a row's maps after `Export` leaves the file unchanged;
   - `Export` before `Init` is an error.
@@ -270,14 +290,14 @@ type ExporterV2 interface {
     `exporter %q has no v2 form, which data_logger_v2 runs`;
   - `DataLoggerV2.exporter` is a `proto.ExporterV2`.
 - `consume`:
-  - computes the stream IDs once, for the partner keys;
-  - keeps one `proto.Row` with its `Features` map, and one partner map per pair ID, allocated at first
+  - computes the stream IDs once, for the pair keys;
+  - keeps one `proto.Row` with its `Features` map, and one map per pair ID, allocated at first
     use;
   - for each stream updated at its column, fills `Sub`, `Candle` and the stream results in
     `Features` as today;
-  - clears each pair ID's partner map, then, for each `Partner` of `fv.PairsOf(s)` and each pair ID
-    `Fresh` at age 0 at its `Entry`, sets the value under the partner's ID;
-  - sets each non-empty partner map in `Features` under its pair ID;
+  - clears each pair ID's map, then, for each `Pair` of `fv.PairsOf(s)` and each pair ID `Fresh` at
+    age 0 at its `RingEntry`, sets the value under the other stream's ID;
+  - sets each non-empty map in `Features` under its pair ID;
   - `updated` takes the precomputed IDs.
 - Comments: the type's and `consume`'s comments describe rows with pair results.
 
@@ -304,11 +324,11 @@ type ExporterV2 interface {
     results are now exported by design:
     - rows are found by `row.Sub.ID()`;
     - every `spread` value fired appears in exactly two rows, its ends', under `features["spread"]`
-      keyed by each other's ID. The rows' `spread` partner entries number twice `fired`;
+      keyed by each other's ID. The rows' `spread` entries number twice `fired`;
     - each entry equals the spread of the two ends' closes at that row's column;
-    - the 5m stream's rows carry the rolling 1h partner at every column both update, and the direct
-      1h partner only at hour closes;
-    - rows of the 10:00 gap column carry no 5m partner;
+    - the 5m stream's rows carry the rolling 1h stream at every column both update, and the direct
+      1h stream only at hour closes;
+    - rows of the 10:00 gap column carry no 5m stream under `spread`;
     - rows carry `sma_3`, `returns_1` and `spread` only, with stream results unchanged.
   - The other `data_logger_v2` tests take the new exporter unchanged in intent.
 
@@ -336,7 +356,7 @@ type ExporterV2 interface {
   - the ambiguity note dropped;
   - `scripts/plot_market_data.py` does not read v2 rows yet.
 - `configs/README.md`:
-  - `data_logger_v2`'s export, its row, and pair features keyed by partner;
+  - `data_logger_v2`'s export, its row, and pair features keyed by the other stream;
   - the `same_bar` universe as an example of pairing by bar length.
 
 ### Acceptance
@@ -346,7 +366,7 @@ type ExporterV2 interface {
 - `make validate` valid for `configs/data_logger_v2.json` and `configs/data_logger.json`.
 - `make run` writes `data/exports/data_logger_v2_<start>_<end>.jsonl`:
   - every row has `stream`, `symbol`, `timeframe`, the candle and `features`;
-  - after warm-up, rows of the 7 pairs' streams carry `corr_100-returns_1` keyed by each partner's
+  - after warm-up, rows of the 7 pairs' streams carry `corr_100-returns_1` keyed by each other stream's
     ID, the same value in both ends' rows at a column;
   - `BTCUSDT:1h:btcusdt_1h` and its rolling 1h correlate at about 1;
   - `data_logger` behaves as before.
@@ -362,7 +382,7 @@ Committed with this plan, before step 1:
   - Decisions taken by this plan, *`data_logger_v2` only*: stage 11 adds `ExporterV2` beside
     `Exporter`; `data_logger` keeps its `Exporter`;
   - iteration 3's decisions: `data_logger_v2` exports rows through its own exporter, pair results
-    under `features` keyed by partner;
+    under `features` keyed by the other stream;
   - stage 11's section: touches, acceptance and this plan;
   - Open items: the pair record's shape, and whether every record carries its stream ID, resolved;
   - Targeted updates: `docs/Architecture.md`'s `Row`, `ExporterV2`, `ExportersV2` and pair reads.

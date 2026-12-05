@@ -2,7 +2,6 @@ package features
 
 import (
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -102,8 +101,13 @@ func TestExpandPlacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := map[[2]int]int{pair(direct1h, rolling1h): 0, pair(btc5m, eth5m): 1}
-	if !maps.Equal(g.pairs, want) {
+	want := feature.PairTable{
+		direct1h:  {{Stream: rolling1h, RingEntry: 0}},
+		btc5m:     {{Stream: eth5m, RingEntry: 1}},
+		eth5m:     {{Stream: btc5m, RingEntry: 1}},
+		rolling1h: {{Stream: direct1h, RingEntry: 0}},
+	}
+	if !slices.EqualFunc(g.pairs, want, slices.Equal) {
 		t.Errorf("pair table = %v, want %v", g.pairs, want)
 	}
 }
