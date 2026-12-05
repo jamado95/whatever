@@ -27,7 +27,7 @@ A complete `data_logger` config: BTCUSDT 5m with a rolling 1h derived from it, p
   "engine": {
     "type": "data_logger",
     "exporter": { "type": "jsonl", "output_dir": "data/exports" },
-    "options": { "limit": 1000, "ticker": { "type": "fixed", "interval": "50ms" } }
+    "options": { "limit": 1000, "pacer": { "type": "fixed", "interval": "50ms" } }
   }
 }
 ```
@@ -248,7 +248,7 @@ Each rule pairs only its own streams, so no 5m stream is paired with a 1h one.
 | `type` | `data_logger` |
 | `exporter` | Optional: `type` `jsonl`, `output_dir` (required), `disabled` |
 | `options.limit` | Frames to run, `0` = unlimited |
-| `options.ticker` | Pacing: `{ "type": "fixed", "interval": "50ms" }` waits between frames; `realtime`, or no `ticker`, runs as fast as the data allows |
+| `options.pacer` | Pacing: `{ "type": "fixed", "interval": "50ms" }` waits between frames; `unpaced`, or no `pacer`, runs as fast as the data allows |
 
 The `jsonl` exporter writes `data_logger_<first close>_<last close>.jsonl`, one row
 per stream update:
@@ -293,7 +293,7 @@ per stream update:
 | A misspelt feature option | `feature "rsi" variant 0: json: unknown field "periodd"` |
 | `corr` pairing different timeframes | `feature "corr" variant 0: pairs must share a bar length, but 2 of 3 do not; the first: BTCUSDT:1h:btc_1h (1h) and BTCUSDT:5m:btc_5m (5m)` |
 | Two identical variants | `engine "data_logger": features: rsi_14 is configured twice` |
-| `fixed` pacing without an interval | `engine "data_logger": ticker: 'interval' is required and must be positive when type is "fixed"` |
+| `fixed` pacing without an interval | `engine "data_logger": pacer: 'interval' is required and must be positive when type is "fixed"` |
 
 Until the original features retire, a bad option on a type in both feature registries is reported
 twice, once per registry.

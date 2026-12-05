@@ -279,8 +279,8 @@ func runWithin(t *testing.T, e *DataLogger, ctx context.Context, limit time.Dura
 	}
 }
 
-func fixedTicker(d time.Duration) *TickerConfig {
-	return &TickerConfig{Type: FixedInterval, Interval: config.Duration(d)}
+func fixedPacer(d time.Duration) *PacerConfig {
+	return &PacerConfig{Type: Fixed, Interval: config.Duration(d)}
 }
 
 var (
@@ -380,7 +380,7 @@ func TestDataLoggerFactory(t *testing.T) {
 		"no feature specs": {without("_featuresv2"), ""},
 		"no universes":     {without("_universes"), ""},
 		"negative limit":   {opts(nil, map[string]any{"limit": float64(-1)}), ""},
-		"invalid ticker":   {opts(nil, map[string]any{"ticker": map[string]any{"type": "fixedinterval"}}), ""},
+		"invalid pacer":    {opts(nil, map[string]any{"pacer": map[string]any{"type": "fixedinterval"}}), ""},
 		"a variant twice":  {opts([]feature.Spec{spec, spec}, nil), "features: sma_3 is configured twice"},
 		"a v1-only exporter": {exporters(v1Exporter{}, nil),
 			`exporter "v1only" has no v2 form, which data_logger runs`},
@@ -602,7 +602,7 @@ func TestDataLoggerFixedPacerSkew(t *testing.T) {
 		sub1d: {candles: bars(proto.Timeframe1d, day0-dayMs, 3)},
 	}
 	exp := &recordingExporter{}
-	e, out := newTestDataLogger(t, DataLoggerOptions{Ticker: fixedTicker(time.Millisecond)}, exp, provs)
+	e, out := newTestDataLogger(t, DataLoggerOptions{Pacer: fixedPacer(time.Millisecond)}, exp, provs)
 	if err := runWithin(t, e, context.Background(), 20*time.Second); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -640,7 +640,7 @@ func TestDataLoggerLimit(t *testing.T) {
 		sub1h: {candles: bars(proto.Timeframe1h, day0, 24)},
 	}
 	exp := &recordingExporter{}
-	e, out := newTestDataLogger(t, DataLoggerOptions{Limit: 10, Ticker: fixedTicker(5 * time.Millisecond)},
+	e, out := newTestDataLogger(t, DataLoggerOptions{Limit: 10, Pacer: fixedPacer(5 * time.Millisecond)},
 		exp, provs)
 	if err := runWithin(t, e, context.Background(), time.Second); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -673,7 +673,7 @@ func TestDataLoggerStop(t *testing.T) {
 	long := func() map[proto.Subscription]*barProvider {
 		return map[proto.Subscription]*barProvider{sub5m: {candles: bars(proto.Timeframe5m, day0, 30*288)}}
 	}
-	cfg := DataLoggerOptions{Ticker: fixedTicker(10 * time.Millisecond)}
+	cfg := DataLoggerOptions{Pacer: fixedPacer(10 * time.Millisecond)}
 
 	t.Run("cancel", func(t *testing.T) {
 		provs, exp := long(), &recordingExporter{}

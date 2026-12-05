@@ -105,26 +105,6 @@ func (l *Logger) ExtendedMarketData(data proto.ExtendedMarketData) {
 	evt.Msg("ExtendedMarketData")
 }
 
-// SyncEvent logs an aligned frame; subscriptions lists the legs that closed at
-// its time, the rest being forward-filled.
-func (l *Logger) SyncEvent(ev proto.SyncEventV2) {
-	legs := ev.Data()
-	subs := make([]string, 0, len(legs))
-	for _, e := range legs {
-		if e.Timestamp() == ev.Time() {
-			subs = append(subs, e.Subscription.ID())
-		}
-	}
-	l.zl.Info().
-		Str("event", "sync_event").
-		Int64("time", ev.Time()).
-		Int("status", int(ev.Status())).
-		Int64("now_count", int64(len(subs))).
-		Int64("leg_count", int64(len(legs))).
-		Any("subscriptions", subs).
-		Msg("SyncEvent")
-}
-
 // View logs a released data-layer frame; streams lists the streams that updated at its column.
 func (l *Logger) View(boundary, col int64, status int, complete bool, streams []string, legs int) {
 	l.zl.Info().
@@ -137,17 +117,6 @@ func (l *Logger) View(boundary, col int64, status int, complete bool, streams []
 		Int("leg_count", legs).
 		Any("streams", streams).
 		Msg("Frame")
-}
-
-func (l *Logger) Signal(sig proto.Signal) {
-	l.zl.Info().
-		Str("event", "signal").
-		Str("symbol", sig.Symbol).
-		Str("side", string(sig.Side)).
-		Str("provider", sig.Source).
-		Int64("timestamp", sig.Timestamp).
-		Int64("expires_at", sig.ExpiresAt).
-		Msg("signal")
 }
 
 func (l *Logger) Order(ord proto.Order) {

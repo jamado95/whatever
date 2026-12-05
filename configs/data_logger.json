@@ -138,8 +138,8 @@
       "output_dir": "data/exports"
     },
     "options": {
-      "ticker": {
-        "type": "realtime",
+      "pacer": {
+        "type": "unpaced",
         "interval": "50ms"
       },
       "limit": 10000

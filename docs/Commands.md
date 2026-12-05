@@ -50,7 +50,7 @@ make validate
 `configs/data_logger.json`, the default config, runs the `data_logger` engine on the data layer
 (`internal/engine/data`) and the feature engine (`internal/engine/features`): for BTCUSDT and ETHUSDT
 each, 5m deriving a rolling 1h, 1h deriving a rolling 1d, and a direct 1d, from the 2024-01
-`binance_csv` files, unpaced (`realtime`) and `limit` 10000 frames. Its features are
+`binance_csv` files, `unpaced` and `limit` 10000 frames. Its features are
 `engulfing_candle`, `vwap` 20 and 50, `rsi` 14 and 21, `ema` 20 and 50 (`sma` disabled), `returns_1`,
 `zscore_50` over `rsi` and `corr_100-returns_1` on the `same_bar` universe: the 5m pair, and every
 pair of the four 1h streams. Each frame is logged (`event=frame`); every stream update is exported
@@ -74,7 +74,7 @@ are startup errors naming the offending path, rather than being silently ignored
 
 ```
 configs/data_logger.json: feature "ema" variant 0: json: unknown field "smoothingg"
-configs/data_logger.json: engine "data_logger": invalid ticker type "fixedinterval", want one of [realtime fixed]
+configs/data_logger.json: engine "data_logger": invalid pacer type "fixedinterval", want one of [unpaced fixed]
 configs/data_logger.json: failed to parse config: invalid timeframe "1hr", want one of [1m 5m 15m 1h 1d]
 ```
 
@@ -90,14 +90,13 @@ block surface on the next run, once the dependency is fixed.
 
 | Command | Description |
 |---|---|
-| `make test` | Run the Go test suite — covers `cmd`, `internal/config`, `internal/engine`, `internal/engine/data`, `internal/engine/features`, `internal/protocol`, `internal/protocol/feature`, `internal/protocol/frame`, `internal/flow/align`, `internal/flow/pipe`, `internal/flow/timing`, features, `internal/domains/featuresv2` and providers; the remaining packages report "no test files". |
+| `make test` | Run the Go test suite — covers `cmd`, `internal/config`, `internal/engine`, `internal/engine/data`, `internal/engine/features`, `internal/protocol`, `internal/protocol/feature`, `internal/protocol/frame`, `internal/flow/timing`, features, `internal/domains/featuresv2` and providers; the remaining packages report "no test files". |
 | `make fmt` | Format all Go sources and fix imports with `goimports -w`. |
 | `make tidy` | Prune and sync `go.mod` / `go.sum`. |
 | `make lint` | Run `staticcheck` over every package. |
 | `make check` | Run `fmt` → `tidy` → `test` → `lint` in sequence. |
 | `go build ./...` | Compile every package without producing a binary. |
 | `go vet ./...` | Go's built-in static analysis. |
-| `go test -run '^$' -bench OrderedFanIn -benchmem ./internal/flow/pipe/` | Benchmark the ordered merge at 10, 100 and 1000 inputs, per value. |
 | `go test -run '^$' -bench Readiness -benchmem ./internal/engine/data/` | Benchmark align → `pipe.FanIn` → readiness at 10, 100 and 1000 1m streams, per released column and per evaluate. |
 | `go test -run '^$' -bench Aggregate -benchmem ./internal/engine/data/` | Benchmark rolling aggregation at 10, 100 and 1000 derived streams, per column and per derivation. |
 | `go test -run '^$' -bench Step -benchmem ./internal/engine/features/` | Benchmark a feature engine frame at 10, 100 and 1000 direct 5m streams, each running the enabled features of stage 7's default config (`engulfing_candle`, `vwap` 20 and 50, `ema` 20 and 50), per frame and per stream (`BenchmarkStep`); and with `returns_1`, `zscore_50-rsi_14` and `corr_100-returns_1` added, each stream paired with five references at 10, 100 and 1000 streams and every pair at 10 and 100, per frame, stream and pair (`BenchmarkStepGraph`). |

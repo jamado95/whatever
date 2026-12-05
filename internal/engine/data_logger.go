@@ -107,16 +107,16 @@ type DataLogger struct {
 
 type DataLoggerOptions struct {
 	// Limit caps frames; reaching it ends the run. 0 = unlimited.
-	Limit  int           `json:"limit"`
-	Ticker *TickerConfig `json:"ticker"`
+	Limit int          `json:"limit"`
+	Pacer *PacerConfig `json:"pacer"`
 }
 
 func (o *DataLoggerOptions) Validate() error {
 	if o.Limit < 0 {
 		return fmt.Errorf("limit must not be negative")
 	}
-	if o.Ticker != nil {
-		return o.Ticker.Validate()
+	if o.Pacer != nil {
+		return o.Pacer.Validate()
 	}
 	return nil
 }
@@ -175,7 +175,7 @@ func (e *DataLogger) Run(ctx context.Context) error {
 	}
 	defer dp.Close()
 
-	pacer, err := newPacer(e.cfg.Ticker)
+	pacer, err := newPacer(e.cfg.Pacer)
 	if err != nil {
 		return err
 	}
