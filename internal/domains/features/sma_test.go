@@ -2,7 +2,7 @@ package features
 
 import "testing"
 
-// TestSMA covers sma's maths: the mean of the last period closes, rounded to 6 decimals; no value
+// TestSMA covers sma's maths: the mean of the last period closes; no value
 // below period candles.
 func TestSMA(t *testing.T) {
 	for _, tc := range []struct {
@@ -12,8 +12,8 @@ func TestSMA(t *testing.T) {
 		ok     bool
 	}{
 		{3, []float64{3, 2, 1}, 2, true},
-		{3, []float64{4, 3, 2, 1}, 3, true},     // the oldest is outside the window
-		{3, []float64{2, 1, 1}, 1.333333, true}, // 4/3, rounded
+		{3, []float64{4, 3, 2, 1}, 3, true},               // the oldest is outside the window
+		{3, []float64{2, 1, 1}, 1.3333333333333333, true}, // 4/3
 		{1, []float64{7, 1}, 7, true},
 		{3, []float64{2, 1}, 0, false},
 	} {

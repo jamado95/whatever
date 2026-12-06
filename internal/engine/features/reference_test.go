@@ -79,9 +79,6 @@ func candleReference[T comparable](id string, n, least int, f func(candles []pro
 	}}
 }
 
-// round6 rounds x to 6 decimals, as the candle features do.
-func round6(x float64) float64 { return math.Round(x*1e6) / 1e6 }
-
 // smaReference evaluates f, sma_<p>: the mean of the last p closes.
 func smaReference(f feature.Feature, p int) reference {
 	return candleReference(f.ID, p, p, func(c []proto.Candle) (float64, bool) {
@@ -89,7 +86,7 @@ func smaReference(f feature.Feature, p int) reference {
 		for _, x := range c {
 			sum += x.Close
 		}
-		return round6(sum / float64(p)), true
+		return sum / float64(p), true
 	})
 }
 
@@ -109,7 +106,7 @@ func emaReference(f feature.Feature, p int, smoothing float64) reference {
 		for i := oldest - p; i >= 0; i-- {
 			ema = c[i].Close*k + ema*(1-k)
 		}
-		return round6(ema), true
+		return ema, true
 	})
 }
 
@@ -128,7 +125,7 @@ func rsiReference(f feature.Feature, p int) reference {
 			return 100, true
 		}
 		rs := (gains / float64(p)) / (losses / float64(p))
-		return round6(100 - 100/(1+rs)), true
+		return 100 - 100/(1+rs), true
 	})
 }
 
@@ -143,7 +140,7 @@ func vwapReference(f feature.Feature, p int) reference {
 		if volume == 0 {
 			return 0, false
 		}
-		return round6(pv / volume), true
+		return pv / volume, true
 	})
 }
 

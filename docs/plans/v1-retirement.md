@@ -28,7 +28,7 @@ after
 cmd  addFeature (reg.Features); addExporter (reg.Exporters); _streams, _providers, _features, _universes, _exporter
 ```
 
-Five steps, implemented in order. After each the changes stay unstaged for review; the step is
+Six steps, implemented in order. After each the changes stay unstaged for review; the step is
 committed once approved, then the next starts. Each step leaves the tree building and its tests green.
 
 1. Engines: v1 `data_logger`, `signal_logger`, `full` and the strategy contract go; `data_logger_v2`
@@ -38,6 +38,7 @@ committed once approved, then the next starts. Each step leaves the tree buildin
    `internal/domains/features`, `reg.FeatureTypes` becomes `reg.Features`.
 4. Exporter: the v1 exporter goes; `ExporterV2` becomes `Exporter`.
 5. Architecture and discussions.
+6. Rounding: the ports' 6-decimal rounding goes (added at review, 2026-12-06).
 
 Executes on `feature/v1-retirement`, branched from `main` at `fbcc0d6`, in a worktree
 (`.claude/worktrees/v1-retirement`); one PR into `main`.
@@ -97,8 +98,8 @@ Executes on `feature/v1-retirement`, branched from `main` at `fbcc0d6`, in a wor
 - **`scripts/plot_market_data.py` stays.** It reads only the retired engine's flat records; nothing
   new produces them, existing exports still render. Its replacement is the UI's Data view. `make plot`
   and `make quick-plot` stay, documented as such. Alternative: delete the script and both targets now.
-- **No behaviour change.** The default config's export is row-for-row identical before and after,
-  only its file name changes (Verification).
+- **No behaviour change through step 5.** The default config's export is row-for-row identical
+  before and after, only its file name changes (Verification). Step 6 changes values (step 6).
 
 ## Step 1 — engines and the strategy contract
 
@@ -322,6 +323,35 @@ As step 1.
 No reference to a deleted symbol, file or engine outside `docs/plans/` (`grep` over `docs/`,
 `configs/`, `Makefile`, `scripts/`), except as history.
 
+## Step 6 — rounding
+
+Added at review, 2026-12-06: `sma`, `ema`, `rsi` and `vwap` kept the originals' rounding to 6
+decimals only for the features layer's regression against them (`docs/plans/features-layer-v2`
+main.md); with the originals gone, nothing requires it, and `returns`, `zscore` and `corr` never
+rounded.
+
+### Changes
+
+- `sma.go`, `ema.go`, `rsi.go`, `vwap.go`: return the unrounded value. `roundDecimals` deleted; the
+  package doc and `returns`, `zscore` and `corr`'s "unrounded" dropped.
+
+### Tests
+
+- `TestSMA`, `TestEMA`, `TestRSI`, `TestVWAP`: the rounded case's expected value becomes the exact
+  float64 result (`vwap`'s case `rounded` → `fractional`); docs drop "rounded to 6 decimals".
+- `TestDataLoggerExports`: `roundTo6` deleted; `sma_3` compared unrounded.
+- `TestFeaturesReference`: `round6` deleted; the references sum in the features' order, so they
+  still compare exactly.
+
+### Documentation
+
+- [features.md](../discussions/features.md): the implementations table and its note, Solution and WIP.
+
+### Acceptance
+
+The default config's export keeps its rows and keys; `ema`, `rsi`, `vwap` and `zscore` (over `rsi`)
+values change, by at most 5e-7. `sma` is disabled there.
+
 ## Documentation recorded at planning
 
 None. Operational docs (`docs/Commands.md`, `configs/README.md`, `Makefile`) follow each step;
@@ -329,8 +359,8 @@ None. Operational docs (`docs/Commands.md`, `configs/README.md`, `Makefile`) fol
 
 ## Out of scope
 
-- The ports' maths and rounding (`ema` windowed, `rsi` simple-average, 6 decimals): changing them
-  changes results. Tracked in [[features]].
+- The ports' maths (`ema` windowed, `rsi` simple-average): changing them changes results.
+  Iteration 4 of `docs/plans/features-layer-v2` makes them exact.
 - Code uncalled before this plan: `pipe.Map`, `MapErr`, `Filter`, `ForEach`, `Tap`, `Batch`,
   `WithContext`, `Collect`, `Take`; `logger.MarketData`, `Order`, `Fill`, `Position`, `Portfolio`;
   the `market`, `risk` and `execution` stub packages; `MarketData.ReceivedAt`.

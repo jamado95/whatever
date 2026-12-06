@@ -52,5 +52,5 @@ func rsi(candles []proto.Candle, period int) float64 {
 		return 100.0
 	}
 	rs := avgGain / avgLoss
-	return roundDecimals(100.0-(100.0/(1.0+rs)), 6)
+	return 100.0 - (100.0 / (1.0 + rs))
 }

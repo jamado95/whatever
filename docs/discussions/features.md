@@ -29,13 +29,13 @@ The feature types live in `internal/domains/features`, on the feature contract
 | `rsi` | `float64` | Simple average gain/loss, **not** Wilder's smoothing. |
 | `vwap` | `float64` | Rolling `period`-candle VWAP over typical price, not session-anchored. |
 | `engulfing_candle` | `DirectionalMarker` (int) | Strict engulfing; documented rationale in-file. |
-| `returns` | `features.Returns{Simple, Log}` | The newest close against the close `period` `Fresh` bars before it; no value when either is not positive. Not rounded. |
-| `zscore` | `float64` | Over `rsi` (`zscore_50-rsi_14`). The newest of its last `period` `Fresh` `rsi` results against them, population deviation; no value when they are all equal. Not rounded. |
-| `corr` | `float64` | A pair feature over `returns` (`corr_100-returns_1`). The Pearson correlation of its ends' `Log` returns over their last `period` bars; no value unless both ends read `period` results in `period` bars, or when either end's are all equal. Its universe's pairs share a bar length. Not rounded. `data_logger` exports it in both ends' rows, keyed by the other stream's ID. |
+| `returns` | `features.Returns{Simple, Log}` | The newest close against the close `period` `Fresh` bars before it; no value when either is not positive. |
+| `zscore` | `float64` | Over `rsi` (`zscore_50-rsi_14`). The newest of its last `period` `Fresh` `rsi` results against them, population deviation; no value when they are all equal. |
+| `corr` | `float64` | A pair feature over `returns` (`corr_100-returns_1`). The Pearson correlation of its ends' `Log` returns over their last `period` bars; no value unless both ends read `period` results in `period` bars, or when either end's are all equal. Its universe's pairs share a bar length. `data_logger` exports it in both ends' rows, keyed by the other stream's ID. |
 
-`sma`, `ema`, `rsi` and `vwap` are rounded to 6 decimals via `roundDecimals`. `ema` and `rsi` therefore
-differ from the conventional values charting tools report; Decisions § Feature graph makes the exact,
-recursive forms possible.
+No type rounds its output: the originals' 6-decimal rounding went in `docs/plans/v1-retirement.md`
+step 6. `ema` and `rsi` differ from the conventional values charting tools report; Decisions §
+Feature graph makes the exact, recursive forms possible.
 
 ### Tests
 
@@ -369,7 +369,8 @@ the pair table kept by stream). Then `docs/plans/v1-retirement.md`: the original
 `Snapshot` and `SortedWindow` deleted; `featuresv2` renamed into `internal/domains/features`,
 `reg.FeatureTypes` into `reg.Features`, `data_logger_v2` into `data_logger` and `ExporterV2` into
 `Exporter`; one value test per type, and every type against a brute-force evaluation on the reference
-dataset. The stages above name components as they were then.
+dataset; step 6 removed the originals' 6-decimal rounding. The stages above name components as they
+were then.
 
 ### Node shape
 
@@ -623,7 +624,8 @@ Entries name components as they were then: `docs/plans/v1-retirement.md` renamed
 - The v1 path retired: the originals (`swing_highlow`, broken behind a `wip` build tag, among them),
   `FeatureChain`, `Snapshot` and `SortedWindow` deleted; the types live in `internal/domains/features`,
   registered in `reg.Features`, each with its value test, and `TestFeaturesReference` checks every
-  type — `docs/plans/v1-retirement.md` step 3.
+  type — `docs/plans/v1-retirement.md` step 3. Step 6 removed the 6-decimal rounding `sma`, `ema`,
+  `rsi` and `vwap` kept for the regression against the originals: no type rounds.
 - Registered and working: `sma`, `ema`, `rsi`, `vwap`, `engulfing_candle`, `returns`, `zscore` and
   `corr`.
 - Every feature declares a config struct decoded strictly ([[config]]); `PeriodConfig` is shared by

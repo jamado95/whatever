@@ -69,5 +69,5 @@ func ema(candles []proto.Candle, period int, smoothing float64) float64 {
 	for i := startIdx - period; i >= 0; i-- {
 		ema = (candles[i].Close * multiplier) + (ema * (1 - multiplier))
 	}
-	return roundDecimals(ema, 6)
+	return ema
 }

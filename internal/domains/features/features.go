@@ -1,13 +1,11 @@
 /*
 Package features holds the feature types on the feature contract (internal/protocol/feature),
-registered in reg.Features: sma, ema, rsi, vwap and engulfing_candle, rounded to 6 decimals, and
-returns, zscore and corr, which are not.
+registered in reg.Features: sma, ema, rsi, vwap, engulfing_candle, returns, zscore and corr.
 */
 package features
 
 import (
 	"fmt"
-	"math"
 	"reflect"
 	"strconv"
 
@@ -112,11 +110,6 @@ func sameBars(opts map[string]any) error {
 	a, b := u.Streams.All[first[0]].Sub, u.Streams.All[first[1]].Sub
 	return fmt.Errorf("pairs must share a bar length, but %d of %d do not; the first: %s (%s) and %s (%s)",
 		n, len(u.Pairs), a.ID(), a.Timeframe, b.ID(), b.Timeframe)
-}
-
-func roundDecimals(value float64, precision int) float64 {
-	multiplier := math.Pow(10, float64(precision))
-	return math.Round(value*multiplier) / multiplier
 }
 
 /*

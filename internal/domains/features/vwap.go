@@ -44,5 +44,5 @@ func vwap(candles []proto.Candle) (float64, bool) {
 	if cumVolume == 0 {
 		return 0, false
 	}
-	return roundDecimals(cumTypicalPriceVolume/cumVolume, 6), true
+	return cumTypicalPriceVolume / cumVolume, true
 }

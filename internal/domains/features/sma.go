@@ -39,5 +39,5 @@ func sma(candles []proto.Candle, period int) float64 {
 	for _, c := range candles {
 		sum += c.Close
 	}
-	return roundDecimals(sum/float64(period), 6)
+	return sum / float64(period)
 }

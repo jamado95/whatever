@@ -516,8 +516,8 @@ func TestDataLoggerExports(t *testing.T) {
 			continue
 		}
 		want := (r5m[i].md.Candle.Close + r5m[i-1].md.Candle.Close + r5m[i-2].md.Candle.Close) / 3
-		if !ok || got.(float64) != roundTo6(want) {
-			t.Errorf("5m record %d: sma_3 = %v, want %v", i, got, roundTo6(want))
+		if !ok || got.(float64) != want {
+			t.Errorf("5m record %d: sma_3 = %v, want %v", i, got, want)
 		}
 	}
 
@@ -538,7 +538,7 @@ func TestDataLoggerExports(t *testing.T) {
 			}
 			continue
 		}
-		want := roundTo6((rolling[c] + c0 + c1) / 3)
+		want := (rolling[c] + c0 + c1) / 3
 		if !ok || got.(float64) != want {
 			t.Errorf("rolling at column %d: sma_3 = %v, want %v", c, got, want)
 		}
@@ -562,9 +562,6 @@ func TestDataLoggerNoExporter(t *testing.T) {
 		t.Errorf("%d frames and %d pair values, want 24 and 24", n, fired)
 	}
 }
-
-// roundTo6 rounds to 6 decimals, as the ported features do.
-func roundTo6(v float64) float64 { return math.Round(v*1e6) / 1e6 }
 
 // wantReturns is returns' value of now against prev, as the feature computes it.
 func wantReturns(now, prev float64) feat.Returns {

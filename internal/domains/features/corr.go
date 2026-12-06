@@ -32,7 +32,7 @@ func init() {
 
 /*
 newCorr builds corr_<period>, a pair feature: the Pearson correlation of its ends' returns over the Log
-returns of their last period bars, unrounded. One instance runs per returns variant
+returns of their last period bars. One instance runs per returns variant
 (corr_100-returns_1). Its node returns false unless both ends read period results in period bars, which
 are then the same bars, or when either end's are all equal. The pairs of the universe it is given must
 share a bar length (sameBars).
