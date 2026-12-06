@@ -49,7 +49,7 @@ comment:
 - `internal/domains/execution/binance.go` — `// BinanceExecutor - live execution`.
 - `internal/domains/execution/mock.go` — `// MockExecutor - test mode (logging only)`.
 
-`reg.Execution` exists in the registry (`internal/registry/registry.go:21`) but nothing registers into it, `cmd/main.go` never constructs executors, and `config.json` has no executors section. The `full` engine requires `_executors` and therefore cannot be instantiated (see [[engine]]).
+`reg.Execution` exists in the registry (`internal/registry/registry.go:21`) but nothing registers into it, `cmd/main.go` never constructs executors, and `config.json` has no executors section. No engine runs executors: `full`, which required `_executors` and could not be instantiated, was deleted by `docs/plans/v1-retirement.md` (see [[engine]]).
 
 ## Decisions
 
@@ -113,7 +113,7 @@ abstract. Binance spot is the obvious first target since the data layer already 
 ## WIP
 
 - Nothing implemented. This is the largest unbuilt piece of the protocol.
-- Highest-value first step is a **mock executor**: it unblocks the `full` engine end to end, it is the fill simulator the backtesting engine needs, and it requires none of the credential, retry or rate-limit machinery. Doing it before the live adapter also forces the state model to be settled on the engine's terms rather than Binance's.
+- Highest-value first step is a **mock executor**: it unblocks an order-flow engine end to end, it is the fill simulator the backtesting engine needs, and it requires none of the credential, retry or rate-limit machinery. Doing it before the live adapter also forces the state model to be settled on the engine's terms rather than Binance's.
 - `reg.Execution` registry slot exists and is unused; `cmd/main.go` has no executor wiring stage.
 
 ## Resources

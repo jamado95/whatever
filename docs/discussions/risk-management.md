@@ -66,9 +66,10 @@ package risk
 // RiskManager implementation
 ```
 
-There is no `reg.Risk` registry slot (unlike providers, strategies, features, execution, engines and
-exporters, which all have one), and `cmd/main.go` has no risk construction stage. The `full` engine
-requires `_risk` in its options and therefore cannot be instantiated — see [[engine]].
+There is no `reg.Risk` registry slot (unlike providers, features, execution, engines and exporters, which
+all have one), and `cmd/main.go` has no risk construction stage. No engine runs risk: `full`, which
+required `_risk` and could not be instantiated, was deleted by `docs/plans/v1-retirement.md` — see
+[[engine]].
 
 This is the single hard blocker on the signal→order path.
 
@@ -141,10 +142,10 @@ than in the engine's fan-in.
 ## WIP
 
 - Not implemented. Stub file only, no registry slot, no config, not wired in `cmd/main.go`.
-- Blocks: the `full` engine, any order flow, and any backtest that reports P&L.
+- Blocks: any order flow, and any backtest that reports P&L.
 - A minimal implementation — fixed-fractional sizing, symbol-keyed netted ledger, mark-to-market
-  from the data stream, no limits — plus a mock executor from [[execution-layer]] would make the
-  `full` engine runnable end to end for the first time. That is probably the right sequencing:
+  from the data stream, no limits — plus a mock executor from [[execution-layer]] would make an
+  order-flow engine runnable end to end for the first time. That is probably the right sequencing:
   smallest thing that closes the loop, then refine the type model against a working baseline.
 
 ## Resources
