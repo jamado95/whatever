@@ -6,14 +6,13 @@ import (
 	"testing"
 
 	feat "whatever/internal/domains/features"
-	featv2 "whatever/internal/domains/featuresv2"
 	proto "whatever/internal/protocol"
 	"whatever/internal/protocol/feature"
 	"whatever/internal/protocol/frame"
 	reg "whatever/internal/registry"
 )
 
-// benchVariants are the enabled variants of stage 7's configs/data_logger_v2.json, which the stage 7
+// benchVariants are the enabled variants of stage 7's default config, which the stage 7
 // and stage 9 numbers measured. The longest lookback is 100.
 var benchVariants = []variant{
 	{feat.EngulfingID, nil},
@@ -23,10 +22,10 @@ var benchVariants = []variant{
 
 // graphVariants add a dependency chain to benchVariants: returns_1 for corr, and zscore_50-rsi_14.
 var graphVariants = append(slices.Clone(benchVariants),
-	variant{featv2.ReturnsID, period(1)}, variant{featv2.RSIID, period(14)}, variant{featv2.ZScoreID, period(50)})
+	variant{feat.ReturnsID, period(1)}, variant{feat.RSIID, period(14)}, variant{feat.ZScoreID, period(50)})
 
 /*
-BenchmarkStep measures a frame with n direct 5m streams, each running benchVariants' ports, all of them
+BenchmarkStep measures a frame with n direct 5m streams, each running benchVariants, all of them
 updated at every column. Each iteration puts every stream's next Fresh candle, then steps the column,
 past every feature's warm-up. ns/stream is the time per frame divided by n.
 */
@@ -44,11 +43,11 @@ corr_100-returns_1 over a universe of all n streams, paired as refs (each stream
 */
 func BenchmarkStepGraph(b *testing.B) {
 	specs := benchSpecs(b, graphVariants)
-	corr, err := reg.FeatureTypes.Create(featv2.CorrID, period(100))
+	corr, err := reg.Features.Create(feat.CorrID, period(100))
 	if err != nil {
 		b.Fatal(err)
 	}
-	specs = append(specs, feature.Spec{Type: featv2.CorrID, Universe: "bench", Feature: corr})
+	specs = append(specs, feature.Spec{Type: feat.CorrID, Universe: "bench", Feature: corr})
 
 	for _, layout := range []struct {
 		name  string
@@ -66,11 +65,11 @@ func BenchmarkStepGraph(b *testing.B) {
 	}
 }
 
-// benchSpecs builds variants from reg.FeatureTypes as specs without a universe.
+// benchSpecs builds variants from reg.Features as specs without a universe.
 func benchSpecs(b *testing.B, variants []variant) []feature.Spec {
 	specs := make([]feature.Spec, len(variants))
 	for i, v := range variants {
-		f, err := reg.FeatureTypes.Create(v.typ, v.opts)
+		f, err := reg.Features.Create(v.typ, v.opts)
 		if err != nil {
 			b.Fatal(err)
 		}

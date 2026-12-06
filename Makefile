@@ -2,7 +2,7 @@
 
 GO := go
 
-CONFIG ?= configs/data_logger_v2.json
+CONFIG ?= configs/data_logger.json
 
 build:
 	$(GO) build -o whatever ./cmd

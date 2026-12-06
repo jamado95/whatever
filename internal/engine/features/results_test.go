@@ -5,7 +5,7 @@ import (
 	"slices"
 	"testing"
 
-	featv2 "whatever/internal/domains/featuresv2"
+	feat "whatever/internal/domains/features"
 	proto "whatever/internal/protocol"
 	"whatever/internal/protocol/feature"
 	"whatever/internal/protocol/frame"
@@ -96,9 +96,9 @@ func TestColumnValueTypes(t *testing.T) {
 	}, 3)
 	readsBack(t, "int method value", constant[int]{3}.bind, 3)
 	readsBack(t, "int function", bindInt, 3)
-	readsBack(t, "Returns literal", func(*feature.Binder) func() (featv2.Returns, bool) {
-		return func() (featv2.Returns, bool) { return featv2.Returns{Simple: 0.5, Log: math.Log(1.5)}, true }
-	}, featv2.Returns{Simple: 0.5, Log: math.Log(1.5)})
+	readsBack(t, "Returns literal", func(*feature.Binder) func() (feat.Returns, bool) {
+		return func() (feat.Returns, bool) { return feat.Returns{Simple: 0.5, Log: math.Log(1.5)}, true }
+	}, feat.Returns{Simple: 0.5, Log: math.Log(1.5)})
 
 	for _, c := range []struct {
 		f    feature.Feature

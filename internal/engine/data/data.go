@@ -1,4 +1,4 @@
-// Package data is the data layer v2 module: it turns the stream table and provider
+// Package data is the data layer module: it turns the stream table and provider
 // instances into in-order frames and owns the FrameBuffer every other layer reads
 // and writes through. See docs/discussions/data-layer-v2.md.
 package data

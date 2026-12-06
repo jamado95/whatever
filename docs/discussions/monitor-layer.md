@@ -48,13 +48,13 @@ As declared, `Monitor` takes fills in and emits fills out — a pass-through in 
 portfolio updates. Those are different components:
 
 - **Fill relay** sits between execution and risk on the fill channel. Passive. Adds nothing that
-  the engine's existing `FanInTo` (`full.go:263`) does not already do.
+  a fan-in of the executors' fills does not already do (the deleted `full` engine's `FanInTo`).
 - **Position poller** independently queries the venue for account and position state and emits
   `Position` / `PortfolioState` updates. Active, and the only thing that can detect divergence
   between what the engine thinks it holds and what the venue says it holds.
 
-The second is the one that justifies a layer. The first is already redundant — the `full` engine
-relays fills to risk directly without a monitor.
+The second is the one that justifies a layer. The first is already redundant — the deleted `full`
+engine relayed fills to risk directly without a monitor.
 
 The `Fill -> Fill` shape plus the `REVIEW` marker suggests the interface was sketched from the
 plumbing position it would occupy rather than from what it should do.

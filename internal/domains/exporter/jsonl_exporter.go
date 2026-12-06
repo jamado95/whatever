@@ -3,7 +3,6 @@ package exporter
 import (
 	"encoding/json"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -18,22 +17,14 @@ const JSONLExporterID = "jsonl"
 func init() {
 	reg.Exporters.Register(JSONLExporterID, func(opts map[string]any) (proto.Exporter, error) {
 		cfg := JSONLExporterConfig{}
-		// The caller names the exporter; adding it here would duplicate it.
 		if err := config.Decode(opts, &cfg); err != nil {
 			return nil, err
 		}
 
 		// Runtime context injected by the composition root, not user config.
-		symbol, _ := config.Dep[string](opts, "_symbol")
-		timeframe, _ := config.Dep[string](opts, "_timeframe")
 		engine, _ := config.Dep[string](opts, "_engine")
 
-		return &JSONLExporter{
-			outputDir: cfg.OutputDir,
-			symbol:    symbol,
-			timeframe: timeframe,
-			engine:    engine,
-		}, nil
+		return &JSONLExporter{outputDir: cfg.OutputDir, engine: engine}, nil
 	})
 }
 
@@ -53,10 +44,12 @@ func (c *JSONLExporterConfig) Validate() error {
 	return nil
 }
 
+/*
+JSONLExporter writes each row as one JSON line, to a temp file in outputDir renamed on Close to
+<engine>_<first close>_<last close>.jsonl.
+*/
 type JSONLExporter struct {
 	outputDir string
-	symbol    string
-	timeframe string
 	engine    string
 
 	file     *os.File
@@ -66,6 +59,20 @@ type JSONLExporter struct {
 
 	startTs int64
 	endTs   int64
+}
+
+// rowRecord is a row as written: its fields in the record's order.
+type rowRecord struct {
+	Stream    string         `json:"stream"`
+	Symbol    string         `json:"symbol"`
+	Timeframe string         `json:"timeframe"`
+	Timestamp int64          `json:"timestamp"`
+	Open      float64        `json:"open"`
+	High      float64        `json:"high"`
+	Low       float64        `json:"low"`
+	Close     float64        `json:"close"`
+	Volume    float64        `json:"volume"`
+	Features  map[string]any `json:"features"`
 }
 
 func (e *JSONLExporter) ID() string {
@@ -79,13 +86,10 @@ func (e *JSONLExporter) Init() error {
 	if e.outputDir == "" {
 		return fmt.Errorf("output_dir is required")
 	}
-
-	// ensure directory exists
 	if err := os.MkdirAll(e.outputDir, 0755); err != nil {
 		return fmt.Errorf("failed to create output directory: %w", err)
 	}
 
-	// create temp file for writing
 	tempFile, err := os.CreateTemp(e.outputDir, "export_*.jsonl.tmp")
 	if err != nil {
 		return fmt.Errorf("failed to create temp file: %w", err)
@@ -97,7 +101,8 @@ func (e *JSONLExporter) Init() error {
 	return nil
 }
 
-func (e *JSONLExporter) Export(md proto.MarketData, features map[string]any) error {
+// Export writes row as one line; nil features are written {}.
+func (e *JSONLExporter) Export(row proto.Row) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 
@@ -105,28 +110,30 @@ func (e *JSONLExporter) Export(md proto.MarketData, features map[string]any) err
 		return fmt.Errorf("exporter not initialized")
 	}
 
-	ts := md.Candle.CloseTs
-	if e.startTs == 0 || ts < e.startTs {
-		e.startTs = ts
+	c := row.Candle
+	if e.startTs == 0 || c.CloseTs < e.startTs {
+		e.startTs = c.CloseTs
 	}
-	if ts > e.endTs {
-		e.endTs = ts
-	}
-
-	record := map[string]any{
-		"timestamp": ts,
-		"symbol":    md.Subscription.Symbol,
-		"timeframe": string(md.Subscription.Timeframe),
-		"open":      md.Candle.Open,
-		"high":      md.Candle.High,
-		"low":       md.Candle.Low,
-		"close":     md.Candle.Close,
-		"volume":    md.Candle.Volume,
+	if c.CloseTs > e.endTs {
+		e.endTs = c.CloseTs
 	}
 
-	maps.Copy(record, features)
-
-	return e.encoder.Encode(record)
+	features := row.Features
+	if features == nil {
+		features = map[string]any{}
+	}
+	return e.encoder.Encode(rowRecord{
+		Stream:    row.Sub.ID(),
+		Symbol:    row.Sub.Symbol,
+		Timeframe: string(row.Sub.Timeframe),
+		Timestamp: c.CloseTs,
+		Open:      c.Open,
+		High:      c.High,
+		Low:       c.Low,
+		Close:     c.Close,
+		Volume:    c.Volume,
+		Features:  features,
+	})
 }
 
 func (e *JSONLExporter) Close() error {
@@ -136,17 +143,12 @@ func (e *JSONLExporter) Close() error {
 	if e.file == nil {
 		return nil
 	}
-
 	if err := e.file.Close(); err != nil {
 		return err
 	}
 
-	// generate final filename: {symbol}_{timeframe}_{engine}_{start}_{end}.jsonl
-	filename := fmt.Sprintf("%s_%s_%s_%d_%d.jsonl",
-		e.symbol, e.timeframe, e.engine, e.startTs, e.endTs)
-	finalPath := filepath.Join(e.outputDir, filename)
-
-	if err := os.Rename(e.tempPath, finalPath); err != nil {
+	filename := fmt.Sprintf("%s_%d_%d.jsonl", e.engine, e.startTs, e.endTs)
+	if err := os.Rename(e.tempPath, filepath.Join(e.outputDir, filename)); err != nil {
 		return fmt.Errorf("failed to rename temp file: %w", err)
 	}
 

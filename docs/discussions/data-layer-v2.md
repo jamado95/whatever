@@ -12,14 +12,16 @@ Opened 2026-10-17.
 
 ## Current Understanding
 
-### What it replaces
+### What it replaced
 
-| Today | Site | Becomes |
+Done: the v1 path was deleted by `docs/plans/v1-retirement.md`. Sites as they were.
+
+| Was | Site | Now |
 |---|---|---|
 | Provider injection, one instance per sub | `cmd/wire.go` (`_providers`) | Module input |
 | `FeatureChain`'s `SortedWindow`, one per chain | `internal/domains/features/feature.go` | `FrameBuffer` history |
 | `syncState` matrix, `runV2`, readiness | `internal/flow/align/synchronizer_v2.go` | Per-stream align stages (staging) and one readiness stage (release) |
-| `OrderedFanIn` linear-scan merge | `internal/flow/pipe/fanout.go` | Not used by the data layer — per-stream ring capacity bounds skew; the heap upgrade stays for `SynchronizerV2` |
+| `OrderedFanIn` linear-scan merge | `internal/flow/pipe/fanout.go` | Not used by the data layer — per-stream ring capacity bounds skew; deleted with `SynchronizerV2` |
 | `Ticker` gate on the synchronizer output | `internal/engine/ticker.go` | Engine-side pacer ([[pipeline-runtime]]) |
 | Per-candle `map[string]any` snapshot | `internal/protocol/snapshot.go` | `FrameBuffer` feature entries |
 | Independent subscriptions per timeframe | `config.json` | Direct subscriptions at the grid timeframe or a multiple; derivations declared inside the direct subscription |
@@ -98,7 +100,7 @@ construction, one provider stream.
 - **Alignment is per stream, readiness is per frame.** Placing a datapoint needs only its own
   stream; deciding when a frame goes out, and whether it is complete, needs every stream due at the
   column.
-- **The data layer does not use `SynchronizerV2`** and never imports `align`. Carried over as ideas,
+- **The data layer did not reuse `SynchronizerV2`**, deleted with the v1 path. Carried over as ideas,
   not code: ceilDiv placement (`proto.Streams.Column`), readiness against the streams due at a column, and
   the apply → evaluate → emit loop, rewritten as align → evaluate → release.
 - **Stage convention:** a stage is a `pipe.Stage[In, Out]` — it starts its own goroutine, owns its
@@ -408,7 +410,8 @@ Superseded by § Subscriptions and the grid above; kept for context.
 
 ## Solution
 
-Detail below the decisions; built per `docs/plans/data-layer-v2` as far as WIP lists.
+Detail below the decisions; built per `docs/plans/data-layer-v2` as far as WIP lists. The v1 path it
+replaced was deleted, and `data_logger_v2` renamed `data_logger`, by `docs/plans/v1-retirement.md`.
 
 ### Pipeline
 
@@ -653,6 +656,9 @@ func Records[T any](v frame.View[proto.Candle], s Section[T]) []T
 
 ## WIP
 
+Entries name components as they were then: `docs/plans/v1-retirement.md` renamed `data_logger_v2`
+and `ExporterV2` (Solution).
+
 - Plan: `docs/plans/data-layer-v2/main.md`. Stage 1 (subscription model, stream table)
   implemented — `docs/plans/data-layer-v2/stage-1-streams.md`.
 - Stage 2 (`FrameBuffer` core) implemented — `docs/plans/data-layer-v2/stage-2-framebuffer.md`.
@@ -689,10 +695,12 @@ func Records[T any](v frame.View[proto.Candle], s Section[T]) []T
 - `data_logger_v2` exports a row per stream update through its own `ExporterV2`, filled from the
   feature layer's view; each row names its stream, so a rolling and a direct stream of one timeframe
   are told apart — `docs/plans/features-layer-v2/stage-11-pair-export.md`.
+- The v1 path deleted: `SynchronizerV2`, `Ticker`, `FanOut`, `OrderedFanIn`, `SyncEventV2` and the v1
+  engines. `data_logger` runs the module, from `configs/data_logger.json`; its `pacer` block selects a
+  `timing.Pacer`, `unpaced` or `fixed` — `docs/plans/v1-retirement.md`.
 
 ## Resources
 
-- `internal/flow/align/synchronizer_v2.go`, `internal/flow/pipe/fanout.go`,
-  `internal/domains/features/feature.go`, `internal/protocol/provider.go`,
-  `internal/protocol/snapshot.go`, `internal/engine/ticker.go`, `cmd/wire.go`
+- `internal/engine/data/`, `internal/protocol/provider.go`, `internal/flow/timing/pacer.go`,
+  `internal/engine/pacer.go`, `cmd/wire.go`
 - Related: [[data-layer]], [[pipeline-runtime]], [[multi-subscription]], [[features]], [[config]]

@@ -16,9 +16,9 @@ type returns struct {
 	Log    float64 `json:"log"`
 }
 
-func newJSONLV2(t *testing.T, dir string) proto.ExporterV2 {
+func newJSONL(t *testing.T, dir string) proto.Exporter {
 	t.Helper()
-	e, err := reg.ExportersV2.Create(JSONLExporterID,
+	e, err := reg.Exporters.Create(JSONLExporterID,
 		map[string]any{"type": JSONLExporterID, "output_dir": dir, "_engine": "eng"})
 	if err != nil {
 		t.Fatal(err)
@@ -27,13 +27,13 @@ func newJSONLV2(t *testing.T, dir string) proto.ExporterV2 {
 }
 
 /*
-TestJSONLExporterV2 covers the row record: one line per row, its sections in order, a struct value
+TestJSONLExporter covers the row record: one line per row, its sections in order, a struct value
 and a pair feature's object keyed by the other stream, features {} when nil, nothing kept from the
 row's maps after Export, and one file named after the engine and the first and last close.
 */
-func TestJSONLExporterV2(t *testing.T) {
+func TestJSONLExporter(t *testing.T) {
 	dir := t.TempDir()
-	e := newJSONLV2(t, dir)
+	e := newJSONL(t, dir)
 	if err := e.Export(proto.Row{}); err == nil {
 		t.Error("Export before Init: no error")
 	}

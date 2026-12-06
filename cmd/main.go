@@ -16,16 +16,14 @@ import (
 	_ "whatever/internal/domains/execution"
 	_ "whatever/internal/domains/exporter"
 	_ "whatever/internal/domains/features"
-	_ "whatever/internal/domains/featuresv2"
 	_ "whatever/internal/domains/market"
 	_ "whatever/internal/domains/provider"
 	_ "whatever/internal/domains/risk"
-	_ "whatever/internal/domains/strategy"
 	_ "whatever/internal/domains/universe"
 	_ "whatever/internal/engine"
 )
 
-const defaultConfigPath = "configs/data_logger_v2.json"
+const defaultConfigPath = "configs/data_logger.json"
 
 func main() {
 	log := logger.NewLogger(logger.DefaultLoggerConfig())

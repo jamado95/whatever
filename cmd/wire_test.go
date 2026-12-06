@@ -22,10 +22,11 @@ func (stubProvider) Start() error                                     { return n
 func (stubProvider) Close()                                           {}
 
 func stubComponents() *components {
+	subs := []proto.Subscription{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"}}
 	return &components{
-		subscriptions: []proto.Subscription{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"}},
+		subscriptions: subs,
+		streams:       proto.NewStreams(subs),
 		providers:     map[string]proto.DataProvider{"p": stubProvider{}},
-		strategies:    map[string]proto.Strategy{},
 	}
 }
 
@@ -90,7 +91,7 @@ func TestWireSplitsEngineErrors(t *testing.T) {
 }
 
 // TestWireInjectsSpecs covers the feature engine's inputs: the components' specs reach the engine's
-// options as _featuresv2, and their universes as _universes.
+// options as _features, and their universes as _universes.
 func TestWireInjectsSpecs(t *testing.T) {
 	var opts map[string]any
 	reg.Engines.Register("recording_test", func(o map[string]any) (reg.Runnable, error) {
@@ -99,7 +100,7 @@ func TestWireInjectsSpecs(t *testing.T) {
 	})
 
 	c := stubComponents()
-	c.featuresV2 = []feature.Spec{{Type: "rsi", Universe: "btc", Feature: feature.Feature{ID: "rsi_14"}}}
+	c.features = []feature.Spec{{Type: "rsi", Universe: "btc", Feature: feature.Feature{ID: "rsi_14"}}}
 	c.universes = map[string]proto.Universe{"btc": {Streams: c.streams, Index: []int{0}}}
 	cfg := wireConfig()
 	cfg.Engine.Type = "recording_test"
@@ -107,55 +108,36 @@ func TestWireInjectsSpecs(t *testing.T) {
 	if _, errs := wire(cfg, c, testLogger()); len(errs) != 0 {
 		t.Fatalf("wire errors: %v", errs)
 	}
-	if !reflect.DeepEqual(opts["_featuresv2"], c.featuresV2) {
-		t.Errorf("_featuresv2 = %v, want %v", opts["_featuresv2"], c.featuresV2)
+	if !reflect.DeepEqual(opts["_features"], c.features) {
+		t.Errorf("_features = %v, want %v", opts["_features"], c.features)
 	}
 	if !reflect.DeepEqual(opts["_universes"], c.universes) {
 		t.Errorf("_universes = %v, want %v", opts["_universes"], c.universes)
 	}
 }
 
-// TestWireInjectsExporters covers both exporters reaching the engine's options: _exporter and
-// _exporterv2.
-func TestWireInjectsExporters(t *testing.T) {
+// TestWireInjectsExporter covers the exporter reaching the engine's options as _exporter.
+func TestWireInjectsExporter(t *testing.T) {
 	var opts map[string]any
 	reg.Engines.Register("recording_exporters_test", func(o map[string]any) (reg.Runnable, error) {
 		opts = o
 		return nil, nil
 	})
 
-	exp := map[string]any{"type": "jsonl", "output_dir": "out"}
-	v1, err := reg.Exporters.Create("jsonl", exp)
-	if err != nil {
-		t.Fatal(err)
-	}
-	v2, err := reg.ExportersV2.Create("jsonl", exp)
+	exp, err := reg.Exporters.Create("jsonl", map[string]any{"type": "jsonl", "output_dir": "out"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := stubComponents()
-	c.exporter, c.exporterV2 = v1, v2
+	c.exporter = exp
 	cfg := wireConfig()
 	cfg.Engine.Type = "recording_exporters_test"
 
 	if _, errs := wire(cfg, c, testLogger()); len(errs) != 0 {
 		t.Fatalf("wire errors: %v", errs)
 	}
-	if opts["_exporter"] != v1 || opts["_exporterv2"] != v2 {
-		t.Errorf("_exporter = %v, _exporterv2 = %v; want %v, %v", opts["_exporter"], opts["_exporterv2"], v1, v2)
-	}
-}
-
-func TestWireMissingEngineStrategy(t *testing.T) {
-	cfg := wireConfig()
-	cfg.Engine.Strategies = []string{"ghost"}
-
-	eng, errs := wire(cfg, stubComponents(), testLogger())
-	if !hasError(errs, `engine references strategy "ghost"`) {
-		t.Fatalf("expected a missing-strategy error, got: %v", errs)
-	}
-	if eng != nil {
-		t.Fatal("expected no engine")
+	if opts["_exporter"] != exp {
+		t.Errorf("_exporter = %v, want %v", opts["_exporter"], exp)
 	}
 }
 
@@ -164,10 +146,7 @@ func TestWireMissingEngineStrategy(t *testing.T) {
 func TestWireWithoutSubscriptions(t *testing.T) {
 	c := stubComponents()
 	c.subscriptions = nil
-	cfg := wireConfig()
-	cfg.Strategies = []config.ComponentConfig{{Type: "s", Subscriptions: []string{"BTCUSDT:1h:p"}}}
-
-	eng, errs := wire(cfg, c, testLogger())
+	eng, errs := wire(wireConfig(), c, testLogger())
 	if len(errs) != 0 {
 		t.Errorf("errors %v, want none", errs)
 	}

@@ -14,9 +14,8 @@ import (
 
 func TestInstantiateAccumulatesErrors(t *testing.T) {
 	cfg := &config.Config{
-		Providers:  []config.ComponentConfig{{Type: "ghost_provider", Name: "p"}},
-		Strategies: []config.ComponentConfig{{Type: "ghost_strategy"}},
-		Features:   []config.FeatureConfig{{Type: "ghost_feature"}},
+		Providers: []config.ComponentConfig{{Type: "ghost_provider", Name: "p"}},
+		Features:  []config.FeatureConfig{{Type: "ghost_feature"}},
 	}
 	c, errs := instantiate(cfg, testLogger())
 	if c == nil {
@@ -24,7 +23,6 @@ func TestInstantiateAccumulatesErrors(t *testing.T) {
 	}
 	for _, want := range []string{
 		`provider "ghost_provider" not registered`,
-		`strategy "ghost_strategy" not registered`,
 		`feature "ghost_feature" not registered`,
 	} {
 		if !hasError(errs, want) {
@@ -35,15 +33,14 @@ func TestInstantiateAccumulatesErrors(t *testing.T) {
 
 func TestInstantiateSkipsDisabled(t *testing.T) {
 	cfg := &config.Config{
-		Providers:  []config.ComponentConfig{{Type: "ghost_provider", Name: "p", Disabled: true}},
-		Strategies: []config.ComponentConfig{{Type: "ghost_strategy", Disabled: true}},
-		Features:   []config.FeatureConfig{{Type: "ghost_feature", Disabled: true}},
+		Providers: []config.ComponentConfig{{Type: "ghost_provider", Name: "p", Disabled: true}},
+		Features:  []config.FeatureConfig{{Type: "ghost_feature", Disabled: true}},
 	}
 	c, errs := instantiate(cfg, testLogger())
 	if len(errs) != 0 {
 		t.Fatalf("expected disabled components to be skipped, got: %v", errs)
 	}
-	if len(c.providers)+len(c.strategies)+len(c.features) != 0 {
+	if len(c.providers)+len(c.features) != 0 {
 		t.Fatal("expected no instantiated components")
 	}
 }
@@ -56,7 +53,7 @@ func TestInstantiateExporterFailure(t *testing.T) {
 	if !hasError(errs, `exporter "ghost_exporter" not registered`) {
 		t.Fatalf("expected an exporter error, got: %v", errs)
 	}
-	if c.exporter != nil || c.exporterV2 != nil {
+	if c.exporter != nil {
 		t.Fatal("expected no exporter")
 	}
 
@@ -73,9 +70,8 @@ func TestInstantiateExporterFailure(t *testing.T) {
 	}
 }
 
-// TestInstantiateExporters covers a type in both registries: built from each, data_logger's and
-// data_logger_v2's, and neither when disabled.
-func TestInstantiateExporters(t *testing.T) {
+// TestInstantiateExporter covers the exporter: built from reg.Exporters, and not when disabled.
+func TestInstantiateExporter(t *testing.T) {
 	cfg := &config.Config{
 		Engine: config.EngineConfig{Exporter: map[string]any{"type": "jsonl", "output_dir": "out"}},
 	}
@@ -83,8 +79,8 @@ func TestInstantiateExporters(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)
 	}
-	if c.exporter == nil || c.exporterV2 == nil {
-		t.Errorf("exporter %v, v2 %v: want both", c.exporter, c.exporterV2)
+	if c.exporter == nil {
+		t.Error("no exporter, want one")
 	}
 
 	cfg.Engine.Exporter["disabled"] = true
@@ -92,26 +88,19 @@ func TestInstantiateExporters(t *testing.T) {
 	if len(errs) != 0 {
 		t.Fatalf("errors: %v", errs)
 	}
-	if c.exporter != nil || c.exporterV2 != nil {
-		t.Errorf("disabled: exporter %v, v2 %v, want neither", c.exporter, c.exporterV2)
+	if c.exporter != nil {
+		t.Errorf("disabled: exporter %v, want none", c.exporter)
 	}
 }
 
 /*
 TestInstantiateSpecs covers the feature engine's variants: one spec per enabled variant with its type
-and universe, none for a disabled entry, none on a universe that failed to resolve; a type missing from
-reg.FeatureTypes and a variant failing Validate are reported. A type only in reg.FeatureTypes gets its
-spec, and no original nor error; a type in neither registry is reported once.
+and universe, none for a disabled entry, none on a universe that failed to resolve; an unregistered
+type and a variant failing Validate are reported, once each.
 */
 func TestInstantiateSpecs(t *testing.T) {
-	reg.Features.Register("v1_only_test", func(opts map[string]any) (proto.Feature, error) {
-		return reg.Features.Create("sma", opts)
-	})
-	reg.FeatureTypes.Register("dash_test", func(map[string]any) (feature.Feature, error) {
+	reg.Features.Register("dash_test", func(map[string]any) (feature.Feature, error) {
 		return feature.Feature{ID: "dash-1"}, nil
-	})
-	reg.FeatureTypes.Register("v2_only_test", func(map[string]any) (feature.Feature, error) {
-		return feature.Feature{ID: "v2_only"}, nil
 	})
 
 	cfg := &config.Config{
@@ -125,19 +114,17 @@ func TestInstantiateSpecs(t *testing.T) {
 			{Type: "engulfing_candle"},
 			{Type: "ema", Disabled: true, Variants: []map[string]any{{"period": 20}}},
 			{Type: "vwap", Universe: "typo", Variants: []map[string]any{{"period": 20}}},
-			{Type: "v1_only_test", Variants: []map[string]any{{"period": 3}}},
 			{Type: "dash_test"},
-			{Type: "v2_only_test"},
 			{Type: "ghost"},
 		},
 	}
 	c, errs := instantiate(cfg, testLogger())
 
-	got := make([]string, len(c.featuresV2))
-	for i, s := range c.featuresV2 {
+	got := make([]string, len(c.features))
+	for i, s := range c.features {
 		got[i] = s.Type + " " + s.Feature.ID + " " + s.Universe
 	}
-	want := []string{"rsi rsi_14 btc", "rsi rsi_21 btc", "engulfing_candle engulfing_candle ", "v2_only_test v2_only "}
+	want := []string{"rsi rsi_14 btc", "rsi rsi_21 btc", "engulfing_candle engulfing_candle "}
 	if !slices.Equal(got, want) {
 		t.Errorf("specs %q, want %q", got, want)
 	}
@@ -145,19 +132,9 @@ func TestInstantiateSpecs(t *testing.T) {
 		t.Error("a universe that failed to resolve is in the map")
 	}
 
-	originals := make([]string, len(c.features))
-	for i, f := range c.features {
-		originals[i] = f.ID().Name
-	}
-	if want := []string{"rsi_14", "rsi_21", "engulfing_candle", "vwap_20", "sma_3"}; !slices.Equal(originals, want) {
-		t.Errorf("originals %q, want %q", originals, want)
-	}
-
 	for want, n := range map[string]int{
-		`feature "v1_only_test" not registered`:                            1,
 		`feature "ghost" not registered`:                                   1,
 		`feature "dash_test" variant 0: feature: ID "dash-1" contains '-'`: 1,
-		`v2_only_test`: 0,
 	} {
 		if got := countErrors(errs, want); got != n {
 			t.Errorf("%d errors with %q, want %d; got: %v", got, want, n, errs)
@@ -184,7 +161,7 @@ naming the first such pair, and builds on one that does not.
 */
 func TestInstantiateUniverseDep(t *testing.T) {
 	given := make(map[string]any) // by variant tag: its _universe, nil when it had none
-	reg.FeatureTypes.Register("universe_dep_test", func(opts map[string]any) (feature.Feature, error) {
+	reg.Features.Register("universe_dep_test", func(opts map[string]any) (feature.Feature, error) {
 		tag, _ := opts["tag"].(string)
 		given[tag] = opts["_universe"]
 		return feature.Feature{ID: "universe_dep_" + tag}, nil
@@ -234,7 +211,7 @@ func TestInstantiateUniverseDep(t *testing.T) {
 		t.Errorf("%d errors with %q, want 1 beside typo's; got: %v", n, want, errs)
 	}
 	var specs []string
-	for _, s := range c.featuresV2 {
+	for _, s := range c.features {
 		specs = append(specs, s.Feature.ID+" "+s.Universe)
 	}
 	if want := []string{"universe_dep_all all", "universe_dep_none ", "corr_20 hourly"}; !slices.Equal(specs, want) {

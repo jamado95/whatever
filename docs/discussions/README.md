@@ -10,15 +10,15 @@ Opened 2026-07-26 from a full review of the codebase at commit `fbee380`.
 |---|---|---|
 | [config.md](config.md) | Config parsing / validation | Implemented — strict decoding, validating enums, `--validate-only`; subscriptions built in `Load`, universes as components (`docs/plans/config-instances.md`) |
 | [data-layer.md](data-layer.md) | Data layer / providers | Working (CSV); historical provider untested against a bounded range; no live provider |
-| [data-layer-v2.md](data-layer-v2.md) | Data layer V2 — `internal/engine/data` module | **Iteration 1 implemented** — `docs/plans/data-layer-v2`; stages 1–6 (subscription model, stream table, `FrameBuffer` core, per-stream lanes, align and readiness, module API and rolling aggregation, the pipeline, the `data_logger_v2` engine) implemented; iteration 2 (live) next |
-| [features.md](features.md) | Features | Working; 5 registered features, run by the feature engine in `data_logger_v2` (`docs/plans/features-layer-v2`, iteration 1 complete); not reachable by strategies |
-| [strategy-layer.md](strategy-layer.md) | Strategy layer | Nothing compiles into the default build |
+| [data-layer-v2.md](data-layer-v2.md) | Data layer V2 — `internal/engine/data` module | **Iteration 1 implemented** — `docs/plans/data-layer-v2`; stages 1–6 (subscription model, stream table, `FrameBuffer` core, per-stream lanes, align and readiness, module API and rolling aggregation, the pipeline, the `data_logger_v2` engine, now `data_logger`) implemented; the v1 path deleted (`docs/plans/v1-retirement.md`); iteration 2 (live) next |
+| [features.md](features.md) | Features | Working; 8 feature types in `internal/domains/features`, each with a value test, run by the feature engine in `data_logger` (`docs/plans/features-layer-v2`, iterations 1 and 3 complete); the originals deleted (`docs/plans/v1-retirement.md`); not reachable by strategies |
+| [strategy-layer.md](strategy-layer.md) | Strategy layer | No contract — deleted with the v1 path (`docs/plans/v1-retirement.md`); the input contract reopens on `FeaturesView` |
 | [execution-layer.md](execution-layer.md) | Execution layer | Empty stubs only |
 | [monitor-layer.md](monitor-layer.md) | Monitor layer | Interface sketch only, marked `REVIEW` |
 | [risk-management.md](risk-management.md) | Risk management | Stub file only |
-| [engine.md](engine.md) | Engine | `data_logger` and `data_logger_v2` work; `signal_logger` blocked; `full` uninstantiable; `backtesting` unstarted |
-| [multi-subscription.md](multi-subscription.md) | Cross-cutting — multi-stream flows | **Under active research** — nothing implemented, no plan |
-| [pipeline-runtime.md](pipeline-runtime.md) | Cross-cutting — runtime model, alignment point, clock | **Direction set** — frame-based data layer; partly implemented through data-layer-v2 (replay data layer, engine-side pacer, `data_logger_v2`) |
+| [engine.md](engine.md) | Engine | `data_logger`, the one engine, works; the v1 engines deleted (`docs/plans/v1-retirement.md`); `backtesting` unstarted |
+| [multi-subscription.md](multi-subscription.md) | Cross-cutting — multi-stream flows | **Superseded** — config scope implemented; Synchronizer V2 and its seam built, then replaced by the data layer and deleted (`docs/plans/v1-retirement.md`) |
+| [pipeline-runtime.md](pipeline-runtime.md) | Cross-cutting — runtime model, alignment point, clock | **Direction set** — frame-based data layer; partly implemented through data-layer-v2 (replay data layer, engine-side pacer, `data_logger`) |
 | [protocol.md](protocol.md) | Cross-cutting — what protocol holds, import direction | **Implemented** — universes, the feature handoff and subscription invariants in protocol; `docs/plans/protocol-types.md`; value-type constructors, universes as components, `docs/plans/config-instances.md` |
 
 ## Cross-cutting themes
@@ -30,17 +30,17 @@ per-layer:
    assertions mean typos and type mismatches produce zero values instead of errors.~~ **Resolved**
    as a theme — see [[config]]. Components declare config structs decoded strictly; unknown keys,
    wrong types and invalid enum values are startup errors. The `binance_historical` time window
-   ([[data-layer]]) and the ticker fallback ([[engine]]) are closed. One instance remains outside
-   the config layer: `buy_the_dip` ignores its options entirely ([[strategy-layer]] defect 4),
-   deferred because wiring it changes strategy behaviour.
-2. **Determinism vs. liveness.** `FanOut` drops data under load and features approximate their
-   recursive definitions. Both are defensible for live trading and both undermine the reproducibility
+   ([[data-layer]]) and the ticker fallback ([[engine]]) are closed. The one instance left outside
+   the config layer, `buy_the_dip` ignoring its options, was deleted with the strategy contract.
+2. **Determinism vs. liveness.** `FanOut` dropped data under load — deleted with the v1 engines, the
+   policy returns with a fan-out to strategies — and features approximate their recursive
+   definitions. Both are defensible for live trading and both undermine the reproducibility
    the backtesting methodology requires. Multi-stream synchronisation is the same axis — a shared
    logical clock versus free flow from providers. See [[engine]], [[features]],
    [[multi-subscription]] and [[pipeline-runtime]].
-3. **The feature → strategy gap.** Features exist and work; strategies cannot receive them. This one
-   interface change unblocks the strategy layer, the `signal_logger` engine, and everything
-   downstream. See [[strategy-layer]].
+3. **The feature → strategy gap.** Features exist and work; no strategy contract exists to receive
+   them. A contract on `FeaturesView` unblocks the strategy layer and everything downstream. See
+   [[strategy-layer]].
 
 ## Not yet opened
 

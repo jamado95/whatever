@@ -2,7 +2,9 @@ package features
 
 import (
 	"fmt"
+	"io"
 
+	"whatever/internal/logger"
 	proto "whatever/internal/protocol"
 	"whatever/internal/protocol/feature"
 	"whatever/internal/protocol/frame"
@@ -237,13 +239,26 @@ func init() {
 		"loop_a": follow("loop_a", "loop_b"), "loop_b": follow("loop_b", "loop_a"),
 		"loop_self": follow("loop_self", "loop_self"),
 	} {
-		reg.FeatureTypes.Register(typ, func(map[string]any) (feature.Feature, error) { return f, nil })
+		reg.Features.Register(typ, func(map[string]any) (feature.Feature, error) { return f, nil })
 	}
 }
 
 // spec is f as a variant of typ on universe u, "" for none.
 func spec(typ, u string, f feature.Feature) feature.Spec {
 	return feature.Spec{Type: typ, Universe: u, Feature: f}
+}
+
+// variant is a feature type's options.
+type variant struct {
+	typ  string
+	opts map[string]any
+}
+
+func period(p int) map[string]any { return map[string]any{"period": p} }
+
+// quietLog is a logger that discards its output.
+func quietLog() *logger.Logger {
+	return logger.NewLogger(logger.LoggerConfig{Level: "debug", Output: io.Discard})
 }
 
 // label has a value type the engine does not support.

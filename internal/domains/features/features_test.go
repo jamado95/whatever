@@ -1,8 +1,7 @@
-package featv2
+package features
 
 import (
 	"fmt"
-	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -15,7 +14,7 @@ import (
 
 func create(t *testing.T, typ string, opts map[string]any) feature.Feature {
 	t.Helper()
-	f, err := reg.FeatureTypes.Create(typ, opts)
+	f, err := reg.Features.Create(typ, opts)
 	if err != nil {
 		t.Fatalf("create %s %v: %v", typ, opts, err)
 	}
@@ -102,7 +101,7 @@ func TestConfigErrors(t *testing.T) {
 		row{CorrID, map[string]any{"period": 1}},
 	)
 	for _, r := range rows {
-		if f, err := reg.FeatureTypes.Create(r.typ, r.opts); err == nil {
+		if f, err := reg.Features.Create(r.typ, r.opts); err == nil {
 			t.Errorf("%s %v: built %s, want an error", r.typ, r.opts, f.ID)
 		}
 	}
@@ -157,14 +156,13 @@ func TestNodeAllocations(t *testing.T) {
 	}
 }
 
-// bindOver binds f on one stream whose candles close at closes, newest first, every one Fresh.
-func bindOver[T any](t *testing.T, f feature.Feature, closes []float64) func() (T, bool) {
+// bindOver binds f on one stream whose candles are candles, newest first, every one Fresh.
+func bindOver[T any](t *testing.T, f feature.Feature, candles []proto.Candle) func() (T, bool) {
 	t.Helper()
-	n := int64(len(closes))
+	n := int64(len(candles))
 	buf := frame.NewBuffer[proto.Candle]([]frame.Shape{{Slots: n, Period: 1, Window: 1, Bars: n}})
 	for col := range n {
-		c := closes[n-1-col]
-		buf.Ring(0).Put(col, proto.Candle{Open: c, High: c, Low: c, Close: c}, frame.Fresh)
+		buf.Ring(0).Put(col, candles[n-1-col], frame.Fresh)
 	}
 	cv := frame.NewView(n-1, 300_000, frame.Current, true, buf)
 	copied, _ := cv.Data(0, int(n), nil)
@@ -178,146 +176,13 @@ func bindOver[T any](t *testing.T, f feature.Feature, closes []float64) func() (
 	return node
 }
 
-// TestReturns covers returns' maths: the newest close against the close period bars before it, and
-// no value without period+1 closes or when either close is not positive.
-func TestReturns(t *testing.T) {
-	for _, tc := range []struct {
-		period int
-		closes []float64 // newest first
-		want   Returns
-		ok     bool
-	}{
-		{1, []float64{110, 100}, Returns{Simple: 0.1, Log: math.Log(1.1)}, true},
-		{1, []float64{90, 100, 50}, Returns{Simple: -0.1, Log: math.Log(0.9)}, true},
-		{3, []float64{90, 95, 105, 120, 130}, Returns{Simple: -0.25, Log: math.Log(0.75)}, true},
-		{3, []float64{90, 95, 105}, Returns{}, false},
-		{1, []float64{0, 100}, Returns{}, false},
-		{1, []float64{110, -100}, Returns{}, false},
-	} {
-		f := create(t, ReturnsID, map[string]any{"period": tc.period})
-		got, ok := bindOver[Returns](t, f, tc.closes)()
-		if ok != tc.ok || math.Abs(got.Simple-tc.want.Simple) > 1e-12 || math.Abs(got.Log-tc.want.Log) > 1e-12 {
-			t.Errorf("%s over %v = %+v %v, want %+v %v", f.ID, tc.closes, got, ok, tc.want, tc.ok)
-		}
+// closes builds candles closing at cs, newest first, each flat at its close.
+func closes(cs ...float64) []proto.Candle {
+	out := make([]proto.Candle, len(cs))
+	for i, c := range cs {
+		out[i] = proto.Candle{Open: c, High: c, Low: c, Close: c}
 	}
-}
-
-// bindOverRSI binds f on one stream whose rsi results are vals, newest first; a NaN is a Gap slot.
-func bindOverRSI(t *testing.T, f feature.Feature, vals []float64) func() (float64, bool) {
-	t.Helper()
-	n := int64(len(vals))
-	buf := frame.NewBuffer[float64]([]frame.Shape{{Slots: n, Period: 1, Window: 1, Bars: n}})
-	for col := range n {
-		if v := vals[n-1-col]; math.IsNaN(v) {
-			buf.Ring(0).Put(col, 0, frame.Gap)
-		} else {
-			buf.Ring(0).Put(col, v, frame.Fresh)
-		}
-	}
-	rv := frame.NewView(n-1, 300_000, frame.Current, true, buf)
-
-	b := feature.NewBinder([2]int{0, -1}, nil, nil, map[string]any{RSIID: &feature.Cell[float64]{View: &rv}})
-	node := f.Bind.(feature.Bind[float64])(b)
-	if err := b.Err(); err != nil {
-		t.Fatalf("%s: Bind: %v", f.ID, err)
-	}
-	return node
-}
-
-// TestZScore covers zscore's maths over its rsi results: the population z-score of the newest among the
-// last period Fresh ones, Gap slots skipped; no value with fewer results or when they are all equal; no
-// allocation per call.
-func TestZScore(t *testing.T) {
-	nan := math.NaN()
-	z := 1 / math.Sqrt(2.0/3) // 3 among {3, 2, 1}
-	for _, tc := range []struct {
-		vals []float64 // newest first
-		want float64
-		ok   bool
-	}{
-		{[]float64{3, 2, 1}, z, true},
-		{[]float64{1, 2, 3}, -z, true},
-		{[]float64{3, 2, 1, 40}, z, true},
-		{[]float64{3, nan, 2, 1}, z, true},
-		{[]float64{3, 2}, 0, false},
-		{[]float64{3, nan, 2}, 0, false},
-		{[]float64{5, 5, 5}, 0, false},
-		{[]float64{33.333333, 33.333333, 33.333333}, 0, false},
-	} {
-		f := create(t, ZScoreID, map[string]any{"period": 3})
-		node := bindOverRSI(t, f, tc.vals)
-		if got, ok := node(); ok != tc.ok || math.Abs(got-tc.want) > 1e-12 {
-			t.Errorf("%s over %v = %v %v, want %v %v", f.ID, tc.vals, got, ok, tc.want, tc.ok)
-		}
-		if allocs := testing.AllocsPerRun(100, func() { node() }); allocs != 0 {
-			t.Errorf("%s over %v: %v allocations per call, want 0", f.ID, tc.vals, allocs)
-		}
-	}
-}
-
-/*
-bindOverReturns binds pair feature f on two streams whose returns results have the Log values xs and
-ys, newest first, both newest at the frame; a NaN is a Gap slot.
-*/
-func bindOverReturns(t *testing.T, f feature.Feature, xs, ys []float64) func() (float64, bool) {
-	t.Helper()
-	n := int64(max(len(xs), len(ys)))
-	sh := frame.Shape{Slots: n, Period: 1, Window: 1, Bars: n}
-	buf := frame.NewBuffer[Returns]([]frame.Shape{sh, sh})
-	for i, vals := range [][]float64{xs, ys} {
-		for k, v := range vals {
-			col := n - 1 - int64(k)
-			if math.IsNaN(v) {
-				buf.Ring(i).Put(col, Returns{}, frame.Gap)
-			} else {
-				buf.Ring(i).Put(col, Returns{Log: v}, frame.Fresh)
-			}
-		}
-	}
-	rv := frame.NewView(n-1, 300_000, frame.Current, true, buf)
-
-	b := feature.NewBinder([2]int{0, 1}, nil, nil, map[string]any{ReturnsID: &feature.Cell[Returns]{View: &rv}})
-	node := f.Bind.(feature.Bind[float64])(b)
-	if err := b.Err(); err != nil {
-		t.Fatalf("%s: Bind: %v", f.ID, err)
-	}
-	return node
-}
-
-/*
-TestCorr covers corr's maths over its ends' returns: the Pearson correlation of their last period Log
-returns; no value while a gap on either end is among its last period bars, with fewer results on
-either end, or when either end's are all equal; no allocation per call.
-*/
-func TestCorr(t *testing.T) {
-	nan := math.NaN()
-	for _, tc := range []struct {
-		xs, ys []float64 // newest first
-		want   float64
-		ok     bool
-	}{
-		{[]float64{3, 2, 1}, []float64{6, 4, 2}, 1, true},
-		{[]float64{3, 2, 1}, []float64{1, 2, 3}, -1, true},
-		{[]float64{1, 2, 4}, []float64{1, 3, 2}, math.Sqrt(3.0 / 28), true},
-		{[]float64{3, 2, 1, 40}, []float64{6, 4, 2, -7}, 1, true},
-		{[]float64{3, 2, 1, nan}, []float64{6, 4, 2, 0}, 1, true},
-		{[]float64{3, nan, 2, 1}, []float64{6, 4, 2, 0}, 0, false},
-		{[]float64{3, 2, 1, 0}, []float64{6, 4, nan, 2}, 0, false},
-		{[]float64{nan, 3, 2, 1}, []float64{6, 4, 2, 0}, 0, false},
-		{[]float64{3, 2}, []float64{6, 4, 2}, 0, false},
-		{[]float64{3, 2, 1}, []float64{6, 4}, 0, false},
-		{[]float64{5, 5, 5}, []float64{1, 2, 3}, 0, false},
-		{[]float64{1, 2, 3}, []float64{0.1, 0.1, 0.1}, 0, false},
-	} {
-		f := create(t, CorrID, map[string]any{"period": 3})
-		node := bindOverReturns(t, f, tc.xs, tc.ys)
-		if got, ok := node(); ok != tc.ok || math.Abs(got-tc.want) > 1e-12 {
-			t.Errorf("%s over %v, %v = %v %v, want %v %v", f.ID, tc.xs, tc.ys, got, ok, tc.want, tc.ok)
-		}
-		if allocs := testing.AllocsPerRun(100, func() { node() }); allocs != 0 {
-			t.Errorf("%s over %v, %v: %v allocations per call, want 0", f.ID, tc.xs, tc.ys, allocs)
-		}
-	}
+	return out
 }
 
 /*

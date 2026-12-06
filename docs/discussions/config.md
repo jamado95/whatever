@@ -2,8 +2,8 @@
 
 ## Topic
 
-`config.json` is the single input that determines what the program runs: which providers, features
-and strategies are constructed, which engine wires them together, and how each is parameterised.
+`config.json` is the single input that determines what the program runs: which providers, universes
+and features are constructed, which engine wires them together, and how each is parameterised.
 Every component receives its slice of that file as `map[string]any` through the registry factory
 signature.
 
@@ -53,12 +53,12 @@ shape the code does not consume nor miss a key it does.
 
 Requiredness does not fall out of decoding. An absent field keeps whatever the defaults literal
 held, so "user omitted it" and "zero value" are indistinguishable. It must be stated explicitly,
-either as a pointer field (nil means absent — used for the ticker block, where a missing block and
+either as a pointer field (nil means absent — used for the pacer block, where a missing block and
 an incomplete one mean different things) or in `Validate()`.
 
 ### Two readers of the engine block
 
-`main.go` resolves `provider`, `strategies` and `exporter` into instances; the engine factory reads
+The composition root resolves `exporter` into an instance; the engine factory reads
 its own tuning. Nesting the latter under `options` keeps the two key sets disjoint so each is
 validated strictly by exactly one reader. This mirrors the feature block, where `type`/`disabled`/
 `variants` belong to `config` and the variant maps belong to the factory.
@@ -84,7 +84,7 @@ the same way in stages: the first check stage with errors stops it ([[features]]
 - **Unknown config keys are a hard startup error**, not a warning. Silent failure was the defect
   class this layer exists to close.
 - **Config enums accept only known values**, via validating `UnmarshalJSON` (`proto.Timeframe`,
-  `TickerType`). Enum types are strings, not iota — an integer zero value is a legal selection, so
+  `PacerType`). Enum types are strings, not iota — an integer zero value is a legal selection, so
   "absent" and "explicitly chosen" become indistinguishable.
 - **Schemas live with their component, not in a central table.** Preserves locality and avoids a
   table that can drift out of agreement with the factory. Rules out validating a component's options
@@ -94,8 +94,7 @@ the same way in stages: the first check stage with errors stops it ([[features]]
 - **Channel capacity is not config.** Capacity belongs to whoever owns the channel, so each owner
   carries its own default rather than exposing `bufferSize`.
 - **Feature IDs encode every identity-bearing field**, defaults included (`ema_20_s2`), built from
-  the config struct ([[features]]). The original features omit defaults (`ema_20`) until they
-  retire. A duplicate ID is therefore an error, not a deduplication.
+  the config struct ([[features]]). A duplicate ID is therefore an error, not a deduplication.
 - **A feature type may appear in several entries**, each with its own universe ([[features]]
   § Universes); an ID configured twice, in one entry or across entries, is still an error.
 - **Disabled blocks are not validated**, keeping them usable as scratch space.
@@ -103,7 +102,7 @@ the same way in stages: the first check stage with errors stops it ([[features]]
   [`docs/plans/config-instances.md`](../plans/config-instances.md)). Every block decodes into a
   config type, and `cmd/instantiate` builds what reaches the code from it:
   - A value type by its protocol constructor: each `SubscriptionConfig` by `proto.NewSubscription`.
-  - A component by its registry factory, returning a protocol value: providers, strategies,
+  - A component by its registry factory, returning a protocol value: providers,
     features, the exporter, the engine, and now universes. A value with a `Validate` is validated
     on return (`feature.Feature`, `proto.Universe`).
   - The stream table from the built subscriptions: it is derived, not a block.
@@ -112,7 +111,7 @@ the same way in stages: the first check stage with errors stops it ([[features]]
   references between blocks by name. Identity derived from a built value is checked where it is
   built: a duplicate subscription in `addSubscriptions`, as a duplicate feature variant in `Expand`.
 - **A subscription failing to build holds back what is built over it**: the stream table, the
-  universes, the subscription and strategy reference checks, and the engine. They would only restate
+  universes, the subscription reference checks, and the engine. They would only restate
   its error as unmatched names. A subscription naming a missing provider is still built.
 - **Universes are components.** An entry is `name`, `type` and the type's options: `name` required,
   unique, referenced by features; `type` required, `rules` the one registered. Config checks names,
@@ -153,7 +152,7 @@ As implemented:
 | Building each subscription, duplicate subscriptions, `addSubscriptions` | `cmd/instantiate.go` |
 | Building each universe from `reg.Universes` over the stream table, `addUniverse`; `parts` | `cmd/instantiate.go`, `cmd/main.go` |
 | `Timeframe.UnmarshalJSON` | `internal/protocol/provider.go` |
-| `TickerType`, `TickerConfig`, `newTicker` | `internal/engine/ticker.go` |
+| `PacerType`, `PacerConfig`, `newPacer` | `internal/engine/pacer.go` |
 | Per-component config structs | beside each factory |
 | `--config`, `--validate-only`, error accumulation | `cmd/main.go` |
 
@@ -164,22 +163,19 @@ Resolved by this work: silent ticker fallback, triplicated engine parsers, untyp
 
 | Mode | Was | Now |
 |---|---|---|
-| A. Enum falls back | `tickerType, _ := ticker["type"].(string)`, else realtime — in all three engines | `UnmarshalJSON` rejects any unrecognised token; no realtime fallback path exists |
+| A. Enum falls back | `tickerType, _ := ticker["type"].(string)`, else realtime — in all three engines | `UnmarshalJSON` rejects any unrecognised token (`PacerType` since `docs/plans/v1-retirement.md`); no fallback path exists |
 | B. Discarded assertion → zero | `symbol, _ := sub["symbol"].(string)`; `file`; `output_dir` | Required fields error via `Validate()`; `Timeframe` validates its value set |
 | C. Assertion that can never succeed | `opts["startTime"].(int64)` against a `float64` — the window was *always* 0 | `encoding/json` widens into the declared `int64`; regression test in `binance_historical_test.go` |
-| D. Optional block skipped whole | misspelling `ticker` skipped every field inside it | `tickers` is an unknown key and errors |
+| D. Optional block skipped whole | misspelling `ticker` skipped every field inside it | A misspelt block (`pacers`) is an unknown key and errors |
 | E. Unknown key accepted | `ema.smoothing` did nothing; `bufferSize` was parsed and never read | Unknown keys error; `smoothing` is now a real field, `bufferSize` removed from config entirely |
 
 ## Open Questions
 
 - Generating a config reference from the component structs. Would need that same registry. Cheap
   once it exists; not worth it on its own.
-- Should `exporter` become a top-level component block referenced by name, like providers, features
-  and strategies? More consistent and would allow several exporters. Deferred as a separate format
+- Should `exporter` become a top-level component block referenced by name, like providers and
+  features? More consistent and would allow several exporters. Deferred as a separate format
   change.
-- Multi-subscription. Top-level singular `subscription` bakes in the one-provider-per-engine
-  assumption ([[engine]] defect 9). It makes the limit visible rather than burying it in the engine
-  block, but multi-symbol work will revisit this key.
 - `disabled` on a universe. Not reserved: a universe entry carrying it is rejected by the `rules`
   factory as an unknown option. Add it with the first use for a scratch universe.
 - Secrets. `config.json` is checked in, so credentials cannot live there — unresolved and needed
@@ -190,14 +186,12 @@ Resolved by this work: silent ticker fallback, triplicated engine parsers, untyp
 - Implemented and verified: all five failure modes fail at startup naming the path; `make run`
   behaviour unchanged (120 candles in 12s at the configured 100ms, export written); tests in
   `internal/config`, `internal/engine`, `internal/domains/provider`.
-- `buy_the_dip` still ignores its options entirely and its `config.json` keys match no struct field
-  ([[strategy-layer]] defect 4). Left out of this work by decision — wiring it changes strategy
-  behaviour, which belongs with that layer's own fixes. Its block is disabled, so it is not
-  validated today; enabling it will surface the mismatch.
-- `swing_highlow` was updated but sits behind a `//go:build wip` tag, so it is not in the default
-  build and its `Validate()` (even period) is unexercised.
+- `buy_the_dip`, which ignored its options, and `swing_highlow` were deleted with the strategy
+  contract and the original features; `strategies` blocks are unknown fields —
+  `docs/plans/v1-retirement.md`. The `ticker` block became `pacer` (`unpaced` or `fixed`), and
+  `ticker` is an unknown field.
 - **Universes implemented**, agreed in [[features]] —
-  `docs/plans/features-layer-v2/stage-2-universes.md`; consumed by `data_logger_v2`'s factory,
+  `docs/plans/features-layer-v2/stage-2-universes.md`; consumed by `data_logger`'s factory,
   whose `features.Expand` places each feature on its universe
   (`docs/plans/features-layer-v2/stage-5-expansion.md`):
   - **`universes` block, and `universe` per feature** — named components of a universe type; the
@@ -229,6 +223,6 @@ Resolved by this work: silent ticker fallback, triplicated engine parsers, untyp
 
 ## Resources
 
-- `internal/config/`, `cmd/main.go`, `config.json`
+- `internal/config/`, `cmd/main.go`, `cmd/instantiate.go`, `configs/data_logger.json`
 - `docs/Commands.md` § Config validation, `docs/Architecture.md` § Design Rules
 - Related: [[engine]], [[data-layer]], [[features]], [[strategy-layer]]

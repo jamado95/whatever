@@ -16,12 +16,9 @@ type components struct {
 	subscriptions []proto.Subscription          // built and unique, as configured; nil when one failed
 	streams       *proto.Streams                // built once from the subscriptions; nil without them
 	providers     map[string]proto.DataProvider // by config name
-	strategies    map[string]proto.Strategy     // by type
-	features      []proto.Feature
-	featuresV2    []feature.Spec            // the feature engine's variants, from reg.FeatureTypes
-	universes     map[string]proto.Universe // the universes built without error, by name
-	exporter      proto.Exporter            // data_logger's (reg.Exporters); nil when absent or disabled
-	exporterV2    proto.ExporterV2          // data_logger_v2's (reg.ExportersV2); likewise
+	features      []feature.Spec                // the feature engine's variants, from reg.Features
+	universes     map[string]proto.Universe     // the universes built without error, by name
+	exporter      proto.Exporter                // nil when absent or disabled
 }
 
 // instantiate constructs every enabled component from the registries,
@@ -31,10 +28,8 @@ type components struct {
 func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) {
 	var errs []error
 	c := &components{
-		universes:  make(map[string]proto.Universe),
-		providers:  make(map[string]proto.DataProvider),
-		strategies: make(map[string]proto.Strategy),
-		features:   make([]proto.Feature, 0),
+		universes: make(map[string]proto.Universe),
+		providers: make(map[string]proto.DataProvider),
 	}
 
 	// 0. Subscriptions, then the stream table and the universes built from the registry over it;
@@ -55,30 +50,14 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 		}
 	}
 
-	// 2.1 Features: the originals, one per variant, for data_logger
+	// 2. Feature specs: the feature engine's variants
 	for _, fc := range cfg.Features {
 		if ferrs := c.addFeature(fc, log); len(ferrs) != 0 {
 			errs = append(errs, ferrs...)
 		}
 	}
 
-	// 2.2 Feature specs: the feature engine's variants, from the same entries. An unregistered type
-	// is reported here only; until the originals retire, a bad option on a type in both registries
-	// is reported by both.
-	for _, fc := range cfg.Features {
-		if ferrs := c.addFeatureV2(fc, log); len(ferrs) != 0 {
-			errs = append(errs, ferrs...)
-		}
-	}
-
-	// 3. Strategies
-	for _, sc := range cfg.Strategies {
-		if serr := c.addStrategy(sc, log); serr != nil {
-			errs = append(errs, serr)
-		}
-	}
-
-	// 4. Exporter (optional)
+	// 3. Exporter (optional)
 	if err := c.addExporter(cfg.Engine, log); err != nil {
 		errs = append(errs, err)
 	}
@@ -199,13 +178,10 @@ func (c *components) addProvider(cfg config.ComponentConfig, log *logger.Logger)
 }
 
 /*
-addFeature builds an enabled entry's variants from reg.Features: the originals, which
-data_logger runs. An entry without variants is one without options. A type reg.Features lacks is
-skipped: one only in reg.FeatureTypes runs on the feature engine only, and addFeatureV2 reports one
-in neither.
-
-Deprecated: the feature engine's variants come from addFeatureV2. This goes when the
-originals retire.
+addFeature builds an enabled entry's variants from reg.Features, each validated, as specs on the
+entry's universe. An entry without variants is one without options. On a resolved universe, each
+variant's options carry it (withUniverse). A spec on a universe that failed to resolve is dropped, its
+error already reported.
 */
 func (c *components) addFeature(cfg config.FeatureConfig, log *logger.Logger) []error {
 	if cfg.Disabled {
@@ -213,44 +189,6 @@ func (c *components) addFeature(cfg config.FeatureConfig, log *logger.Logger) []
 		return nil
 	}
 	if !reg.Features.Has(cfg.Type) {
-		// addFeatureV2 reports a type neither registry has
-		if reg.FeatureTypes.Has(cfg.Type) {
-			log.Info(fmt.Sprintf("feature %s runs on the feature engine only", cfg.Type))
-		}
-		return nil
-	}
-
-	var errs []error
-
-	variants := []map[string]any{nil}
-	if len(cfg.Variants) != 0 {
-		variants = cfg.Variants
-	}
-
-	for i, opts := range variants {
-		feature, err := reg.Features.Create(cfg.Type, opts)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("feature %q variant %d: %w", cfg.Type, i, err))
-			continue
-		}
-
-		c.features = append(c.features, feature)
-	}
-
-	return errs
-}
-
-/*
-addFeatureV2 builds an enabled entry's variants from reg.FeatureTypes, each validated, as
-specs on the entry's universe. An entry without variants is one without options. On a resolved
-universe, each variant's options carry it (withUniverse). A spec on a universe that failed to resolve
-is dropped, its error already reported.
-*/
-func (c *components) addFeatureV2(cfg config.FeatureConfig, log *logger.Logger) []error {
-	if cfg.Disabled {
-		return nil
-	}
-	if !reg.FeatureTypes.Has(cfg.Type) {
 		return []error{fmt.Errorf("feature %q not registered", cfg.Type)}
 	}
 
@@ -261,7 +199,7 @@ func (c *components) addFeatureV2(cfg config.FeatureConfig, log *logger.Logger) 
 	}
 
 	for i, opts := range variants {
-		f, err := reg.FeatureTypes.Create(cfg.Type, c.withUniverse(cfg.Universe, opts))
+		f, err := reg.Features.Create(cfg.Type, c.withUniverse(cfg.Universe, opts))
 		if err == nil {
 			err = f.Validate()
 		}
@@ -274,38 +212,16 @@ func (c *components) addFeatureV2(cfg config.FeatureConfig, log *logger.Logger) 
 			continue
 		}
 
-		c.featuresV2 = append(c.featuresV2, feature.Spec{Type: cfg.Type, Universe: cfg.Universe, Feature: f})
+		c.features = append(c.features, feature.Spec{Type: cfg.Type, Universe: cfg.Universe, Feature: f})
 		log.Info(fmt.Sprintf("created feature: %s", f.ID))
 	}
 
 	return errs
 }
 
-// addStrategy builds an enabled strategy, keyed by its type.
-func (c *components) addStrategy(cfg config.ComponentConfig, log *logger.Logger) error {
-	if cfg.Disabled {
-		log.Info(fmt.Sprintf("skipping disabled strategy: %s", cfg.Type))
-		return nil
-	}
-	if !reg.Strategies.Has(cfg.Type) {
-		return fmt.Errorf("strategy %q not registered", cfg.Type)
-	}
-
-	strat, err := reg.Strategies.Create(cfg.Type, cfg.Opts)
-	if err != nil {
-		return fmt.Errorf("strategy %q: %w", cfg.Type, err)
-	}
-
-	c.strategies[cfg.Type] = strat
-	log.Info(fmt.Sprintf("created strategy: %s", cfg.Type))
-	return nil
-}
-
 /*
-addExporter builds the engine's exporter into c.exporter and c.exporterV2, from each registry
-holding its type: data_logger runs the former, data_logger_v2 the latter. A missing or disabled
-exporter block is not an error: the engine treats it as optional, and both stay nil. An option
-error is reported once, from the first build.
+addExporter builds the engine's exporter from reg.Exporters into c.exporter. A missing or disabled
+exporter block is not an error: the engine treats it as optional, and it stays nil.
 */
 func (c *components) addExporter(cfg config.EngineConfig, log *logger.Logger) error {
 	if cfg.Exporter == nil {
@@ -324,36 +240,21 @@ func (c *components) addExporter(cfg config.EngineConfig, log *logger.Logger) er
 		return nil
 	}
 
-	inV1, inV2 := reg.Exporters.Has(exporterType), reg.ExportersV2.Has(exporterType)
-	if !inV1 && !inV2 {
+	if !reg.Exporters.Has(exporterType) {
 		return fmt.Errorf("exporter %q not registered", exporterType)
 	}
 
-	// Runtime context for filename generation. These are dependency keys, so
-	// config.Decode strips them rather than rejecting them as unknown fields.
-	opts := make(map[string]any, len(exporterCfg)+3)
+	// Runtime context for the file name: a dependency key, so config.Decode strips it rather than
+	// rejecting it as an unknown field.
+	opts := make(map[string]any, len(exporterCfg)+1)
 	maps.Copy(opts, exporterCfg)
-
-	// Multi-sub: inject a non-sub-specific label so the filename does not
-	// carry a single subscription's identity.
-	opts["_symbol"] = "multi"
-	opts["_timeframe"] = "multi"
 	opts["_engine"] = cfg.Type
 
-	if inV1 {
-		exporter, err := reg.Exporters.Create(exporterType, opts)
-		if err != nil {
-			return fmt.Errorf("exporter %q: %w", exporterType, err)
-		}
-		c.exporter = exporter
+	exporter, err := reg.Exporters.Create(exporterType, opts)
+	if err != nil {
+		return fmt.Errorf("exporter %q: %w", exporterType, err)
 	}
-	if inV2 {
-		exporter, err := reg.ExportersV2.Create(exporterType, opts)
-		if err != nil {
-			return fmt.Errorf("exporter %q: %w", exporterType, err)
-		}
-		c.exporterV2 = exporter
-	}
+	c.exporter = exporter
 
 	log.Info(fmt.Sprintf("created exporter: %s", exporterType))
 	return nil
