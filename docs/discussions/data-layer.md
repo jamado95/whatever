@@ -29,8 +29,6 @@ so `Streams` must be called after `Init` — this ordering is implicit, not enfo
 Normalised types (`internal/protocol/provider.go`):
 - `Candle{OpenTs, CloseTs, Open, High, Low, Close, Volume}` — OHLCV only, ms epoch timestamps.
 - `MarketData{Symbol, ProviderID, Timeframe, Candle, ReceivedAt *int64}`.
-- `MarketData.Timestamp()` returns `Candle.CloseTs`, which makes it satisfy `proto.TimeStamped` and
-  therefore storable in `SortedWindow`.
 - `Subscription{Symbol, Timeframe}` — exactly one symbol and one timeframe per provider instance.
 - `Timeframe` is a closed enum (`1m`, `5m`, `15m`, `1h`, `1d`) with `IsValid()`.
 
@@ -76,7 +74,7 @@ that `binance_csv` reads, and `cmd/scripts/binance_market_info/` queries symbols
 ## Decisions
 
 - **Event time (`Candle.CloseTs`) is the canonical timestamp**, not arrival time — the only choice
-  that makes replay and live operation behave identically. `SortedWindow` ordering depends on it.
+  that makes replay and live operation behave identically. The data layer's columns are placed by it.
 - **Candle-close is the unit of ingestion.** Closed candles only, no partial-bar updates, which
   removes look-ahead ambiguity by construction.
 - **Normalisation happens inside the provider**, so adding a venue never touches downstream code.
@@ -88,9 +86,10 @@ that `binance_csv` reads, and `cmd/scripts/binance_market_info/` queries symbols
 
 ## Solution
 
-Current design — provider owns a goroutine, pushes onto channels, is gated downstream by the
-engine's `timing.Ticker`. This keeps backpressure control out of the provider and in the engine,
-which is what lets the same provider serve realtime and fixed-interval replay.
+Current design — provider owns a goroutine, pushes onto channels, and is paced downstream: the data
+layer's lanes block on ring capacity, and the engine's pacer releases frames ([[data-layer-v2]]).
+This keeps backpressure control out of the provider, which is what lets the same provider serve
+unpaced and fixed-interval replay.
 
 Options considered for the multi-symbol problem:
 
@@ -111,19 +110,18 @@ option 2 or 3 substantially more natural, so this should be settled before that 
 - Multi-symbol: which of the three options above? Does `Subscription` need to carry a venue/market identifier once we have more than Binance?
 - Non-candle data: tick, trade and order-book snapshots do not fit `Candle`. Does `MarketData`
   become an interface / sum type, or do we add parallel `TickData`/`BookData` streams with their
-  own provider interface? The `TimeStamped` constraint on `SortedWindow` suggests the latter is
-  cheap to add.
+  own provider interface?
 - Options and futures (per `Protocol.md`) need instrument metadata — expiry, strike, contract size, funding. Where does an instrument/reference-data concept live? It is not currently modelled anywhere.
-- Gap and integrity handling: missing candles, exchange halts, duplicate timestamps, and malformed candles (e.g. zero `CloseTs`). `SortedWindow` accepts out-of-order and duplicate entries, and rejects only zero-timestamp candles — which the feature chain now drops-and-warns defensively ([[features]]), a downstream stopgap rather than validation. Robustness work to review: should the provider guarantee a contiguous, deduplicated, monotonic, well-formed sequence at ingestion, or should the engine validate? Ingestion is the natural boundary, since a candle that fails here should never reach features at all. Answered for data layer v2: providers keep venue format and the ms contract; the data layer's lanes validate (timestamps, OHLCV, span, due column) and drop duplicates and out-of-order candles, logging them ([[data-layer-v2]] § Normalisation). `data_logger` is unchanged.
+- Gap and integrity handling: missing candles, exchange halts, duplicate timestamps, and malformed candles (e.g. zero `CloseTs`). The v1 path's `SortedWindow` accepted out-of-order and duplicate entries and rejected only zero-timestamp candles, dropped downstream with a warning — a stopgap rather than validation. Robustness work to review: should the provider guarantee a contiguous, deduplicated, monotonic, well-formed sequence at ingestion, or should the engine validate? Ingestion is the natural boundary, since a candle that fails here should never reach features at all. Answered for data layer v2: providers keep venue format and the ms contract; the data layer's lanes validate (timestamps, OHLCV, span, due column) and drop duplicates and out-of-order candles, logging them ([[data-layer-v2]] § Normalisation); the v1 path is deleted (`docs/plans/v1-retirement.md`).
 - Does the data layer own historical warm-up (fetch N candles before live start so features have
   lookback), or is that the engine's job?
 - FX and equities need session/calendar awareness (market hours, holidays) that crypto does not. Does that belong here or in a separate calendar service? Deferred: to be added later as a module inside the data layer ([[data-layer-v2]]).
 
 ## WIP
 
-- Data layer V2 under discussion in [[data-layer-v2]]; nothing implemented.
-- Working end to end: `binance_csv` → feature chain → JSONL export via the `data_logger` engine.
-  This is the only exercised path in the codebase.
+- Data layer V2 implemented for replay in [[data-layer-v2]].
+- Working end to end: `binance_csv` → data layer → feature engine → JSONL export via the
+  `data_logger` engine. This is the only exercised path in the codebase.
 - `binance_historical` is wired and registered but disabled in `config.json`, and its time-window bug means it has probably never run against a bounded range.
 - No live provider, no non-crypto provider, no tests in `internal/domains/provider`.
 
@@ -133,4 +131,4 @@ option 2 or 3 substantially more natural, so this should be settled before that 
 - `docs/Protocol.md` § Data layer
 - `cmd/scripts/binance_download_klines/`, `cmd/scripts/README.md`
 - Related: [[data-layer-v2]] (continuation), [[features]] (consumer of `MarketData`), [[engine]]
-  (lifecycle and timing gate)
+  (lifecycle and pacing)

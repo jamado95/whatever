@@ -222,8 +222,9 @@ func model(buf *FrameBuffer, accepted map[int][]int64) []frame.View[proto.Candle
 
 /*
 TestNew covers construction from the stream table and the provider map: a nil provider, one provider
-instance for two subscriptions, a provider outside the table's direct streams and the 365-day cap are
-errors; the table is used as given; nothing runs.
+instance for two subscriptions and a provider outside the table's direct streams are errors; on a
+direct 1d stream, a lookback of 365 bars is accepted and 366 exceed the 365-day cap, an error naming
+the stream; the table is used as given; nothing runs.
 */
 func TestNew(t *testing.T) {
 	st := proto.NewStreams(testSubs())
@@ -257,9 +258,20 @@ func TestNew(t *testing.T) {
 	})
 
 	t.Run("the 365-day cap", func(t *testing.T) {
-		_, provs := fakes(st)
-		if _, err := New(st, provs, 400, quiet()); err == nil || !strings.Contains(err.Error(), "365-day") {
-			t.Fatalf("err = %v, want the 365-day cap", err)
+		daily := proto.NewStreams([]proto.Subscription{sub("BTCUSDT", proto.Timeframe1d, "btc_1d")})
+		id := daily.All[0].Sub.ID()
+		for _, c := range []struct {
+			lookback int
+			ok       bool
+		}{{365, true}, {366, false}} {
+			_, provs := fakes(daily)
+			_, err := New(daily, provs, c.lookback, quiet())
+			switch {
+			case c.ok && err != nil:
+				t.Errorf("lookback %d: %v, want accepted", c.lookback, err)
+			case !c.ok && (err == nil || !strings.Contains(err.Error(), id) || !strings.Contains(err.Error(), "365-day")):
+				t.Errorf("lookback %d: %v, want the 365-day cap naming %s", c.lookback, err, id)
+			}
 		}
 	})
 

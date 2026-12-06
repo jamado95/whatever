@@ -17,18 +17,20 @@ Opened 2026-10-17 from a design review of the feature engine.
 
 ## Current Understanding
 
-### Today
+### The v1 runtime
 
-`data_logger`: per sub `provider → FeatureChain.Process` (goroutine, 100-candle output buffer) →
-`OrderedFanIn` → `runV2` (goroutine) → `ticker.Gate` → drain. `full` adds `FanOut` to strategies,
-`FanIn` of signals into risk, and a risk ⇄ executors cycle (orders out, fills back).
+As opened, the v1 `data_logger` ran per sub `provider → FeatureChain.Process` (goroutine, 100-candle
+output buffer) → `OrderedFanIn` → `runV2` (goroutine) → `ticker.Gate` → drain; `full` added `FanOut`
+to strategies, `FanIn` of signals into risk, and a risk ⇄ executors cycle (orders out, fills back).
+Both were deleted by `docs/plans/v1-retirement.md`; `data_logger` now runs the data layer, the pacer
+and the feature engine, one frame at a time ([[data-layer-v2]], [[features]]).
 
 ### Channel-per-stage costs in a backtest
 
 1. **Little intra-run parallelism.** Per-candle work per stage is the same order as a channel
    hand-off, and every lane converges on the single synchronizer goroutine.
 2. **Order is emergent from scheduling.** Determinism is re-imposed at every fan point —
-   `OrderedFanIn`, ticker gating, `FanOut`'s drop policy ([[engine]] defect 2), and V2 issue 2,
+   `OrderedFanIn`, ticker gating, `FanOut`'s drop policy ([[engine]] § Solution), and V2 issue 2,
    where chain output buffers let lanes skew past the window.
 3. **Feedback loops.** A fill for bar `t` must reach the ledger before bar `t+1` reaches risk; across
    channels nothing guarantees it, and the risk ⇄ executor cycle can deadlock on full buffers.
@@ -57,7 +59,7 @@ goroutine wrapper is specific to the channel model.
 Micro-benchmarks, 2026-10-17, Intel Core Ultra 9 275HX (24 cores), Go 1.26. Indicative, not
 end-to-end.
 
-| Operation | Cost | Site today |
+| Operation | Cost | Site, as measured |
 |---|---|---|
 | Channel hand-off, buffered / unbuffered | 36 / 109 ns | every stage hop |
 | `map[string]any` snapshot, 10 floats | 339 ns, 13 allocs | `FeatureChain.Process`, per candle |
@@ -120,15 +122,13 @@ network, the alignment wait and the order round trip — unmeasured, plausibly m
   written through the execution section's writer and do not pass through ingestion or alignment
   ([[data-layer-v2]]).
 - **The data layer is the module `internal/engine/data`** ([[data-layer-v2]]).
-- **Migration: a separate engine.** `data_logger_v2` runs on the module beside `data_logger`, which
-  stays until it is retired; features run on the feature engine, stepped at each frame the data layer
-  releases ([[features]]).
+- **Migration: a separate engine.** `data_logger_v2` ran on the module beside the v1 `data_logger`
+  until `docs/plans/v1-retirement.md` deleted the latter and renamed it `data_logger`; features run
+  on the feature engine, stepped at each frame the data layer releases ([[features]]).
 
-These reverse recorded positions not yet updated in their own documents:
+These reverse a recorded position not yet updated in its own document:
 
 - `Architecture.md` — "`flow/pipe` is the primary data/control flow mechanism".
-- [[multi-subscription]] — seam after the per-stream chains; `Stale` semantics; dispatch-once.
-- [[engine]] — the ticker as a gate between provider and pipeline.
 
 ## Solution
 
@@ -262,11 +262,10 @@ frames are consumed belongs to the engine. Replay output is therefore identical 
 - **Only the deadline stage reads the clock**, and the clock is injected, so deadline logic is
   testable with a fake clock, and a live-simulation replay (virtual wall clock, seeded arrival
   delays) can exercise the live policy deterministically.
-- **Pacer (engine), replay only** — live runs unpaced. Modes map onto today's `Ticker`: none
-  (`realtime`), fixed per frame (`fixedInterval`), factor (`SetFactor`, unimplemented), manual
-  (`Tick`, unimplemented). This settles [[engine]]'s question on the `Simulated` / `Manual` tickers.
-  Implemented in `flow/timing` as `Pacer` with `Unpaced` and `Fixed`, mapped from the `ticker` block;
-  `data_logger_v2` waits on it after `Next`, once the frame's time is known.
+- **Pacer (engine), replay only** — live runs unpaced. Modes, those the v1 `Ticker` declared: none
+  (`unpaced`), fixed per frame (`fixed`), factor (simulated speed, unimplemented), manual (stepped,
+  unimplemented). Implemented in `flow/timing` as `Pacer` with `Unpaced` and `Fixed`, selected by
+  `data_logger`'s `pacer` block; it waits on it after `Next`, once the frame's time is known.
 
 ```go
 // flow/timing — times in ms, matching CloseTs
@@ -325,24 +324,22 @@ Readiness alone accounts for ~34 min of a 1000-stream backtest run.
   visibility rules.
 - **Recording frames** for live replay and audit; does the exporter read frames directly?
 - **Backtest fill timing** (no earlier than next bar open) — with [[execution-layer]].
-- **End-to-end benchmark** of `SynchronizerV2` at N = 10, 100, 1000 to confirm the readiness
+- **End-to-end benchmark** of the data layer at N = 10, 100, 1000 to confirm the readiness
   extrapolation.
 
 ## WIP
 
 - Built through [[data-layer-v2]] (`docs/plans/data-layer-v2`, iteration 1 complete): the replay
-  data layer, the engine-side pacer and the `data_logger_v2` engine. The live path and the step loop
-  are not started.
+  data layer, the engine-side pacer and the `data_logger_v2` engine, `data_logger` since
+  `docs/plans/v1-retirement.md`. The live path and the step loop are not started.
 - Features phase: the feature engine runs a frame serially (`docs/plans/features-layer-v2` stage 6,
-  [[features]]) in `data_logger_v2` (stage 7); its `Step` benchmark is checked in.
+  [[features]]) in `data_logger` (stage 7); its `Step` benchmark is checked in.
 - Unit costs above come from micro-benchmarks run outside the repository.
 
 ## Resources
 
-- `internal/flow/align/synchronizer_v2.go` (`syncState`, `ready`, `runV2`),
-  `internal/flow/pipe/fanout.go` (`OrderedFanIn`), `internal/flow/timing/timing.go` (`Ticker`),
-  `internal/domains/features/feature.go` (`Process`), `internal/protocol/snapshot.go`,
-  `internal/engine/data_logger.go`, `internal/engine/full.go`
+- `internal/engine/data/`, `internal/engine/features/`, `internal/flow/timing/pacer.go` (`Pacer`),
+  `internal/engine/data_logger.go`
 - `docs/Architecture.md`, `docs/Backtesting.md`
 - Related: [[data-layer-v2]], [[multi-subscription]], [[features]], [[engine]], [[data-layer]],
   [[strategy-layer]], [[risk-management]], [[execution-layer]]

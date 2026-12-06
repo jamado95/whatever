@@ -34,7 +34,6 @@ func writeConfig(t *testing.T, body string) string {
 const validConfig = `{
   "providers": [{ "type": "binance_csv", "file": "x.csv" }],
   "features": [],
-  "strategies": [],
   "subscriptions": [{ "symbol": "BTCUSDT", "timeframe": "1h", "provider": "binance_csv" }],
   "engine": { "type": "data_logger" }
 }`
@@ -91,26 +90,22 @@ func TestProviderExplicitNameStrippedFromOpts(t *testing.T) {
 	}
 }
 
-func TestStrategySubscriptionsReserved(t *testing.T) {
-	body := `{
+// TestStrategiesRejected covers the retired strategies blocks: each is an unknown field.
+func TestStrategiesRejected(t *testing.T) {
+	for _, block := range []string{
+		`"strategies": [{ "type": "pairs" }],`,
+		`"engine": { "type": "data_logger", "strategies": [] },`,
+	} {
+		body := `{
       "providers": [{ "type": "binance_csv", "file": "x.csv" }],
-      "strategies": [{ "type": "pairs", "subscriptions": ["BTCUSDT:1h:binance_csv"], "window": 20 }],
       "subscriptions": [{ "symbol": "BTCUSDT", "timeframe": "1h", "provider": "binance_csv" }],
-      "engine": { "type": "data_logger" }
+      ` + block + `
+      "features": []
     }`
-	cfg, err := Load(writeConfig(t, body))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	got := cfg.Strategies[0]
-	if len(got.Subscriptions) != 1 || got.Subscriptions[0] != "BTCUSDT:1h:binance_csv" {
-		t.Errorf("strategy subscriptions = %v, want [BTCUSDT:1h:binance_csv]", got.Subscriptions)
-	}
-	if _, ok := got.Opts["subscriptions"]; ok {
-		t.Error("'subscriptions' should be a reserved key, not left in Opts")
-	}
-	if _, ok := got.Opts["window"]; !ok {
-		t.Error("strategy options should remain in Opts for the factory")
+		_, err := Load(writeConfig(t, body))
+		if err == nil || !strings.Contains(err.Error(), `unknown field "strategies"`) {
+			t.Errorf("%s: %v, want an unknown-field error", block, err)
+		}
 	}
 }
 

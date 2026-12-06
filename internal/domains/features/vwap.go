@@ -1,73 +1,48 @@
-package feat
+package features
 
 import (
 	"whatever/internal/config"
 	proto "whatever/internal/protocol"
+	"whatever/internal/protocol/feature"
 	reg "whatever/internal/registry"
 )
 
 const VWAPID = "vwap"
 
+type VWAPConfig struct {
+	PeriodConfig
+}
+
 func init() {
-	reg.Features.Register(VWAPID, func(opts map[string]any) (proto.Feature, error) {
-		cfg := PeriodConfig{}
-		if err := config.Decode(opts, &cfg); err != nil {
-			return nil, err
-		}
-
-		id := iDWithPeriod(VWAPID, cfg.Period)
-
-		return &VWAP{
-			id:     proto.NewKey[float64](id),
-			period: cfg.Period,
-		}, nil
-	})
+	reg.Features.Register(VWAPID, newVWAP)
 }
 
-// ============================================================================
-// VWAP - Volume Weighted Average Price
-// ============================================================================
-
-type VWAP struct {
-	id     proto.Key[float64]
-	period int
-}
-
-func (v *VWAP) ID() proto.KeyRef {
-	return v.id.Ref()
-}
-
-func (v *VWAP) Dependencies() []proto.KeyRef {
-	return nil
-}
-
-func (v *VWAP) Lookback() int {
-	return v.period
-}
-
-// see https://www.investopedia.com/terms/v/vwap.asp
-func (v *VWAP) Update(history *proto.SortedWindow[proto.MarketData], snap *proto.Snapshot) {
-	candles := history.Last(v.period)
-
-	if len(candles) < v.period {
-		return
+// newVWAP builds vwap_<period>: the volume-weighted average typical price of the last period candles.
+func newVWAP(opts map[string]any) (feature.Feature, error) {
+	cfg := VWAPConfig{}
+	if err := config.Decode(opts, &cfg); err != nil {
+		return feature.Feature{}, err
 	}
 
+	return feature.Feature{
+		ID:       variantID(VWAPID, cfg),
+		Lookback: cfg.Period,
+		Bind:     overCandles(cfg.Period, cfg.Period, vwap),
+	}, nil
+}
+
+// vwap is the VWAP of candles; false when their volume is zero.
+// see https://www.investopedia.com/terms/v/vwap.asp
+func vwap(candles []proto.Candle) (float64, bool) {
 	var cumTypicalPriceVolume float64
 	var cumVolume float64
-
-	for _, md := range candles {
-		c := md.Candle
+	for _, c := range candles {
 		typicalPrice := (c.High + c.Low + c.Close) / 3.0
 		cumTypicalPriceVolume += typicalPrice * c.Volume
 		cumVolume += c.Volume
 	}
-
 	if cumVolume == 0 {
-		return
+		return 0, false
 	}
-
-	vwap := cumTypicalPriceVolume / cumVolume
-
-	proto.SetSnapshot(snap, v.id, roundDecimals(vwap, 6))
+	return cumTypicalPriceVolume / cumVolume, true
 }

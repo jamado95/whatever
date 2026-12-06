@@ -1,4 +1,4 @@
-package featv2
+package features
 
 import (
 	"math"
@@ -22,12 +22,12 @@ type Returns struct {
 }
 
 func init() {
-	reg.FeatureTypes.Register(ReturnsID, newReturns)
+	reg.Features.Register(ReturnsID, newReturns)
 }
 
 /*
 newReturns builds returns_<period>: the simple and log returns of the newest close against the close
-period Fresh bars before it, unrounded. Its node returns false when either close is not positive.
+period Fresh bars before it. Its node returns false when either close is not positive.
 */
 func newReturns(opts map[string]any) (feature.Feature, error) {
 	cfg := ReturnsConfig{}

@@ -1,4 +1,4 @@
-package featv2
+package features
 
 import (
 	"fmt"
@@ -27,12 +27,12 @@ func (c *ZScoreConfig) Validate() error {
 }
 
 func init() {
-	reg.FeatureTypes.Register(ZScoreID, newZScore)
+	reg.Features.Register(ZScoreID, newZScore)
 }
 
 /*
 newZScore builds zscore_<period>: the z-score of its rsi dependency's newest result among its last
-period Fresh results, with the population deviation, unrounded. One instance runs per rsi variant
+period Fresh results, with the population deviation. One instance runs per rsi variant
 (zscore_50-rsi_14). Its node returns false with fewer than period results or when they are all equal.
 */
 func newZScore(opts map[string]any) (feature.Feature, error) {

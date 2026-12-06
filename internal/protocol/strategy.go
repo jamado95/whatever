@@ -8,11 +8,3 @@ type Signal struct {
 	Source    string
 	Metadata  map[string]any
 }
-
-type Strategy interface {
-	ID() string
-	Init(data <-chan *SyncEventV2) error
-	Streams() (<-chan Signal, <-chan error)
-	Start() error
-	Close()
-}

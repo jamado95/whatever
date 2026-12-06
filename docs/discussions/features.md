@@ -7,51 +7,18 @@ cross-asset relations — that strategies consume. Features must be composable (
 on other features, on one stream or across streams), must not leak future information, and must
 scale to hundreds or thousands of streams.
 
-Objective of this discussion: the **feature graph** that replaces today's per-stream `FeatureChain`
-once features move onto the `FrameBuffer` (iteration 4 of `docs/plans/data-layer-v2`) — node shape,
+Objective of this discussion: the **feature graph** that replaced the per-stream `FeatureChain` when
+features moved onto the `FrameBuffer` (iteration 4 of `docs/plans/data-layer-v2`) — node shape,
 composition, scheduling, firing, storage, identity and stream binding.
 
 ## Current Understanding
 
-### Contract
+### Feature types
 
-`proto.Feature` (`internal/protocol/feature.go:12`):
-
-```go
-type Feature interface {
-	ID() KeyRef
-	Dependencies() []KeyRef
-	Lookback() int
-	Update(history *SortedWindow[MarketData], snap *Snapshot)
-}
-```
-
-Features are pure functions wrapped in structs: configuration only, all state from parameters.
-Every registered feature honours this — the struct holds only `id` and `period`. `Update` reads the
-rolling window and writes its output into a per-candle `Snapshot`; composition would work by reading
-an upstream key out of the same snapshot, but `Dependencies()` is declared and unused.
-
-### Snapshot
-
-`internal/protocol/snapshot.go` — a heterogeneous map with typed keys (`Key[T]`,
-`GetSnapshot[T]` / `SetSnapshot[T]`); `KeyRef{Name}` is the untyped form for the dependency graph.
-`GetSnapshot` does an unchecked `val.(T)` (`snapshot.go:45`), so type safety rests on convention.
-The `Snapshot` leaves the data path in iteration 4 ([[data-layer-v2]]).
-
-### FeatureChain
-
-`internal/domains/features/feature.go` — construction is `duplicate check → topological sort → size
-window`:
-
-- `checkDuplicates` errors on two features sharing a `KeyRef`.
-- `topologicalSort` is Kahn's algorithm over `Dependencies()`.
-- One `SortedWindow[MarketData]` per chain, sized to the **maximum** `Lookback()`.
-- `Process(in)` runs one goroutine: push the candle, run every feature in sorted order against a
-  fresh `Snapshot`, emit. Used by `data_logger`, one chain per subscription.
-- `Evaluate(sub, history)` runs the chain once over one stream's history. No engine calls it since the
-  `data_logger_v2` bridge was deleted; it is the reference the ports are tested against.
-
-Features without enough history write nothing; exported rows have ragged columns.
+The feature types live in `internal/domains/features`, on the feature contract
+(`internal/protocol/feature`, § Contract sketch), each registered in `reg.Features` under its base ID.
+`FeatureChain`, `Snapshot`, `SortedWindow` and the original types behind them were deleted by
+`docs/plans/v1-retirement.md`.
 
 ### Implementations
 
@@ -62,22 +29,25 @@ Features without enough history write nothing; exported rows have ragged columns
 | `rsi` | `float64` | Simple average gain/loss, **not** Wilder's smoothing. |
 | `vwap` | `float64` | Rolling `period`-candle VWAP over typical price, not session-anchored. |
 | `engulfing_candle` | `DirectionalMarker` (int) | Strict engulfing; documented rationale in-file. |
-| `returns` | `featv2.Returns{Simple, Log}` | Feature engine only. The newest close against the close `period` `Fresh` bars before it; no value when either is not positive. Not rounded. |
-| `zscore` | `float64` | Feature engine only, over `rsi` (`zscore_50-rsi_14`). The newest of its last `period` `Fresh` `rsi` results against them, population deviation; no value when they are all equal. Not rounded. |
-| `corr` | `float64` | Feature engine only, a pair feature over `returns` (`corr_100-returns_1`). The Pearson correlation of its ends' `Log` returns over their last `period` bars; no value unless both ends read `period` results in `period` bars, or when either end's are all equal. Its universe's pairs share a bar length. Not rounded. `data_logger_v2` exports it in both ends' rows, keyed by the other stream's ID. |
-| `swing_highlow` | `DirectionalMarker` | Behind `//go:build wip`, **does not compile** — empty `for neigh := range candles {}` and references to undefined `checkIdx`/`state`/`engulfing`. |
+| `returns` | `features.Returns{Simple, Log}` | The newest close against the close `period` `Fresh` bars before it; no value when either is not positive. |
+| `zscore` | `float64` | Over `rsi` (`zscore_50-rsi_14`). The newest of its last `period` `Fresh` `rsi` results against them, population deviation; no value when they are all equal. |
+| `corr` | `float64` | A pair feature over `returns` (`corr_100-returns_1`). The Pearson correlation of its ends' `Log` returns over their last `period` bars; no value unless both ends read `period` results in `period` bars, or when either end's are all equal. Its universe's pairs share a bar length. `data_logger` exports it in both ends' rows, keyed by the other stream's ID. |
 
-All float outputs are rounded to 6 decimals via `roundDecimals`. `ema` and `rsi` therefore differ
-from the conventional values charting tools report; Decisions § Feature graph makes the exact,
-recursive forms possible.
+No type rounds its output: the originals' 6-decimal rounding went in `docs/plans/v1-retirement.md`
+step 6. `ema` and `rsi` differ from the conventional values charting tools report; Decisions §
+Feature graph makes the exact, recursive forms possible.
 
-### Known gaps and defects
+### Tests
 
-1. **Missing dependency reports as a cycle.** `topologicalSort` sets in-degree from
-   `len(Dependencies())` without checking the dependency exists, so a feature depending on an
-   unconfigured feature fails with "circular dependency detected in processors".
-2. **Indicator maths is untested.** Tests cover `Process` buffering, malformed-candle dropping,
-   `Evaluate` against `Process` and `Lookback`; no feature is checked against reference values.
+- **One value test per type**, `Test<Type>` in `internal/domains/features/<type>_test.go`: the node's
+  output over synthetic inputs against hand-computed values, warm-up absence and the type's edge
+  cases. The candle types' expected values were checked once against the originals before they were
+  deleted.
+- **Every type on real data.** `TestFeaturesReference` (`internal/engine/features`) runs every type
+  through `Expand`, `New` and `Step` over a random four-month sample of the BTCUSDT and ETHUSDT
+  reference dataset — 5m deriving 1h and 1d beside direct 1h and 1d — and checks each result at every
+  frame and updated coordinate against a brute-force evaluation, compared exactly for the candle
+  types.
 
 ## Decisions
 
@@ -90,8 +60,7 @@ recursive forms possible.
 - **A feature ID encodes every parameter that distinguishes one instance from another,** defaults
   included (`ema_20_s2`, `vwap_50`). `variantID` builds every ID from the feature's config struct:
   each field carries an `id` tag, its prefix, and adds `_<prefix><value>` in field order. A duplicate
-  ID is a construction error. The originals omit defaults (`ema_20`) until they retire. See
-  [[config]].
+  ID is a construction error. See [[config]].
 - **Cross-asset metrics are features, not strategy internals.** Correlation, spread, beta and
   similar live in the feature layer as pure functions of aligned history, with the reproducibility
   and exporter visibility of every other feature.
@@ -248,7 +217,7 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
   mismatch.
 - **Value types are the engine's switch.** Each ring is typed by its feature's value type, so writes
   never allocate. The contract leaves `T` unconstrained; the feature engine supports the types its
-  switch names — `float64`, `int` and `featv2.Returns` today. A multi-output feature (MACD) or
+  switch names — `float64`, `int` and `features.Returns` today. A multi-output feature (MACD) or
   recursive state declares its own struct in its feature's domain package, which the engine imports
   for its case and
   consumers for `ViewOf`. A compile-time list of the types would put domain types in `protocol`, an
@@ -396,7 +365,12 @@ first struct result), `stage-9-corr.md` (`corr`, the first real pair feature, `D
 universe injected into feature factories, and `BenchmarkStepGraph`), `stage-10-dependency-copies.md`
 (dependency results read from a copy per stream, refilled when they fire),
 `stage-11-pair-export.md` (rows exported through `ExporterV2`, pair results among their features, and
-the pair table kept by stream).
+the pair table kept by stream). Then `docs/plans/v1-retirement.md`: the originals, `FeatureChain`,
+`Snapshot` and `SortedWindow` deleted; `featuresv2` renamed into `internal/domains/features`,
+`reg.FeatureTypes` into `reg.Features`, `data_logger_v2` into `data_logger` and `ExporterV2` into
+`Exporter`; one value test per type, and every type against a brute-force evaluation on the reference
+dataset; step 6 removed the originals' 6-decimal rounding. The stages above name components as they
+were then.
 
 ### Node shape
 
@@ -412,7 +386,7 @@ the pair table kept by stream).
 | Piece | Job | When | Home |
 |---|---|---|---|
 | Contract | `Feature`, `Bind[T]`, binder and `Input` handles | — | `internal/protocol/feature` |
-| Feature types | Pure maths; a factory returning a `Feature`, registered under the base ID | — | `internal/domains/featuresv2` until the originals in `internal/domains/features` retire |
+| Feature types | Pure maths; a factory returning a `Feature`, registered under the base ID | — | `internal/domains/features` |
 | Stream table | One entry per direct subscription and derived window; the index space of every layer | Composition root | `internal/protocol` |
 | Registry, config and universes | Type → factory; variants decoded strictly; `universes` block, `universe` per feature; universes built by their type | Config parse, composition root | `internal/registry`, `internal/config`, `internal/domains/universe` (universe types) |
 | Expansion | Variants × dependency variants × coordinates; validation; composed IDs; each variant's value type recovered; every node bound; the `Graph` | Engine construction | `internal/engine/features` (pure function) |
@@ -420,9 +394,8 @@ the pair table kept by stream).
 | Frame primitives | Generic rings and buffers, pinned `View[T]` | — | `internal/protocol/frame` |
 | Consumers | Exporter and strategies read through `feature.FeaturesView` | After `Step` | — |
 
-Leaving the data path: `Snapshot`, `SortedWindow`, `FeatureChain`, `Update`, and the
-`data_logger_v2` bridge. Stage 7 deleted the bridge, and the exporter takes a feature map instead of
-a `Snapshot`; the rest stays only for `data_logger`, deleted with it.
+Left the data path: the bridge in stage 7; `Snapshot`, `SortedWindow`, `FeatureChain` and `Update`
+with the v1 `data_logger` (`docs/plans/v1-retirement.md`).
 
 ### Contract sketch
 
@@ -431,7 +404,7 @@ expansion calls its `Bind` once per instance, taking typed handles to its inputs
 value types are checked there, at construction — and the function it returns is the node.
 
 ```go
-reg.FeatureTypes.Register("zscore", newZScore)
+reg.Features.Register("zscore", newZScore)
 
 type Feature struct {
 	ID       string   // "zscore_50", rendered by the factory
@@ -549,10 +522,9 @@ bound up with the strategy input contract ([[strategy-layer]]).
   reference rules and `*`. Proposed: `(stream, reference)` from reference rules, both orders from
   `*`, explicit pairs as written; symmetric features store each pair once, in sorted order. Symmetry
   joins `Feature` with it.
-- **Parameters in IDs** must not emit `-`. The originals' `iDWithParam` formats with `'g'`
-  (`ema_20_s1e-05`); the ports' `variantID` formats with `'f'` (`ema_20_s0.00001`), identical to `'g'`
-  for values in [1e-4, 1e6). Negative values carry a sign: planned, `Feature.Validate` rejects a
-  variant ID with `-`, called by the composition root on each variant (stage 5).
+- **Parameters in IDs** must not emit `-`. `variantID` formats with `'f'` (`ema_20_s0.00001`), so a
+  positive value never does; a negative one carries a sign, and `Feature.Validate`, called by the
+  composition root on each variant, rejects its ID (stage 5). No type takes a negative parameter yet.
 - **How a strategy reads a struct result.** `ViewOf` is in `internal/protocol/feature`
   ([[protocol]]), and a struct value type in its feature's domain, while a domain imports only
   `protocol` ([[engine]]). Where the struct type lives is still open; to settle before strategies
@@ -576,6 +548,9 @@ bound up with the strategy input contract ([[strategy-layer]]).
 
 ## WIP
 
+Entries name components as they were then: `docs/plans/v1-retirement.md` renamed `featuresv2`,
+`reg.FeatureTypes`, `data_logger_v2` and `ExporterV2` (Solution).
+
 - Feature graph agreed in discussion (Decisions § Feature graph onwards); planned in
   `docs/plans/features-layer-v2/main.md`.
 - `frame` implemented — generic rings, buffers and pinned views — with the data layer running on it:
@@ -593,9 +568,7 @@ bound up with the strategy input contract ([[strategy-layer]]).
   reference dataset. Nothing expands them yet —
   `docs/plans/features-layer-v2/stage-4-ported-features.md`.
 - After stage 4, the ports' IDs include defaults (`ema_20_s2`). Each port declares its own config
-  struct, embedding `PeriodConfig` when it takes a period, and `variantID` builds its ID. The
-  originals still omit defaults, so `data_logger_v2`'s `ema` keys differ from the bridge's and
-  `data_logger`'s.
+  struct, embedding `PeriodConfig` when it takes a period, and `variantID` builds its ID.
 - Expansion implemented: the composition root builds each feature entry's variants from
   `reg.FeatureTypes`, validated by `Feature.Validate`, as specs on their universes, and resolves the
   universes; `data_logger_v2`'s factory expands them with `features.Expand`, stopping at the first
@@ -648,25 +621,21 @@ bound up with the strategy input contract ([[strategy-layer]]).
   pair results without their type. `configs/data_logger_v2.json` runs `returns`, `zscore` and `corr`
   over BTCUSDT and ETHUSDT — `docs/plans/features-layer-v2/stage-11-pair-export.md`. Iteration 3 is
   complete.
-- Registered and working: `sma`, `ema`, `rsi`, `vwap`, `engulfing_candle`; on the feature engine only,
-  `returns`, `zscore` and `corr`.
-- `swing_highlow` is broken behind a `wip` build tag. It duplicates swing-detection logic that also
-  exists (also broken) inside `buy_the_dip` — see [[strategy-layer]]. Consolidating swing detection
-  into this feature is the obvious next step.
-- `config.json` enables `engulfing_candle`, `vwap` (20, 50) and `ema` (20, smoothing 2.0); `rsi` and
-  `sma` are disabled.
+- The v1 path retired: the originals (`swing_highlow`, broken behind a `wip` build tag, among them),
+  `FeatureChain`, `Snapshot` and `SortedWindow` deleted; the types live in `internal/domains/features`,
+  registered in `reg.Features`, each with its value test, and `TestFeaturesReference` checks every
+  type — `docs/plans/v1-retirement.md` step 3. Step 6 removed the 6-decimal rounding `sma`, `ema`,
+  `rsi` and `vwap` kept for the regression against the originals: no type rounds.
+- Registered and working: `sma`, `ema`, `rsi`, `vwap`, `engulfing_candle`, `returns`, `zscore` and
+  `corr`.
 - Every feature declares a config struct decoded strictly ([[config]]); `PeriodConfig` is shared by
-  the period-only features, `swing_highlow` adds an even-period rule in `Validate()` — unexercised,
-  since it sits behind the `wip` build tag.
+  the period-only features.
 - Fibonacci and trend features are listed as ToDo in `WIP.md`.
-- `Process` drops and warns on candles the window rejects (zero timestamp) — a stopgap at the
-  consumer; `data_logger_v2` validates at ingestion ([[data-layer-v2]] § Normalisation).
 
 ## Resources
 
-- `internal/protocol/feature.go`, `internal/protocol/snapshot.go`, `internal/protocol/sorted_window.go`
 - `internal/protocol/feature/`, `internal/protocol/frame/`, `internal/engine/features/`
-- `internal/domains/features/`, `internal/engine/data_logger_v2.go`,
+- `internal/domains/features/`, `internal/engine/data_logger.go`,
   `internal/engine/data/view.go`, `internal/engine/data/buffer.go`
 - `docs/Protocol.md` § Features
 - Related: [[data-layer-v2]] (`FrameBuffer`, periods, leg states), [[pipeline-runtime]] (step loop,

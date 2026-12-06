@@ -19,9 +19,9 @@ More than interfaces:
 
 | Kind | Examples |
 |---|---|
-| Interfaces | `DataProvider`, `Strategy`, `RiskManager`, `Executor`, `Exporter`, the originals' `Feature` |
+| Interfaces | `DataProvider`, `RiskManager`, `Executor`, `Monitor`, `Exporter` |
 | Config-decoded value types | `Subscription` with `NewSubscription` and `Validate`; `Timeframe`, `TimeframeDerivationSet` and `StreamKind`, with validating `UnmarshalJSON` |
-| Structures with logic | `Streams` and `NewStreams`, `Universe` with `Validate`, `SortedWindow`, `Snapshot` |
+| Structures with logic | `Streams` and `NewStreams`, `Universe` with `Validate` |
 | Contracts as concrete types | `feature.Feature` with `Validate`, `Spec`, `Binder`, `Input[T]`, `FeaturesView` and `ViewOf`; `frame` rings, buffers and views |
 
 `docs/Architecture.md` § Design Rules states the rule in § Decisions.

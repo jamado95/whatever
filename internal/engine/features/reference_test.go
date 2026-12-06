@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	featv2 "whatever/internal/domains/featuresv2"
+	feat "whatever/internal/domains/features"
 	"whatever/internal/engine/data"
 	"whatever/internal/engine/data/datatest"
 	proto "whatever/internal/protocol"
@@ -31,10 +31,10 @@ type reference struct {
 		got any, state frame.State, want any, ok, equal bool)
 }
 
-// specOf builds a variant of typ from reg.FeatureTypes as a spec without a universe.
+// specOf builds a variant of typ from reg.Features as a spec without a universe.
 func specOf(t *testing.T, typ string, opts map[string]any) feature.Spec {
 	t.Helper()
-	f, err := reg.FeatureTypes.Create(typ, opts)
+	f, err := reg.Features.Create(typ, opts)
 	if err != nil {
 		t.Fatalf("%s %v: %v", typ, opts, err)
 	}
@@ -48,16 +48,115 @@ func returnsReference(p int) reference {
 	return reference{id, false, func(t *testing.T, v frame.View[proto.Candle], fv feature.FeaturesView, at [2]int) (
 		any, frame.State, any, bool, bool) {
 		s := at[0]
-		got, state, _ := mustView[featv2.Returns](t, fv, id).Latest(s)
+		got, state, _ := mustView[feat.Returns](t, fv, id).Latest(s)
 		closes, _ = v.Data(s, p+1, closes)
-		var want featv2.Returns
+		var want feat.Returns
 		ok := len(closes) == p+1 && closes[0].Close > 0 && closes[p].Close > 0
 		if ok {
 			r := closes[0].Close / closes[p].Close
-			want = featv2.Returns{Simple: r - 1, Log: math.Log(r)}
+			want = feat.Returns{Simple: r - 1, Log: math.Log(r)}
 		}
 		return got, state, want, ok, got == want
 	}}
+}
+
+/*
+candleReference evaluates id, a result over its stream's last n candles, from the candles the view holds:
+absent with fewer than least, otherwise f's value; compared exactly.
+*/
+func candleReference[T comparable](id string, n, least int, f func(candles []proto.Candle) (T, bool)) reference {
+	var candles []proto.Candle
+	return reference{id, false, func(t *testing.T, v frame.View[proto.Candle], fv feature.FeaturesView, at [2]int) (
+		any, frame.State, any, bool, bool) {
+		got, state, _ := mustView[T](t, fv, id).Latest(at[0])
+		candles, _ = v.Data(at[0], n, candles)
+		var want T
+		ok := len(candles) >= least
+		if ok {
+			want, ok = f(candles)
+		}
+		return got, state, want, ok, got == want
+	}}
+}
+
+// smaReference evaluates f, sma_<p>: the mean of the last p closes.
+func smaReference(f feature.Feature, p int) reference {
+	return candleReference(f.ID, p, p, func(c []proto.Candle) (float64, bool) {
+		sum := 0.0
+		for _, x := range c {
+			sum += x.Close
+		}
+		return sum / float64(p), true
+	})
+}
+
+/*
+emaReference evaluates f, ema_<p>_s<smoothing>: seeded with the SMA of the oldest p of the last 2p
+closes, or of those there are, then stepped to the newest with multiplier smoothing / (p + 1).
+*/
+func emaReference(f feature.Feature, p int, smoothing float64) reference {
+	return candleReference(f.ID, 2*p, p, func(c []proto.Candle) (float64, bool) {
+		k := smoothing / float64(p+1)
+		oldest := len(c) - 1
+		sum := 0.0
+		for i := oldest; i > oldest-p; i-- {
+			sum += c[i].Close
+		}
+		ema := sum / float64(p)
+		for i := oldest - p; i >= 0; i-- {
+			ema = c[i].Close*k + ema*(1-k)
+		}
+		return ema, true
+	})
+}
+
+// rsiReference evaluates f, rsi_<p>: from simple averages of the last p changes' gains and losses.
+func rsiReference(f feature.Feature, p int) reference {
+	return candleReference(f.ID, p+1, p+1, func(c []proto.Candle) (float64, bool) {
+		var gains, losses float64
+		for i := range p {
+			if d := c[i].Close - c[i+1].Close; d > 0 {
+				gains += d
+			} else {
+				losses -= d
+			}
+		}
+		if losses == 0 {
+			return 100, true
+		}
+		rs := (gains / float64(p)) / (losses / float64(p))
+		return 100 - 100/(1+rs), true
+	})
+}
+
+// vwapReference evaluates f, vwap_<p>: the last p typical prices weighted by volume; absent at none.
+func vwapReference(f feature.Feature, p int) reference {
+	return candleReference(f.ID, p, p, func(c []proto.Candle) (float64, bool) {
+		var pv, volume float64
+		for _, x := range c {
+			pv += (x.High + x.Low + x.Close) / 3 * x.Volume
+			volume += x.Volume
+		}
+		if volume == 0 {
+			return 0, false
+		}
+		return pv / volume, true
+	})
+}
+
+// engulfingReference evaluates f, engulfing_candle: a body strictly engulfing the opposite one before it.
+func engulfingReference(f feature.Feature) reference {
+	return candleReference(f.ID, 2, 2, func(c []proto.Candle) (int, bool) {
+		curr, prev := c[0], c[1]
+		up, wasUp := curr.Close > curr.Open, prev.Close > prev.Open
+		switch {
+		case up && !wasUp && curr.Open < prev.Close && curr.Close > prev.Open:
+			return feat.DirectionalMarkerUp, true
+		case !up && wasUp && curr.Open > prev.Close && curr.Close < prev.Open:
+			return feat.DirectionalMarkerDown, true
+		}
+		return feat.DirectionalMarkerNoop, true
+	})
 }
 
 /*
@@ -120,7 +219,7 @@ func corrReference(p int, returnsID string, st *proto.Streams) reference {
 			if written[s] == nil {
 				written[s] = make(map[int64]float64)
 			}
-			if r, state, age := mustView[featv2.Returns](t, fv, returnsID).Latest(s); state == frame.Fresh && age == 0 {
+			if r, state, age := mustView[feat.Returns](t, fv, returnsID).Latest(s); state == frame.Fresh && age == 0 {
 				written[s][v.Col()] = r.Log
 			}
 		}
@@ -154,29 +253,37 @@ func corrReference(p int, returnsID string, st *proto.Streams) reference {
 }
 
 /*
-TestFeaturesReference runs the feature types without an original through Expand, New and Step over a
-random four-month sample of the BTCUSDT and ETHUSDT reference dataset, each 5m deriving 1h beside a
-direct 1h, with corr on every pair of streams of one bar length. It checks each result at every frame
-and coordinate updated there, a stream or a pair whose ends both are, against its brute-force
-evaluation. Every result is checked on at least one value and one absence on every coordinate. Skipped
-without data/BTCUSDT or data/ETHUSDT.
+TestFeaturesReference runs every feature type through Expand, New and Step over a random four-month
+sample of the BTCUSDT and ETHUSDT reference dataset, each 5m deriving 1h and 1d beside a direct 1h and
+1d, with corr on every pair of streams of one bar length below a day; sma_100 reads 100 bars of a
+rolling 1d through the feature engine's candle copies. It checks each result at every frame and
+coordinate updated there, a stream or a pair whose ends both are, against its brute-force evaluation.
+Every result is checked on at least one value and one absence on every coordinate. Skipped without
+data/BTCUSDT or data/ETHUSDT.
 */
 func TestFeaturesReference(t *testing.T) {
-	sample := datatest.ReferenceOf(t, []string{"BTCUSDT", "ETHUSDT"}, proto.Timeframe5m, proto.Timeframe1h)
+	sample := datatest.ReferenceOf(t, []string{"BTCUSDT", "ETHUSDT"},
+		proto.Timeframe5m, proto.Timeframe1h, proto.Timeframe1d)
 
-	hourly := proto.NewTimeframeDerivationSet(proto.Timeframe1h)
+	derived := proto.NewTimeframeDerivationSet(proto.Timeframe1h, proto.Timeframe1d)
 	subs := []proto.Subscription{
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m", Derive: hourly},
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m", Derive: derived},
 		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"},
-		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "eth_5m", Derive: hourly},
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1d, Provider: "btc_1d"},
+		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "eth_5m", Derive: derived},
 		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "eth_1h"},
+		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1d, Provider: "eth_1d"},
 	}
 	st := proto.NewStreams(subs)
 
-	// every pair of one bar length: the two 5m streams, and the six of the four 1h-bar streams
+	// every pair of one bar length below a day: the two 5m streams, and the six of the four 1h-bar streams
 	u := proto.Universe{Streams: st}
 	bar := func(s int) int64 { return st.All[s].Period * st.All[s].Window }
+	day := (24 * time.Hour).Milliseconds() / st.Stride
 	for a := range st.All {
+		if bar(a) >= day {
+			continue
+		}
 		u.Index = append(u.Index, a)
 		for b := a + 1; b < len(st.All); b++ {
 			if bar(a) == bar(b) {
@@ -188,16 +295,35 @@ func TestFeaturesReference(t *testing.T) {
 		t.Fatalf("universe pairs %v, errors %v; want 7 pairs", u.Pairs, errs)
 	}
 
-	specs := []feature.Spec{
-		specOf(t, featv2.ReturnsID, period(1)),
-		specOf(t, featv2.ReturnsID, period(12)),
-		specOf(t, featv2.RSIID, period(14)),
-		specOf(t, featv2.RSIID, period(3)),
-		specOf(t, featv2.ZScoreID, period(50)),
-		specOf(t, featv2.ZScoreID, period(5)),
+	var specs []feature.Spec
+	add := func(typ string, opts map[string]any) feature.Feature {
+		s := specOf(t, typ, opts)
+		specs = append(specs, s)
+		return s.Feature
 	}
+	var refs []reference
+	for _, p := range []int{20, 50, 100, 3} {
+		refs = append(refs, smaReference(add(feat.SMAID, period(p)), p))
+	}
+	for _, p := range []int{20, 50, 3} {
+		refs = append(refs, emaReference(add(feat.EMAID, period(p)), p, feat.DefaultEMASmoothing))
+	}
+	refs = append(refs, emaReference(add(feat.EMAID, map[string]any{"period": 20, "smoothing": 3.0}), 20, 3))
+	rsiPeriods := []int{14, 21, 3}
+	for _, p := range rsiPeriods {
+		refs = append(refs, rsiReference(add(feat.RSIID, period(p)), p))
+	}
+	for _, p := range []int{20, 50, 3} {
+		refs = append(refs, vwapReference(add(feat.VWAPID, period(p)), p))
+	}
+	refs = append(refs, engulfingReference(add(feat.EngulfingID, nil)))
+	add(feat.ReturnsID, period(1))
+	add(feat.ReturnsID, period(12))
+	refs = append(refs, returnsReference(1), returnsReference(12))
+	add(feat.ZScoreID, period(50))
+	add(feat.ZScoreID, period(5))
 	for _, p := range []int{20, 100} {
-		s := specOf(t, featv2.CorrID, map[string]any{"period": p, "_universe": u}) // as the composition root does
+		s := specOf(t, feat.CorrID, map[string]any{"period": p, "_universe": u}) // as the composition root does
 		s.Universe = "same_bars"
 		specs = append(specs, s)
 	}
@@ -208,9 +334,8 @@ func TestFeaturesReference(t *testing.T) {
 	}
 	e := New(g, quietLog())
 
-	refs := []reference{returnsReference(1), returnsReference(12)}
 	for _, p := range []int{50, 5} {
-		for _, q := range []int{14, 3} {
+		for _, q := range rsiPeriods {
 			refs = append(refs, zscoreReference(p, q, st, g.Lookback()))
 		}
 	}

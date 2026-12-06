@@ -1,63 +1,43 @@
-package feat
+package features
 
 import (
 	"whatever/internal/config"
 	proto "whatever/internal/protocol"
+	"whatever/internal/protocol/feature"
 	reg "whatever/internal/registry"
 )
 
 const SMAID = "sma"
 
+type SMAConfig struct {
+	PeriodConfig
+}
+
 func init() {
-	reg.Features.Register(SMAID, func(opts map[string]any) (proto.Feature, error) {
-		cfg := PeriodConfig{}
-		if err := config.Decode(opts, &cfg); err != nil {
-			return nil, err
-		}
-
-		id := iDWithPeriod(SMAID, cfg.Period)
-
-		return &SMA{
-			id:     proto.NewKey[float64](id),
-			period: cfg.Period,
-		}, nil
-	})
+	reg.Features.Register(SMAID, newSMA)
 }
 
-// ============================================================================
-// SMA - Simple Moving Average
-// ============================================================================
-
-type SMA struct {
-	id     proto.Key[float64]
-	period int
-}
-
-func (s *SMA) ID() proto.KeyRef {
-	return s.id.Ref()
-}
-
-func (s *SMA) Dependencies() []proto.KeyRef {
-	return nil
-}
-
-func (s *SMA) Lookback() int {
-	return s.period
-}
-
-func (s *SMA) Update(history *proto.SortedWindow[proto.MarketData], snap *proto.Snapshot) {
-	candles := history.Last(s.period)
-
-	if len(candles) < s.period {
-		return
+// newSMA builds sma_<period>: the simple moving average of the last period closes.
+func newSMA(opts map[string]any) (feature.Feature, error) {
+	cfg := SMAConfig{}
+	if err := config.Decode(opts, &cfg); err != nil {
+		return feature.Feature{}, err
 	}
 
+	return feature.Feature{
+		ID:       variantID(SMAID, cfg),
+		Lookback: cfg.Period,
+		Bind: overCandles(cfg.Period, cfg.Period, func(candles []proto.Candle) (float64, bool) {
+			return sma(candles, cfg.Period), true
+		}),
+	}, nil
+}
+
+// sma is the mean close of period candles.
+func sma(candles []proto.Candle, period int) float64 {
 	sum := 0.0
 	for _, c := range candles {
-		sum += c.Candle.Close
+		sum += c.Close
 	}
-
-	sma := sum / float64(s.period)
-
-	proto.SetSnapshot(snap, s.id, roundDecimals(sma, 6))
+	return sum / float64(period)
 }

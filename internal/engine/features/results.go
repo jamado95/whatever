@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"unsafe"
 
-	featv2 "whatever/internal/domains/featuresv2"
+	feat "whatever/internal/domains/features"
 	proto "whatever/internal/protocol"
 	"whatever/internal/protocol/feature"
 	"whatever/internal/protocol/frame"
@@ -46,7 +46,7 @@ type copied[T any] struct {
 
 /*
 newColumn is the engine's switch: one case per supported value type. A struct value type adds a case,
-importing its feature's domain package, as featv2.Returns does. It returns a copied column when given
+importing its feature's domain package, as feat.Returns does. It returns a copied column when given
 depths, by stream (copyDepths), and allocates no ring or copy, so any feature can be checked with it.
 */
 func newColumn(f feature.Feature, shapes []frame.Shape, depths []int) (column, error) {
@@ -55,7 +55,7 @@ func newColumn(f feature.Feature, shapes []frame.Shape, depths []int) (column, e
 		return newResults(f.Pair, bind, shapes, depths), nil
 	case feature.Bind[int]:
 		return newResults(f.Pair, bind, shapes, depths), nil
-	case feature.Bind[featv2.Returns]:
+	case feature.Bind[feat.Returns]:
 		return newResults(f.Pair, bind, shapes, depths), nil
 	}
 	return nil, fmt.Errorf("features: %s: unsupported Bind %T", f.ID, f.Bind)

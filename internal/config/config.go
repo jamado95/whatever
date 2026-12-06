@@ -13,7 +13,6 @@ import (
 
 type Config struct {
 	Providers     []ComponentConfig    `json:"providers"`
-	Strategies    []ComponentConfig    `json:"strategies"`
 	Features      []FeatureConfig      `json:"features"`
 	Universes     []UniverseConfig     `json:"universes"`
 	Subscriptions []SubscriptionConfig `json:"subscriptions"`
@@ -78,29 +77,25 @@ type ComponentConfig struct {
 	Disabled bool   `json:"disabled"`
 	// Name is a provider's instance identity, referenced by a subscription's
 	// provider field; it defaults to Type.
-	Name string `json:"-"`
-	// Subscriptions holds a strategy's subscription ID() references, resolved
-	// by the composition root rather than the component factory.
-	Subscriptions []string       `json:"-"`
-	Opts          map[string]any `json:"-"`
+	Name string         `json:"-"`
+	Opts map[string]any `json:"-"`
 }
 
-// EngineConfig separates the keys the composition root resolves into instances
-// (Strategies, Exporter) from the engine's own tuning, which stays raw under
-// Options for the engine factory to decode. Keeping the two key sets disjoint is
-// what lets each be validated strictly by exactly one reader. The provider is no
-// longer named here — subscriptions carry it.
+// EngineConfig separates the key the composition root resolves into an instance
+// (Exporter) from the engine's own tuning, which stays raw under Options for the
+// engine factory to decode. Keeping the two key sets disjoint is what lets each be
+// validated strictly by exactly one reader. The provider is no longer named here —
+// subscriptions carry it.
 type EngineConfig struct {
-	Type       string         `json:"type"`
-	Strategies []string       `json:"strategies"`
-	Exporter   map[string]any `json:"exporter"`
-	Options    map[string]any `json:"options"`
+	Type     string         `json:"type"`
+	Exporter map[string]any `json:"exporter"`
+	Options  map[string]any `json:"options"`
 }
 
 // Opts builds the option map handed to an engine factory: the raw options
 // block, into which the composition root injects resolved dependencies. The
-// resolution keys (strategies, exporter) are deliberately absent — they are this
-// package's to read, not the engine's.
+// resolution key (exporter) is deliberately absent — it is this package's to
+// read, not the engine's.
 func (e EngineConfig) Opts() map[string]any {
 	opts := make(map[string]any, 5)
 	if e.Options != nil {
@@ -136,23 +131,9 @@ func (c *ComponentConfig) UnmarshalJSON(data []byte) error {
 		c.Name = n
 	}
 
-	// subscriptions are a strategy's subscription references, read by the
-	// composition root.
-	if subs, ok := raw["subscriptions"].([]any); ok {
-		c.Subscriptions = make([]string, 0, len(subs))
-		for _, s := range subs {
-			str, ok := s.(string)
-			if !ok {
-				return fmt.Errorf("component %q: 'subscriptions' entries must be strings", c.Type)
-			}
-			c.Subscriptions = append(c.Subscriptions, str)
-		}
-	}
-
 	delete(raw, "type")
 	delete(raw, "disabled")
 	delete(raw, "name")
-	delete(raw, "subscriptions")
 	c.Opts = raw
 
 	return nil
