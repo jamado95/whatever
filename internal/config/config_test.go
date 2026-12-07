@@ -65,6 +65,20 @@ func TestLoadKeepsRaw(t *testing.T) {
 	}
 }
 
+// TestLoadRejectsTrailingContent covers content after the config object: an error, since Raw must
+// stay valid JSON; trailing whitespace is accepted.
+func TestLoadRejectsTrailingContent(t *testing.T) {
+	for _, tail := range []string{"\n// notes\n", "\n{}\n"} {
+		if _, err := Load(writeConfig(t, validConfig+tail)); err == nil ||
+			!strings.Contains(err.Error(), "content after the config object") {
+			t.Errorf("tail %q: error %v, want content after the config object", tail, err)
+		}
+	}
+	if _, err := Load(writeConfig(t, validConfig+"\n\n  \n")); err != nil {
+		t.Errorf("trailing whitespace: %v", err)
+	}
+}
+
 func TestSubscriptionID(t *testing.T) {
 	s := proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "binance_csv"}
 	if got := s.ID(); got != "BTCUSDT:1h:binance_csv" {
