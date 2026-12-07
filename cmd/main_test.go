@@ -230,6 +230,11 @@ func TestDescribe(t *testing.T) {
 		t.Fatalf("run = %d, want 0; log:\n%s", code, out.String())
 	}
 
+	if fi, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	} else if fi.Mode().Perm() != 0o600 {
+		t.Errorf("manifest mode %v, want 0600", fi.Mode().Perm())
+	}
 	got, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)

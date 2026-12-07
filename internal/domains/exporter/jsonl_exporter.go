@@ -182,7 +182,8 @@ func (e *JSONLExporter) Close() error {
 	}
 	b, err := e.manifest.Encode()
 	if err == nil {
-		err = os.WriteFile(filepath.Join(e.outputDir, base+".manifest.json"), b, 0o644)
+		// owner-only, as the rows: it embeds the config verbatim
+		err = os.WriteFile(filepath.Join(e.outputDir, base+".manifest.json"), b, 0o600)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to write manifest: %w", err)

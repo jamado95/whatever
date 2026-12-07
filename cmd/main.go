@@ -105,7 +105,8 @@ func writeManifest(path string, m proto.Manifest) error {
 		return err
 	}
 
-	return os.WriteFile(path, b, 0o644)
+	// owner-only, as a run's rows: it embeds the config verbatim
+	return os.WriteFile(path, b, 0o600)
 }
 
 // parts returns a joined error's parts, or err alone.

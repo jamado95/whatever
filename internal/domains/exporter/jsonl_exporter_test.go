@@ -141,6 +141,11 @@ func TestJSONLExporterManifest(t *testing.T) {
 			t.Fatalf("files = %v, want %v", names, want)
 		}
 
+		if fi, err := os.Stat(filepath.Join(dir, "eng_100_200.manifest.json")); err != nil {
+			t.Fatal(err)
+		} else if fi.Mode().Perm() != 0o600 {
+			t.Errorf("manifest mode %v, want 0600", fi.Mode().Perm())
+		}
 		b, err := os.ReadFile(filepath.Join(dir, "eng_100_200.manifest.json"))
 		if err != nil {
 			t.Fatal(err)
