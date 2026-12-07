@@ -11,9 +11,10 @@ Objective of this discussion: document the wiring and timing model, record the d
 ### Contract
 
 ```go
-type Runnable interface {   // internal/registry/registry.go:32
+type Runnable interface {   // internal/registry/registry.go
 	Run(ctx context.Context) error
 	Close()
+	Describe() proto.Manifest // what it built, without the config
 }
 ```
 
@@ -33,7 +34,7 @@ them in that order and is the only place that knows the topology.
 
 ### Dependency injection
 
-`cmd/` is a hand-written composition root, split into two phases joined by a `components` struct (`docs/plans/composition-root-split.md`). `instantiate` (`cmd/instantiate.go`) builds the subscriptions and the stream table, then creates the universes, enabled providers, feature specs and the exporter from the registries. `wire` (`cmd/wire.go`) validates cross-references, then stuffs resolved instances into the engine's option map under underscore-prefixed keys (`_streams`, `_providers`, `_features`, `_universes`, `_exporter`) and creates the engine. `build` (`cmd/main.go`) runs both and merges their errors. The engine factory type-asserts the instances back out.
+`cmd/` is a hand-written composition root, split into two phases joined by a `components` struct (`docs/plans/composition-root-split.md`). `instantiate` (`cmd/instantiate.go`) builds the subscriptions and the stream table, then creates the universes, enabled providers, feature specs and the exporter from the registries. `wire` (`cmd/wire.go`) validates cross-references, then stuffs resolved instances into the engine's option map under underscore-prefixed keys (`_streams`, `_providers`, `_features`, `_universes`, `_exporter`) and creates the engine. `build` (`cmd/main.go`) runs both and merges their errors. The engine factory type-asserts the instances back out. After `build`, `main` takes the engine's `Describe()` and adds the config as loaded: the run manifest, which `--describe <path>` writes without running ([[ui]]).
 
 The registry (`internal/registry/registry.go`) is a set of package-level, generic,
 mutex-guarded `map[string]Factory[T]`, populated by `init()` side-effect imports in `main.go`.
@@ -105,6 +106,9 @@ Option 2 is the likely answer; option 4 should happen either way.
 **One engine.** The v1 engines and the strategy contract deleted, `data_logger_v2` renamed
 `data_logger` (`docs/plans/v1-retirement.md`).
 
+**Run manifest.** The engine describes what it built — streams, universes, the feature graph — and
+`--describe <path>` writes it with the config (`docs/plans/ui/stage-0a-describe.md`).
+
 **Composition root.** Instantiation and wiring split into separate phases (`docs/plans/composition-root-split.md`).
 
 **Config typing.** Resolved and moved to [[config]] — component config structs decoded strictly by
@@ -129,6 +133,8 @@ closed by that work.
 
 - `data_logger` is the one engine: providers → data layer → pacer → feature engine → frame log and
   JSONL export to `data/exports/`; `configs/data_logger.json` runs unpaced, `limit` 10000.
+- `data_logger` describes itself (`Describe`); `make describe` writes the default config's manifest
+  to `data/manifests/`. Writing it beside every run's rows is `docs/plans/ui/stage-0b-run-manifest.md`.
 - `backtesting` is unstarted; engines running strategies, risk and execution wait on
   [[strategy-layer]], [[risk-management]] and [[execution-layer]].
 - `data_logger` has engine-level tests (`internal/engine/data_logger_test.go`) covering export, the

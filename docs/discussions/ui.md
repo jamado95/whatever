@@ -177,8 +177,9 @@ from rows, the Config view showing only a config file the user picks, unresolved
   - `proto.Manifest{Version, Config, Engine}`: the config as loaded, and the engine's description.
     The description types are plain data at the root of `internal/protocol` (`feature` imports the
     root, so the root cannot hold a `feature` type).
-  - Two `Describe` methods. `DataLogger.Describe()` returns the engine section: its options
-    (`limit`, `pacer`), the lookback, the stride, the streams, the universes and the features.
+  - Two `Describe` methods. `DataLogger.Describe()`, declared on `reg.Runnable`, returns the
+    manifest without its config: `Version` and the engine section — its options (`limit`, `pacer`),
+    the lookback, the stride, the streams, the universes and the features.
     `Graph.Describe(st)` returns the features: per composed ID, its type, variant, universe, pair or
     not, lookback, value kind (`float`, `int`, or a struct with its `json` field names), its
     dependencies' composed IDs by type, and the streams or pairs it runs on, as stream IDs.
@@ -188,8 +189,10 @@ from rows, the Config view showing only a config file the user picks, unresolved
   - Providers and the exporter do not describe themselves: the config holds their options.
   - The engine's instance ID is left out: it changes per build.
 - **The config is embedded as loaded.** `config.Load` keeps the bytes it read; no second read.
-- **`main` builds the manifest once**, after `build`: `cfg`'s bytes and `eng.Describe()`.
-  - `--describe` writes it and exits: a dry run, as `--validate-only`.
+- **`main` builds the manifest once**, after `build`: `eng.Describe()`, then `cfg`'s bytes as its
+  `Config`.
+  - `--describe <path>` writes it to a file and exits: a dry run, as `--validate-only`. An invalid
+    config writes nothing. `make describe` writes `data/manifests/<config stem>.manifest.json`.
   - A run hands it to the exporter before `Run`: `Exporter.Manifest(m)` stores it, with no I/O;
     `JSONLExporter.Close`, which names the rows, writes `<engine>_<first>_<last>.manifest.json`
     beside them. `Run` is unchanged. A run that reaches `Close` leaves both files; one killed hard
@@ -201,6 +204,9 @@ from rows, the Config view showing only a config file the user picks, unresolved
   - Referencing the config by file name (`<config>_<start>_<end>`): the UI would show today's file,
     not the run's.
   - Injecting the config into the engine or the exporter: `main` already holds it and joins the two.
+- **The manifest embeds the config, not its path.**
+- **Versioning.** `Version` starts at 1 and is bumped when a reader of the previous version would
+  misread a manifest: a field removed, renamed or changing meaning. Added fields do not bump it.
 - **The UI reads semantics from the manifest.** Feature types, pair or not and struct fields come
   from it; the UI's registry holds presentation only. Exports without a manifest fall back to the
   values' shape.
@@ -209,7 +215,9 @@ from rows, the Config view showing only a config file the user picks, unresolved
 
 ## Solution
 
-None yet. Main plan: `docs/plans/ui/main.md` (draft).
+Main plan: `docs/plans/ui/main.md`. Executed stages: `docs/plans/ui/stage-0a-describe.md` (the
+description types and `Manifest` in `internal/protocol`, `Graph.Describe`, `DataLogger.Describe` on
+`reg.Runnable`, `Config.Raw`, `--describe <path>` and `make describe`).
 
 ## Open Questions
 
@@ -221,17 +229,9 @@ None yet. Main plan: `docs/plans/ui/main.md` (draft).
    open time (the charting convention).
 4. **Studies' chart format.** What the generic renderer draws from: declared Vega-Lite specs (a
    Python study can emit them with Altair) or the UI's own chart descriptors.
-5. **Where `Describe` is declared.** On `reg.Runnable`, so every engine describes itself (the
-   compiler enforces it; `data_logger` is the only engine), or as an optional interface `main`
-   checks, `--describe` erroring on an engine without it. Leaning to `Runnable`.
-6. **Where `--describe` writes.** Stdout, with `make describe` writing somewhere the UI server lists,
-   e.g. `data/manifests/<config stem>.manifest.json`.
-7. **The config's path in the manifest.** `main` holds it; with it the UI can match the run's config
-   to a file under `configs/` and flag one whose content changed since.
-8. **Credentials.** The manifest copies the config verbatim into `data/exports/`. No config holds
+5. **Credentials.** The manifest copies the config verbatim into `data/exports/`. No config holds
    secrets today; one with a provider's API keys would put them in every export.
-9. **Manifest versioning.** `Version` starts at 1; which changes bump it.
-10. **Live engine.** Out of scope now; the source abstraction leaves room for a live endpoint.
+6. **Live engine.** Out of scope now; the source abstraction leaves room for a live endpoint.
 
 ## WIP
 
@@ -239,6 +239,9 @@ None yet. Main plan: `docs/plans/ui/main.md` (draft).
   main plan drafted.
 - 2026-12-07: rebased on the v1 retirement (`data_logger`, `Exporter`); the run manifest decided,
   replacing *No engine change*; iteration 0 added to the main plan.
+- 2026-12-07: stage 0a planned and executed: `Describe` on `reg.Runnable` returning the manifest,
+  `--describe <path>`, the config embedded without its path, the versioning rule. Next: stage 0b,
+  the manifest beside every run's rows.
 
 ## Resources
 

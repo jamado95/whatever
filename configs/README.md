@@ -265,6 +265,21 @@ per stream update:
 - `features` holds the values computed at the row's close, `{}` when none. A pair feature's value is
   keyed by the other stream's ID, and the same value is in the other stream's row.
 
+### Manifest
+
+`--describe <path>` (`make describe`) writes a config's manifest without running it: what the engine
+builds from the config, beside the config itself.
+
+| Field | Holds |
+|---|---|
+| `version` | The manifest format, `1` |
+| `config` | The config file as loaded |
+| `engine.type`, `engine.options` | The engine and its parsed options, defaults included |
+| `engine.lookback`, `engine.stride_ms` | Bars every result ring holds; ms per column |
+| `engine.streams` | The stream table in order: `id`, `symbol`, `timeframe`, `provider` (a derived stream's source's), `kind`, `source` (a derived stream's source ID), `period`, `window` |
+| `engine.universes` | By name: `streams` and `pairs`, by stream ID |
+| `engine.features` | By composed ID: `type`, `variant`, `universe` (its entry's), `pair`, `lookback`, `value` (`kind` `float`, `int` or `struct`, with a struct's `fields`), `deps` (type → composed ID), and the `streams` or `pairs` it runs on, dependencies pulled beyond their universe included |
+
 ## Common errors
 
 | Mistake | Error |

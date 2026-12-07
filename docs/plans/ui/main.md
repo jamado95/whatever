@@ -33,10 +33,12 @@ From [ui.md](../../discussions/ui.md):
 - **The run manifest.** `proto.Manifest{Version, Config, Engine}`: the config as loaded, and what the
   engine built.
   - Only the engine holds what it built: `features.Expand` runs in `data_logger`'s factory, and its
-    `Graph` is unexported. `DataLogger.Describe()` and `Graph.Describe(st)` are the two `Describe`
-    methods; streams and universes are described inside the former from their exported fields.
+    `Graph` is unexported. `DataLogger.Describe()`, on `reg.Runnable`, returns the manifest without
+    its config, and `Graph.Describe(st)` the features; streams and universes are described inside the
+    former from their exported fields.
   - `config.Load` keeps the bytes it read. Providers and the exporter do not describe themselves.
-  - `main` builds the manifest once, after `build`: `--describe` writes it and exits; a run hands it
+  - `main` builds the manifest once, after `build`, adding the config: `--describe <path>` writes it
+    and exits; a run hands it
     to the exporter (`Exporter.Manifest`), which writes it beside the rows on `Close`. `Run` is
     unchanged.
 - **Semantics from the manifest.** The UI's feature-type registry holds presentation only; exports
@@ -100,8 +102,8 @@ From [ui.md](../../discussions/ui.md):
 
 Tiered. Stage docs live beside this one, produced iteratively:
 
-- `stage-0a-describe.md` — *to plan.*
-- `stage-0b-run-manifest.md` — *to plan.*
+- `stage-0a-describe.md` — executed.
+- `stage-0b-run-manifest.md` — planned.
 - `stage-1-shell.md` — *to plan.*
 - `stage-2-runs.md` — *to plan.*
 - `stage-3-chart.md` — *to plan.*
@@ -135,8 +137,8 @@ running it; every run writes its manifest beside its rows.
 ```
 config.Load ─▶ cfg (+ raw bytes)
 build: instantiate ─▶ wire ─▶ data_logger's factory: features.Expand ─▶ Graph
-main:  m := proto.Manifest{Config: cfg.Raw, Engine: eng.Describe()}
-         ├─ --describe ─▶ write m, exit
+main:  m := eng.Describe(); m.Config = cfg.Raw
+         ├─ --describe <path> ─▶ write m, exit
          └─ run ─▶ exporter.Manifest(m) ─▶ eng.Run ─▶ … ─▶ exporter.Close:
                     data_logger_<first>_<last>.jsonl + data_logger_<first>_<last>.manifest.json
 ```
@@ -155,7 +157,7 @@ main:  m := proto.Manifest{Config: cfg.Raw, Engine: eng.Describe()}
   - `internal/engine/data_logger.go`: `DataLogger` keeps its universes; `Describe()` builds the
     streams and universes from their exported fields and adds `Graph.Describe(e.streams)`, the
     options and the lookback.
-  - `internal/registry` or `cmd`: where `Describe` is declared (Open items).
+  - `internal/registry`: `Runnable` declares `Describe() proto.Manifest`.
   - `internal/config/config.go`: `Config.Raw` (`json:"-"`), the bytes `Load` read.
   - `cmd/main.go`: the `--describe` flag, after `build`; `Makefile`: `describe`.
 - **Boundary:** nothing is written by a run; `Exporter` is unchanged.
@@ -345,12 +347,8 @@ values, rolling streams, and several streams at once.
 
 ## Open items to resolve within stages
 
-- Where `Describe` is declared: `reg.Runnable` or an optional interface (stage 0a;
-  [ui.md](../../discussions/ui.md) Open Questions 5).
-- Where `--describe` writes, and where `make describe` puts it for the UI (stage 0a; Open Questions 6).
-- Whether the manifest records the config's path (stage 0a; Open Questions 7).
-- Which changes bump the manifest's `Version` (stage 0a; Open Questions 9).
-- Credentials in the embedded config: not resolved by a stage (Open Questions 8).
+- Credentials in the embedded config: not resolved by a stage ([ui.md](../../discussions/ui.md)
+  Open Questions 5).
 - The linter and formatter: ESLint with Prettier, or Biome (stage 1).
 - Exact versions, pinned in stage 1.
 - Columnar formats for large exports (Parquet / Arrow): revisited once an export no longer parses

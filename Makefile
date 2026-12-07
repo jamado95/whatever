@@ -1,4 +1,4 @@
-.PHONY: build run validate test lint fmt tidy check
+.PHONY: build run validate describe test lint fmt tidy check
 
 GO := go
 
@@ -17,6 +17,11 @@ lint:
 # no export files are written.
 validate:
 	$(GO) run ./cmd --config $(CONFIG) --validate-only
+
+# Write a config's manifest — the config and what the engine builds from it —
+# without running the engine, to data/manifests/<config stem>.manifest.json.
+describe:
+	$(GO) run ./cmd --config $(CONFIG) --describe data/manifests/$(basename $(notdir $(CONFIG))).manifest.json
 
 # Script paths
 BINANCE_KLINES := cmd/scripts/binance_download_klines/binance_download_klines.go

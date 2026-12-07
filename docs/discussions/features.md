@@ -369,8 +369,9 @@ the pair table kept by stream). Then `docs/plans/v1-retirement.md`: the original
 `Snapshot` and `SortedWindow` deleted; `featuresv2` renamed into `internal/domains/features`,
 `reg.FeatureTypes` into `reg.Features`, `data_logger_v2` into `data_logger` and `ExporterV2` into
 `Exporter`; one value test per type, and every type against a brute-force evaluation on the reference
-dataset; step 6 removed the originals' 6-decimal rounding. The stages above name components as they
-were then.
+dataset; step 6 removed the originals' 6-decimal rounding. Then `docs/plans/ui/stage-0a-describe.md`:
+`Graph.Describe`, each composed ID's type, variant, universe, value type, dependencies and
+coordinates, for the run manifest ([[ui]]). The stages above name components as they were then.
 
 ### Node shape
 

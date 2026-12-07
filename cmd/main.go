@@ -2,14 +2,18 @@ package main
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"whatever/internal/config"
 	"whatever/internal/logger"
+	proto "whatever/internal/protocol"
 	reg "whatever/internal/registry"
 
 	// side-effect imports
@@ -27,16 +31,31 @@ const defaultConfigPath = "configs/data_logger.json"
 
 func main() {
 	log := logger.NewLogger(logger.DefaultLoggerConfig())
+	os.Exit(run(os.Args[1:], log))
+}
 
-	configPath := flag.String("config", defaultConfigPath, "path to the config file")
-	validateOnly := flag.Bool("validate-only", false,
+/*
+run parses args, loads and builds the config, then validates it, describes it or runs its engine. It
+returns the exit code: 0 on success, 1 on config or run errors, 2 on a flag error.
+*/
+func run(args []string, log *logger.Logger) int {
+	fs := flag.NewFlagSet("whatever", flag.ContinueOnError)
+	configPath := fs.String("config", defaultConfigPath, "path to the config file")
+	validateOnly := fs.Bool("validate-only", false,
 		"validate the config and exit without running the engine")
-	flag.Parse()
+	describePath := fs.String("describe", "",
+		"write the config's manifest to this path and exit without running the engine")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
 
 	cfg, err := config.Load(*configPath)
 	if err != nil {
 		reportErrors(log, *configPath, []error{err})
-		os.Exit(1)
+		return 1
 	}
 
 	// Construction is side-effect free — no factory performs I/O, which is what
@@ -45,12 +64,23 @@ func main() {
 	eng, errs := build(cfg, log)
 	if len(errs) > 0 {
 		reportErrors(log, *configPath, errs)
-		os.Exit(1)
+		return 1
+	}
+
+	if *describePath != "" {
+		m := eng.Describe()
+		m.Config = cfg.Raw
+		if err := writeManifest(*describePath, m); err != nil {
+			log.Error(err, fmt.Sprintf("%s: describe failed", *configPath))
+			return 1
+		}
+		log.Info(fmt.Sprintf("%s: manifest written to %s", *configPath, *describePath))
+		return 0
 	}
 
 	if *validateOnly {
 		log.Info(fmt.Sprintf("%s: config valid", *configPath))
-		return
+		return 0
 	}
 
 	ctx, cancel := signal.NotifyContext(context.Background(),
@@ -61,10 +91,24 @@ func main() {
 
 	if err := eng.Run(ctx); err != nil {
 		log.Error(err, "engine stopped with error")
-		os.Exit(1)
+		return 1
 	}
 
 	log.Info("whtv shutdown complete")
+	return 0
+}
+
+// writeManifest writes m to path, indented, creating its directory.
+func writeManifest(path string, m proto.Manifest) error {
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+
+	return os.WriteFile(path, append(b, '\n'), 0o644)
 }
 
 // parts returns a joined error's parts, or err alone.
