@@ -95,8 +95,8 @@ func TestJSONLExporter(t *testing.T) {
 
 /*
 TestJSONLExporterManifest covers the manifest beside the rows: under their base name, decoding to
-what was stored, its config compared as JSON since it is re-indented; and no file after Manifest and
-Close without Init. TestJSONLExporter covers no manifest file without Manifest.
+what was stored, its config compared as JSON since it is re-indented; and no file without a row
+exported, the temp file removed, nor after Manifest and Close without Init. TestJSONLExporter covers no manifest file without Manifest.
 */
 func TestJSONLExporterManifest(t *testing.T) {
 	m := proto.Manifest{
@@ -163,6 +163,21 @@ func TestJSONLExporterManifest(t *testing.T) {
 		got.Config, want.Config = nil, nil
 		if !reflect.DeepEqual(got, want) {
 			t.Errorf("manifest = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("not without a row", func(t *testing.T) {
+		dir := t.TempDir()
+		e := newJSONL(t, dir)
+		e.Manifest(m)
+		if err := e.Init(); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Errorf("files = %v (err %v), want none, the temp file removed", entries, err)
 		}
 	})
 

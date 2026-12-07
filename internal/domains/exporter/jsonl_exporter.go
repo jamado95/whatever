@@ -47,7 +47,8 @@ func (c *JSONLExporterConfig) Validate() error {
 /*
 JSONLExporter writes each row as one JSON line, to a temp file in outputDir renamed on Close to
 <engine>_<first close>_<last close>.jsonl. With a manifest stored, Close then writes it beside the
-rows, as <engine>_<first close>_<last close>.manifest.json.
+rows, as <engine>_<first close>_<last close>.manifest.json. Without a row exported, Close removes the
+temp file and writes nothing.
 */
 type JSONLExporter struct {
 	outputDir string
@@ -58,6 +59,7 @@ type JSONLExporter struct {
 	encoder  *json.Encoder
 	mu       sync.Mutex
 
+	rows     int
 	startTs  int64
 	endTs    int64
 	manifest *proto.Manifest // nil: no manifest file
@@ -119,6 +121,7 @@ func (e *JSONLExporter) Export(row proto.Row) error {
 		return fmt.Errorf("exporter not initialized")
 	}
 
+	e.rows++
 	c := row.Candle
 	if e.startTs == 0 || c.CloseTs < e.startTs {
 		e.startTs = c.CloseTs
@@ -154,6 +157,16 @@ func (e *JSONLExporter) Close() error {
 	}
 	if err := e.file.Close(); err != nil {
 		return err
+	}
+
+	// a run that exported nothing, as one failing before its first frame, leaves no files
+	if e.rows == 0 {
+		e.file = nil
+		e.encoder = nil
+		if err := os.Remove(e.tempPath); err != nil {
+			return fmt.Errorf("failed to remove temp file: %w", err)
+		}
+		return nil
 	}
 
 	base := fmt.Sprintf("%s_%d_%d", e.engine, e.startTs, e.endTs)
