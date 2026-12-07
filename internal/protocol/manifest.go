@@ -15,6 +15,15 @@ type Manifest struct {
 	Engine  EngineDescription `json:"engine"`
 }
 
+// Encode returns m as every manifest file holds it: JSON indented by two spaces, newline-terminated.
+func (m Manifest) Encode() ([]byte, error) {
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return nil, err
+	}
+	return append(b, '\n'), nil
+}
+
 /*
 EngineDescription is what an engine built: its parsed options, its lookback and stride, the stream
 table, the universes and the features. Streams and features are named by ID, never by index.

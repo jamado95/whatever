@@ -39,3 +39,32 @@ func TestManifestJSON(t *testing.T) {
 		t.Errorf("manifest:\n%s\nwant:\n%s", b, want)
 	}
 }
+
+// TestManifestEncode covers the file form: indented by two spaces, newline-terminated.
+func TestManifestEncode(t *testing.T) {
+	m := Manifest{Version: ManifestVersion, Config: json.RawMessage(`{"a":1}`),
+		Engine: EngineDescription{Type: "e", Lookback: 1}}
+	b, err := m.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{
+  "version": 1,
+  "config": {
+    "a": 1
+  },
+  "engine": {
+    "type": "e",
+    "options": null,
+    "lookback": 1,
+    "stride_ms": 0,
+    "streams": null,
+    "universes": null,
+    "features": null
+  }
+}
+`
+	if string(b) != want {
+		t.Errorf("Encode:\n%s\nwant:\n%s", b, want)
+	}
+}

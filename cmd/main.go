@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -98,9 +97,9 @@ func run(args []string, log *logger.Logger) int {
 	return 0
 }
 
-// writeManifest writes m to path, indented, creating its directory.
+// writeManifest writes m, encoded, to path, creating its directory.
 func writeManifest(path string, m proto.Manifest) error {
-	b, err := json.MarshalIndent(m, "", "  ")
+	b, err := m.Encode()
 	if err != nil {
 		return err
 	}
@@ -108,7 +107,7 @@ func writeManifest(path string, m proto.Manifest) error {
 		return err
 	}
 
-	return os.WriteFile(path, append(b, '\n'), 0o644)
+	return os.WriteFile(path, b, 0o644)
 }
 
 // parts returns a joined error's parts, or err alone.

@@ -16,14 +16,15 @@ main: m := eng.Describe(); m.Config = cfg.Raw
 ## Decisions
 
 - **`Exporter.Manifest(m Manifest)` stores the manifest; no I/O.** Any exporter may ignore it.
-- **Written on `Close`, after the rows are renamed**, under their base name, indented as
-  `--describe` writes it. A run that reaches `Close` leaves both files; one killed hard leaves
+- **Written on `Close`, after the rows are renamed**, under their base name, as
+  `Manifest.Encode()` returns it. A run that reaches `Close` leaves both files; one killed hard leaves
   neither. No manifest file without `Manifest`, nor without `Init` (`Close` is then a no-op).
 - **`build` returns the exporter** with the engine; `main` hands it the manifest when it is not nil.
   `DataLogger.Run` and the rows are unchanged.
-- **No shared writer.** `cmd`'s `writeManifest` and the exporter each encode with
-  `json.MarshalIndent(m, "", "  ")` and a trailing newline: two call sites of a few lines, in packages
-  that share only `internal/protocol`, which holds no I/O.
+- **One encoding, two writers.** `Manifest.Encode()` (`internal/protocol`, no I/O) holds the file
+  form: indented by two spaces, newline-terminated. `cmd`'s `writeManifest` and the exporter each
+  write its bytes. `--describe` does not go through the exporter: the exporter is optional, names its
+  files by the run's closes, and writes into its `output_dir`.
 
 ## Step 1 — `Exporter.Manifest`
 
@@ -36,7 +37,7 @@ its rows; called before `Init`.
 
 - `JSONLExporter` gains `manifest *proto.Manifest`; `Manifest` stores it under `mu`.
 - `Close`, after the rename, when a manifest is stored: writes
-  `<engine>_<first>_<last>.manifest.json` into `outputDir`. Its error is returned, wrapped.
+  `<engine>_<first>_<last>.manifest.json` into `outputDir`, `Manifest.Encode()`'s bytes. Its error is returned, wrapped.
 - The type's doc comment names the manifest file.
 
 ### Changes — `internal/engine/data_logger_test.go`
