@@ -123,7 +123,7 @@ func (r *results[T]) skip(ring int, col int64, s frame.State) {
 
 /*
 value describes a value type: float64 as float, int as int, and a struct as struct with its
-exported fields' json names, as encoding/json names them, in field order. Any other type is its kind's
+fields' json names (jsonFields). Any other type is its kind's
 name; newColumn admits none.
 */
 func (r *results[T]) value() proto.ValueDescription {
@@ -135,25 +135,39 @@ func (r *results[T]) value() proto.ValueDescription {
 	case reflect.Int:
 		return proto.ValueDescription{Kind: "int"}
 	case reflect.Struct:
-		d := proto.ValueDescription{Kind: "struct"}
-		for i := range typeT.NumField() {
-			f := typeT.Field(i)
-			if !f.IsExported() {
-				continue
-			}
-			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
-			switch name {
-			case "-":
-				continue
-			case "":
-				name = f.Name
-			}
-			d.Fields = append(d.Fields, name)
-		}
-		return d
+		return proto.ValueDescription{Kind: "struct", Fields: jsonFields(typeT)}
 	}
 
 	return proto.ValueDescription{Kind: typeT.Kind().String()}
+}
+
+// jsonFields is a struct's fields as encoding/json names them, in field order: an untagged embedded
+// struct's fields promoted in its place, "-" and unexported fields skipped.
+func jsonFields(t reflect.Type) []string {
+	var names []string
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "-" {
+			continue
+		}
+		ft := f.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		if f.Anonymous && name == "" && ft.Kind() == reflect.Struct {
+			names = append(names, jsonFields(ft)...)
+			continue
+		}
+		if !f.IsExported() {
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 // alloc allocates the buffer, then each copy as deep as its stream's depth.

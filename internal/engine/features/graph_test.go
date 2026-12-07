@@ -348,17 +348,24 @@ func TestGraphDescribe(t *testing.T) {
 }
 
 // TestResultsValue covers a struct value's fields: json names, the field name untagged, "-" and
-// unexported fields skipped.
+// unexported fields skipped, an untagged embedded struct's fields promoted and a tagged one named.
 func TestResultsValue(t *testing.T) {
+	type Stats struct {
+		Mean float64 `json:"mean"`
+		Std  float64 `json:"std"`
+	}
+	type Inner struct{ X float64 }
 	type value struct {
-		A      float64 `json:"a,omitempty"`
+		A float64 `json:"a,omitempty"`
+		Stats
 		B      float64
 		Hidden float64 `json:"-"`
 		c      float64
+		*Inner `json:"inner"`
 	}
 	_ = value{}.c
 	got := (&results[value]{}).value()
-	want := proto.ValueDescription{Kind: "struct", Fields: []string{"a", "B"}}
+	want := proto.ValueDescription{Kind: "struct", Fields: []string{"a", "mean", "std", "B", "inner"}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("value = %+v, want %+v", got, want)
 	}
