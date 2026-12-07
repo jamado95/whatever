@@ -46,7 +46,8 @@ func (c *JSONLExporterConfig) Validate() error {
 
 /*
 JSONLExporter writes each row as one JSON line, to a temp file in outputDir renamed on Close to
-<engine>_<first close>_<last close>.jsonl.
+<engine>_<first close>_<last close>.jsonl. With a manifest stored, Close then writes it beside the
+rows, as <engine>_<first close>_<last close>.manifest.json.
 */
 type JSONLExporter struct {
 	outputDir string
@@ -57,8 +58,9 @@ type JSONLExporter struct {
 	encoder  *json.Encoder
 	mu       sync.Mutex
 
-	startTs int64
-	endTs   int64
+	startTs  int64
+	endTs    int64
+	manifest *proto.Manifest // nil: no manifest file
 }
 
 // rowRecord is a row as written: its fields in the record's order.
@@ -77,6 +79,13 @@ type rowRecord struct {
 
 func (e *JSONLExporter) ID() string {
 	return JSONLExporterID
+}
+
+// Manifest stores m for Close to write beside the rows.
+func (e *JSONLExporter) Manifest(m proto.Manifest) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.manifest = &m
 }
 
 func (e *JSONLExporter) Init() error {
@@ -147,12 +156,23 @@ func (e *JSONLExporter) Close() error {
 		return err
 	}
 
-	filename := fmt.Sprintf("%s_%d_%d.jsonl", e.engine, e.startTs, e.endTs)
-	if err := os.Rename(e.tempPath, filepath.Join(e.outputDir, filename)); err != nil {
+	base := fmt.Sprintf("%s_%d_%d", e.engine, e.startTs, e.endTs)
+	if err := os.Rename(e.tempPath, filepath.Join(e.outputDir, base+".jsonl")); err != nil {
 		return fmt.Errorf("failed to rename temp file: %w", err)
 	}
 
 	e.file = nil
 	e.encoder = nil
+
+	if e.manifest == nil {
+		return nil
+	}
+	b, err := e.manifest.Encode()
+	if err == nil {
+		err = os.WriteFile(filepath.Join(e.outputDir, base+".manifest.json"), b, 0o644)
+	}
+	if err != nil {
+		return fmt.Errorf("failed to write manifest: %w", err)
+	}
 	return nil
 }

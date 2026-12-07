@@ -16,6 +16,9 @@ type Row struct {
 // Exporter writes rows out of the engine.
 type Exporter interface {
 	ID() string
+	// Manifest stores the run's manifest, for the exporter to write beside its rows; called before
+	// Init. It performs no I/O.
+	Manifest(m Manifest)
 	Init() error
 	Export(row Row) error
 	Close() error
