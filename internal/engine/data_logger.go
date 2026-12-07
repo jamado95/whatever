@@ -69,6 +69,7 @@ func init() {
 		return &DataLogger{
 			id:        id,
 			streams:   streams,
+			universes: universes,
 			providers: providers,
 			graph:     graph,
 			exporter:  exporter,
@@ -90,6 +91,7 @@ layer is then closed, then the exporter. It runs once, as its graph does.
 type DataLogger struct {
 	id        string
 	streams   *proto.Streams
+	universes map[string]proto.Universe // by name; kept for Describe
 	providers map[proto.Subscription]proto.DataProvider
 	graph     *features.Graph // validated and bound by the factory
 	exporter  proto.Exporter  // nil: frames are logged only
@@ -274,6 +276,60 @@ func fillFeatures(dst map[string]any, fv feature.FeaturesView, s int, ids []stri
 		if len(m) > 0 {
 			dst[id] = m
 		}
+	}
+}
+
+/*
+Describe returns the manifest of what the factory built, its Config nil: the options, the lookback
+and stride, the stream table in order, the universes by name and the feature graph, streams by ID.
+*/
+func (e *DataLogger) Describe() proto.Manifest {
+	ids := func(index []int) []string {
+		out := make([]string, len(index))
+		for i, s := range index {
+			out[i] = e.streams.All[s].Sub.ID()
+		}
+		return out
+	}
+
+	streams := make([]proto.StreamDescription, len(e.streams.All))
+	for i, s := range e.streams.All {
+		var source string
+		if s.Source >= 0 {
+			source = e.streams.All[s.Source].Sub.ID()
+		}
+		streams[i] = proto.StreamDescription{
+			ID:        s.Sub.ID(),
+			Symbol:    s.Sub.Symbol,
+			Timeframe: s.Sub.Timeframe,
+			Provider:  e.streams.Provider(i),
+			Kind:      s.Kind,
+			Source:    source,
+			Period:    s.Period,
+			Window:    s.Window,
+		}
+	}
+
+	universes := make(map[string]proto.UniverseDescription, len(e.universes))
+	for name, u := range e.universes {
+		pairs := make([][2]string, len(u.Pairs))
+		for i, p := range u.Pairs {
+			pairs[i] = [2]string(ids(p[:]))
+		}
+		universes[name] = proto.UniverseDescription{Name: name, Streams: ids(u.Index), Pairs: pairs}
+	}
+
+	return proto.Manifest{
+		Version: proto.ManifestVersion,
+		Engine: proto.EngineDescription{
+			Type:      DataLoggerID,
+			Options:   e.cfg,
+			Lookback:  e.graph.Lookback(),
+			StrideMs:  e.streams.Stride,
+			Streams:   streams,
+			Universes: universes,
+			Features:  e.graph.Describe(e.streams),
+		},
 	}
 }
 

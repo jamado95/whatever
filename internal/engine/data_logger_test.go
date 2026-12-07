@@ -8,6 +8,7 @@ import (
 	"errors"
 	"maps"
 	"math"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -239,7 +240,8 @@ func newTestDataLogger(t *testing.T, cfg DataLoggerOptions, exp proto.Exporter,
 			all.Pairs = append(all.Pairs, [2]int{i, j})
 		}
 	}
-	graph, err := features.Expand(streams, map[string]proto.Universe{"all": all}, specs)
+	universes := map[string]proto.Universe{"all": all}
+	graph, err := features.Expand(streams, universes, specs)
 	if err != nil {
 		t.Fatalf("Expand: %v", err)
 	}
@@ -248,6 +250,7 @@ func newTestDataLogger(t *testing.T, cfg DataLoggerOptions, exp proto.Exporter,
 	return &DataLogger{
 		id:        "test",
 		streams:   streams,
+		universes: universes,
 		providers: m,
 		graph:     graph,
 		exporter:  exp,
@@ -560,6 +563,61 @@ func TestDataLoggerNoExporter(t *testing.T) {
 	}
 	if n := len(frames(t, out)); n != 24 || fired != 24 {
 		t.Errorf("%d frames and %d pair values, want 24 and 24", n, fired)
+	}
+}
+
+/*
+TestDataLoggerDescribe covers the manifest of what the engine built: version, options, lookback and
+stride; direct and derived streams in table order, a derived one's provider and source by ID; the
+universe's streams and pairs by ID; and the features by composed ID, without the config.
+*/
+func TestDataLoggerDescribe(t *testing.T) {
+	const (
+		d1d = "BTCUSDT:1d:p1d"
+		d5m = "BTCUSDT:5m:p5m"
+		r1h = "BTCUSDT:1h:derived_BTCUSDT:5m:p5m"
+	)
+	fired := 0
+	opts := DataLoggerOptions{Limit: 5, Pacer: fixedPacer(time.Millisecond)}
+	e, _ := newTestDataLogger(t, opts, nil, map[proto.Subscription]*barProvider{
+		sub5mDerive1h: {}, sub1d: {},
+	}, returns1(t), spread(&fired))
+
+	all := []string{d1d, d5m, r1h}
+	pairs := [][2]string{{d1d, d5m}, {d1d, r1h}, {d5m, r1h}}
+	want := proto.Manifest{
+		Version: proto.ManifestVersion,
+		Engine: proto.EngineDescription{
+			Type:     DataLoggerID,
+			Options:  opts,
+			Lookback: 2,
+			StrideMs: fiveMinMs,
+			Streams: []proto.StreamDescription{
+				{ID: d1d, Symbol: "BTCUSDT", Timeframe: proto.Timeframe1d, Provider: "p1d",
+					Kind: proto.StreamDirect, Period: 288, Window: 1},
+				{ID: d5m, Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p5m",
+					Kind: proto.StreamDirect, Period: 1, Window: 1},
+				{ID: r1h, Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p5m",
+					Kind: proto.StreamDerived, Source: d5m, Period: 1, Window: 12},
+			},
+			Universes: map[string]proto.UniverseDescription{
+				"all": {Name: "all", Streams: all, Pairs: pairs},
+			},
+			Features: map[string]proto.FeatureDescription{
+				"returns_1": {ID: "returns_1", Type: feat.ReturnsID, Variant: "returns_1", Lookback: 2,
+					Value:   proto.ValueDescription{Kind: "struct", Fields: []string{"simple", "log"}},
+					Streams: all},
+				"spread": {ID: "spread", Type: "spread", Variant: "spread", Universe: "all", Pair: true,
+					Lookback: 1, Value: proto.ValueDescription{Kind: "float"}, Pairs: pairs},
+			},
+		},
+	}
+
+	got := e.Describe()
+	if !reflect.DeepEqual(got, want) {
+		gj, _ := json.MarshalIndent(got, "", "  ")
+		wj, _ := json.MarshalIndent(want, "", "  ")
+		t.Errorf("manifest:\n%s\nwant:\n%s", gj, wj)
 	}
 }
 

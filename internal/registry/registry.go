@@ -33,6 +33,9 @@ var (
 type Runnable interface {
 	Run(ctx context.Context) error
 	Close()
+	// Describe returns the manifest of what the engine built, without the config, which it does not
+	// hold.
+	Describe() proto.Manifest
 }
 
 // Factory creates a component from options
