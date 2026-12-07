@@ -17,6 +17,8 @@ type Config struct {
 	Universes     []UniverseConfig     `json:"universes"`
 	Subscriptions []SubscriptionConfig `json:"subscriptions"`
 	Engine        EngineConfig         `json:"engine"`
+
+	Raw []byte `json:"-"` // the file's bytes, as Load read them
 }
 
 // SubscriptionConfig is a subscriptions entry, built by the composition root with
@@ -156,6 +158,7 @@ func Load(path string) (*Config, error) {
 		return nil, errors.Join(errs...)
 	}
 
+	cfg.Raw = data
 	return &cfg, nil
 }
 

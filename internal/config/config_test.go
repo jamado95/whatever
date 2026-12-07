@@ -52,6 +52,19 @@ func TestLoadSubscriptions(t *testing.T) {
 	}
 }
 
+// TestLoadKeepsRaw covers Raw: the file's bytes unchanged, whitespace and key order included.
+func TestLoadKeepsRaw(t *testing.T) {
+	body := "{\"engine\":{\"type\":\"data_logger\"},\n\n  \"subscriptions\": [{ \"symbol\": \"BTCUSDT\", " +
+		"\"timeframe\": \"1h\", \"provider\": \"binance_csv\" }]}\n"
+	cfg, err := Load(writeConfig(t, body))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if string(cfg.Raw) != body {
+		t.Errorf("Raw = %q, want %q", cfg.Raw, body)
+	}
+}
+
 func TestSubscriptionID(t *testing.T) {
 	s := proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "binance_csv"}
 	if got := s.ID(); got != "BTCUSDT:1h:binance_csv" {
