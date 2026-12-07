@@ -33,14 +33,12 @@ From [ui.md](../../discussions/ui.md):
 - **The run manifest.** `proto.Manifest{Version, Config, Engine}`: the config as loaded, and what the
   engine built.
   - Only the engine holds what it built: `features.Expand` runs in `data_logger`'s factory, and its
-    `Graph` is unexported. `DataLogger.Describe()`, on `reg.Runnable`, returns the manifest without
-    its config, and `Graph.Describe(st)` the features; streams and universes are described inside the
+    `Graph` is unexported. `DataLogger.Describe()`, on `reg.Runnable`, returns the whole manifest,
+    the config injected by `wire` as `_config`, and `Graph.Describe(st)` the features; streams and universes are described inside the
     former from their exported fields.
   - `config.Load` keeps the bytes it read. Providers and the exporter do not describe themselves.
-  - `main` builds the manifest once, after `build`, adding the config: `--describe <path>` writes it
-    and exits; a run hands it
-    to the exporter (`Exporter.Manifest`), which writes it beside the rows on `Close`. `Run` is
-    unchanged.
+  - `--describe <path>` writes `eng.Describe()` and exits; `Run` hands it to the exporter
+    (`Exporter.Manifest`) before `Init`, which writes it beside the rows on `Close`.
 - **Semantics from the manifest.** The UI's feature-type registry holds presentation only; exports
   without a manifest fall back to the values' shape.
 - **Studies:** shell and generic renderer only.
@@ -103,7 +101,7 @@ From [ui.md](../../discussions/ui.md):
 Tiered. Stage docs live beside this one, produced iteratively:
 
 - `stage-0a-describe.md` — executed.
-- `stage-0b-run-manifest.md` — planned.
+- `stage-0b-run-manifest.md` — executed.
 - `stage-1-shell.md` — *to plan.*
 - `stage-2-runs.md` — *to plan.*
 - `stage-3-chart.md` — *to plan.*
@@ -136,11 +134,10 @@ running it; every run writes its manifest beside its rows.
 
 ```
 config.Load ─▶ cfg (+ raw bytes)
-build: instantiate ─▶ wire ─▶ data_logger's factory: features.Expand ─▶ Graph
-main:  m := eng.Describe(); m.Config = cfg.Raw
-         ├─ --describe <path> ─▶ write m, exit
-         └─ run ─▶ exporter.Manifest(m) ─▶ eng.Run ─▶ … ─▶ exporter.Close:
-                    data_logger_<first>_<last>.jsonl + data_logger_<first>_<last>.manifest.json
+build: instantiate ─▶ wire (_config: cfg.Raw) ─▶ data_logger's factory: features.Expand ─▶ Graph
+main:  ├─ --describe <path> ─▶ write eng.Describe(), exit
+       └─ eng.Run ─▶ exporter.Manifest(eng.Describe()) ─▶ exporter.Init ─▶ … ─▶ exporter.Close:
+                       data_logger_<first>_<last>.jsonl + data_logger_<first>_<last>.manifest.json
 ```
 
 ### Stage 0a — the description and `--describe`
@@ -179,10 +176,10 @@ main:  m := eng.Describe(); m.Config = cfg.Raw
   - `internal/protocol/exporter.go`: `Exporter.Manifest(m Manifest)`, storing it; no I/O.
   - `internal/domains/exporter/jsonl_exporter.go`: `Close`, after renaming the rows, writes
     `<engine>_<first>_<last>.manifest.json` beside them when a manifest is stored.
-  - `cmd/main.go`: `build` also returns the exporter; `main` hands it the manifest before `Run`.
-  - `internal/engine/data_logger_test.go`: `recordingExporter.Manifest`; `cmd/main_test.go`: `build`'s
-    callers.
-- **Boundary:** `DataLogger.Run` and the rows are unchanged.
+  - `cmd/wire.go`: `_config`; `internal/engine/data_logger.go`: the engine keeps it, `Describe`
+    returns it, `Run` hands the exporter `Describe()` before `Init`.
+  - `internal/engine/data_logger_test.go`: `recordingExporter.Manifest`, the factory's `_config`.
+- **Boundary:** the rows are unchanged.
 - **Acceptance:**
   - after `Init`, `Export`s and `Close`, the manifest sits beside the rows under their base name and
     decodes to what was stored;

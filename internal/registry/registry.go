@@ -33,8 +33,7 @@ var (
 type Runnable interface {
 	Run(ctx context.Context) error
 	Close()
-	// Describe returns the manifest of what the engine built, without the config, which it does not
-	// hold.
+	// Describe returns the manifest of what the engine built, with the config it was built from.
 	Describe() proto.Manifest
 }
 

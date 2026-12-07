@@ -3,14 +3,15 @@
 ## Context
 
 [main.md](main.md) stage 0b, on [stage 0a](stage-0a-describe.md). After 0a, `main` builds the
-manifest for `--describe` only. This stage hands it to the exporter before `Run`, and the JSONL
-exporter writes it beside the rows when it names them on `Close`.
+manifest for `--describe` only, adding the config to `eng.Describe()`. This stage has the engine hold
+the config and hand its manifest to its exporter, and the JSONL exporter write it beside the rows
+when it names them on `Close`.
 
 ```
-main: m := eng.Describe(); m.Config = cfg.Raw
-      exp.Manifest(m) ─▶ eng.Run ─▶ … ─▶ exp.Close:
-          data_logger_<first>_<last>.jsonl
-          data_logger_<first>_<last>.manifest.json
+wire: _config = cfg.Raw ─▶ data_logger keeps it
+eng.Run: exp.Manifest(eng.Describe()) ─▶ exp.Init ─▶ … ─▶ exp.Close:
+             data_logger_<first>_<last>.jsonl
+             data_logger_<first>_<last>.manifest.json
 ```
 
 ## Decisions
@@ -19,8 +20,14 @@ main: m := eng.Describe(); m.Config = cfg.Raw
 - **Written on `Close`, after the rows are renamed**, under their base name, as
   `Manifest.Encode()` returns it. A run that reaches `Close` leaves both files; one killed hard leaves
   neither. No manifest file without `Manifest`, nor without `Init` (`Close` is then a no-op).
-- **`build` returns the exporter** with the engine; `main` hands it the manifest when it is not nil.
-  `DataLogger.Run` and the rows are unchanged.
+- **The engine holds the config and hands out its manifest** (revised during step 2; first planned as
+  `build` returning the exporter and `main` handing it the manifest):
+  - `wire` injects the config as loaded as `_config` (`json.RawMessage`), required; the engine keeps
+    it.
+  - `Describe()` is pure and returns the whole manifest, `Config` included; `--describe` writes it
+    as is.
+  - `Run` hands its exporter `Describe()` before `Init`. `cmd` does not touch the exporter; `build`
+    is unchanged. The rows are unchanged.
 - **One encoding, two writers.** `Manifest.Encode()` (`internal/protocol`, no I/O) holds the file
   form: indented by two spaces, newline-terminated. `cmd`'s `writeManifest` and the exporter each
   write its bytes. `--describe` does not go through the exporter: the exporter is optional, names its
@@ -42,7 +49,7 @@ its rows; called before `Init`.
 
 ### Changes — `internal/engine/data_logger_test.go`
 
-`recordingExporter.Manifest`: stores it; unused by the engine's tests.
+`recordingExporter.Manifest`: a no-op until step 2.
 
 ### Tests — `internal/domains/exporter/jsonl_exporter_test.go`
 
@@ -54,19 +61,31 @@ its rows; called before `Init`.
 
 `go test ./internal/domains/exporter ./internal/engine` clean.
 
-## Step 2 — the manifest handed to the exporter
+## Step 2 — the engine hands its manifest to the exporter
 
-### Changes — `cmd/main.go`
+### Changes — `cmd`
 
-- `build` returns `(reg.Runnable, proto.Exporter, []error)`: `c.exporter`, nil when absent or
-  disabled.
-- `run`: the manifest is built once after `build`, for `--describe` and for a run alike; before
-  `eng.Run`, `exp.Manifest(m)` when `exp` is not nil.
+- `wire.go`: `engineOpts["_config"] = json.RawMessage(cfg.Raw)`.
+- `main.go`: `--describe` writes `eng.Describe()`; `m.Config = cfg.Raw` goes.
 
-### Changes — `cmd/main_test.go`
+### Changes — `internal/engine/data_logger.go`
 
-`build`'s callers take the exporter. `TestBuildExporter`: a config with a `jsonl` exporter returns it;
-without one, nil.
+- The factory requires `_config`; `DataLogger` gains `config json.RawMessage`.
+- `Describe` sets `Config` from it.
+- `Run`, before the exporter's `Init`: `e.exporter.Manifest(e.Describe())`.
+
+### Changes — `internal/registry/registry.go`
+
+`Runnable.Describe`'s comment: the manifest with the config the engine was built from.
+
+### Tests — `internal/engine/data_logger_test.go`
+
+- `recordingExporter.Manifest` keeps the manifest and whether it came before `Init`.
+- `newTestDataLogger` sets a test config; `TestDataLoggerDescribe` expects it.
+- `TestDataLoggerFactory`: `_config` in the options; without it, an error.
+- `TestDataLoggerExports`: the exporter is handed `Describe()` before `Init`.
+
+`cmd`'s golden manifest is unchanged: its config now comes through the engine.
 
 ### Documentation
 
@@ -74,12 +93,14 @@ without one, nil.
 - `configs/README.md` § Engine: every run writes its manifest beside its rows.
 - `docs/Architecture.md`: `Exporter.Manifest`; § Exporter, the manifest beside the rows.
 - [engine.md](../../discussions/engine.md): the manifest beside the export.
-- [ui.md](../../discussions/ui.md): Solution references this doc; WIP.
-- [main.md](main.md): Structure, 0b planned; Iteration 0 done.
+- [ui.md](../../discussions/ui.md): Decisions, the engine holding the config and handing out its
+  manifest, and the alternatives rejected; Solution references this doc; WIP.
+- [main.md](main.md): Decisions carried in, the iteration 0 diagram and stage 0b's touches; Structure,
+  0b executed.
 
 ### Acceptance
 
-- `go test ./cmd` clean;
+- `go test ./cmd ./internal/engine` clean;
 - `make run` writes `data_logger_<first>_<last>.jsonl` and `.manifest.json` into `data/exports/`; the
   manifest's composed IDs are those the rows carry;
 - `make check` clean.
@@ -95,12 +116,9 @@ without one, nil.
 # step 1
 go test ./internal/domains/exporter ./internal/engine
 # step 2
-go test ./cmd
+go test ./cmd ./internal/engine
 make run
-# the manifest's composed IDs against the rows' (newest run)
-m=$(ls -t data/exports/data_logger_*.manifest.json | head -1)
-diff <(jq -r '.engine.features | keys[]' "$m" | sort) \
-     <(jq -r '.features | keys[]' "${m%.manifest.json}.jsonl" | sort -u)
+# then compare the newest manifest's .engine.features keys with the rows' .features keys
 # every step
 make check
 ```

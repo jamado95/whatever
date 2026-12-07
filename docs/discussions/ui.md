@@ -121,7 +121,7 @@ Libraries considered for C:
 ```
 Go engine ─── run ─────────▶ data/exports/data_logger_<start>_<end>.jsonl ──────────┐
           │                  data/exports/data_logger_<start>_<end>.manifest.json ──┤
-          └── --describe ──▶ <config>.manifest.json ────────────────────────────────┼─▶ ui/ local server
+          └── --describe ──▶ data/manifests/<config>.manifest.json ─────────────────┼─▶ ui/ local server
 Python backtesting ────────▶ data/studies/<study>/… ────────────────────────────────┘    (read-only)
                                                                                               │
                                                                                               ▼
@@ -178,7 +178,7 @@ from rows, the Config view showing only a config file the user picks, unresolved
     The description types are plain data at the root of `internal/protocol` (`feature` imports the
     root, so the root cannot hold a `feature` type).
   - Two `Describe` methods. `DataLogger.Describe()`, declared on `reg.Runnable`, returns the
-    manifest without its config: `Version` and the engine section — its options (`limit`, `pacer`),
+    whole manifest, pure: `Version`, the config, and the engine section — its options (`limit`, `pacer`),
     the lookback, the stride, the streams, the universes and the features.
     `Graph.Describe(st)` returns the features: per composed ID, its type, variant, universe, pair or
     not, lookback, value kind (`float`, `int`, or a struct with its `json` field names), its
@@ -189,21 +189,27 @@ from rows, the Config view showing only a config file the user picks, unresolved
   - Providers and the exporter do not describe themselves: the config holds their options.
   - The engine's instance ID is left out: it changes per build.
 - **The config is embedded as loaded.** `config.Load` keeps the bytes it read; no second read.
-- **`main` builds the manifest once**, after `build`: `eng.Describe()`, then `cfg`'s bytes as its
-  `Config`.
-  - `--describe <path>` writes it to a file and exits: a dry run, as `--validate-only`. An invalid
-    config writes nothing. `make describe` writes `data/manifests/<config stem>.manifest.json`.
-  - A run hands it to the exporter before `Run`: `Exporter.Manifest(m)` stores it, with no I/O;
-    `JSONLExporter.Close`, which names the rows, writes `<engine>_<first>_<last>.manifest.json`
-    beside them. `Run` is unchanged. A run that reaches `Close` leaves both files; one killed hard
-    leaves neither, as the rows today.
+  `wire` injects them into the engine as `_config`, which the engine keeps for `Describe`.
+- **The engine hands out its manifest** (2026-12-07, stage 0b, replacing `main` adding the config and
+  handing the manifest to the exporter):
+  - `--describe <path>` writes `eng.Describe()` to a file and exits: a dry run, as `--validate-only`.
+    An invalid config writes nothing. `make describe` writes
+    `data/manifests/<config stem>.manifest.json`.
+  - `Run` hands its exporter `Describe()` before `Init`: `Exporter.Manifest(m)` stores it, with no
+    I/O; `JSONLExporter.Close`, which names the rows, writes `<engine>_<first>_<last>.manifest.json`
+    beside them. A run that reaches `Close` leaves both files; one killed hard leaves neither, as the
+    rows today. `cmd` does not touch the exporter.
 - **Alternatives rejected:**
   - Describing at the end of `instantiate`: the feature graph does not exist yet.
   - Describing in `wire`: it does not see `instantiate`'s errors, so it can describe a config `build`
     rejects.
   - Referencing the config by file name (`<config>_<start>_<end>`): the UI would show today's file,
     not the run's.
-  - Injecting the config into the engine or the exporter: `main` already holds it and joins the two.
+  - Injecting the config into the exporter: the engine already holds it and its exporter.
+  - `main` joining the config and the description, handing the exporter the manifest: `build` would
+    return the exporter, and `Describe` would return a manifest missing its config.
+  - `Describe` handing the exporter the manifest: a query with a side effect, and a run's manifest
+    depending on `main` calling it before `Run`.
 - **The manifest embeds the config, not its path.**
 - **Versioning.** `Version` starts at 1 and is bumped when a reader of the previous version would
   misread a manifest: a field removed, renamed or changing meaning. Added fields do not bump it.
@@ -217,7 +223,11 @@ from rows, the Config view showing only a config file the user picks, unresolved
 
 Main plan: `docs/plans/ui/main.md`. Executed stages: `docs/plans/ui/stage-0a-describe.md` (the
 description types and `Manifest` in `internal/protocol`, `Graph.Describe`, `DataLogger.Describe` on
-`reg.Runnable`, `Config.Raw`, `--describe <path>` and `make describe`).
+`reg.Runnable`, `Config.Raw`, `--describe <path>` and `make describe`),
+`docs/plans/ui/stage-0b-run-manifest.md` (`Manifest.Encode`, the one encoding; `Exporter.Manifest`,
+the JSONL exporter writing the manifest beside the rows; the config injected into the engine as
+`_config`, `Describe` returning the whole manifest, `Run` handing it to the exporter). Iteration 0
+is done.
 
 ## Open Questions
 
@@ -240,8 +250,9 @@ description types and `Manifest` in `internal/protocol`, `Graph.Describe`, `Data
 - 2026-12-07: rebased on the v1 retirement (`data_logger`, `Exporter`); the run manifest decided,
   replacing *No engine change*; iteration 0 added to the main plan.
 - 2026-12-07: stage 0a planned and executed: `Describe` on `reg.Runnable` returning the manifest,
-  `--describe <path>`, the config embedded without its path, the versioning rule. Next: stage 0b,
-  the manifest beside every run's rows.
+  `--describe <path>`, the config embedded without its path, the versioning rule.
+- 2026-12-07: stage 0b executed: every run writes its manifest beside its rows; one encoding,
+  `Manifest.Encode`, for both writers. Iteration 0 done; next, stage 1 (the `ui/` shell).
 
 ## Resources
 

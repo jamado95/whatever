@@ -251,7 +251,8 @@ Each rule pairs only its own streams, so no 5m stream is paired with a 1h one.
 | `options.pacer` | Pacing: `{ "type": "fixed", "interval": "50ms" }` waits between frames; `unpaced`, or no `pacer`, runs as fast as the data allows |
 
 The `jsonl` exporter writes `data_logger_<first close>_<last close>.jsonl`, one row
-per stream update:
+per stream update, and the run's manifest beside it, `data_logger_<first close>_<last close>.manifest.json`
+([Manifest](#manifest)):
 
 ```json
 {"stream": "BTCUSDT:1h:btcusdt_1h", "symbol": "BTCUSDT", "timeframe": "1h", "timestamp": 1704430799999,
@@ -267,8 +268,9 @@ per stream update:
 
 ### Manifest
 
-`--describe <path>` (`make describe`) writes a config's manifest without running it: what the engine
-builds from the config, beside the config itself.
+A manifest holds what the engine builds from a config, beside the config itself. `--describe <path>`
+(`make describe`) writes a config's without running it; every run with a `jsonl` exporter writes its
+own beside its rows, when the exporter closes. A run killed hard leaves neither file.
 
 | Field | Holds |
 |---|---|

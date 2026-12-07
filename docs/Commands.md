@@ -60,7 +60,8 @@ each, 5m deriving a rolling 1h, 1h deriving a rolling 1d, and a direct 1d, from 
 `zscore_50` over `rsi` and `corr_100-returns_1` on the `same_bar` universe: the 5m pair, and every
 pair of the four 1h streams. Each frame is logged (`event=frame`); every stream update is exported
 once as a row to one JSONL file in `data/exports/` (`data_logger_<start>_<end>.jsonl`), the streams'
-rows mixed. A row names its
+rows mixed, with the run's manifest beside it (`data_logger_<start>_<end>.manifest.json`, as
+`--describe` writes it). A row names its
 `stream`, then its `symbol`, `timeframe`, candle and `features`; a pair feature's value is keyed by the
 other stream's ID (`configs/README.md` § Engine). The rolling 1h updates at every 5m close, the rolling
 1d at every 1h close. Feature keys are the feature IDs, defaults included (`ema_20_s2`).

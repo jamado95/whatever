@@ -124,18 +124,24 @@ type record struct {
 	features map[string]any
 }
 
-// recordingExporter keeps every export, and counts Init and Close.
+// recordingExporter keeps every export and its manifest, and counts Init and Close.
 type recordingExporter struct {
-	mu      sync.Mutex
-	initErr error
-	records []record
-	inits   int
-	closes  int
+	mu         sync.Mutex
+	initErr    error
+	records    []record
+	manifest   *proto.Manifest
+	beforeInit bool // the manifest came before Init
+	inits      int
+	closes     int
 }
 
 func (x *recordingExporter) ID() string { return "recording" }
 
-func (x *recordingExporter) Manifest(proto.Manifest) {}
+func (x *recordingExporter) Manifest(m proto.Manifest) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	x.manifest, x.beforeInit = &m, x.inits == 0
+}
 
 func (x *recordingExporter) Init() error {
 	x.mu.Lock()
@@ -251,6 +257,7 @@ func newTestDataLogger(t *testing.T, cfg DataLoggerOptions, exp proto.Exporter,
 	out := &lockedBuffer{}
 	return &DataLogger{
 		id:        "test",
+		config:    testConfig,
 		streams:   streams,
 		universes: universes,
 		providers: m,
@@ -275,6 +282,9 @@ func runWithin(t *testing.T, e *DataLogger, ctx context.Context, limit time.Dura
 		return nil
 	}
 }
+
+// testConfig is the config the test engines were built from, as their manifests carry it.
+var testConfig = json.RawMessage(`{"engine": {"type": "data_logger"}}`)
 
 func fixedPacer(d time.Duration) *PacerConfig {
 	return &PacerConfig{Type: Fixed, Interval: config.Duration(d)}
@@ -325,7 +335,7 @@ func spread(fired *int) feature.Spec {
 
 /*
 TestDataLoggerFactory covers construction through the registry: derivations and an exporter are
-accepted and the feature graph is expanded; a missing stream table, feature specs or universes, bad
+accepted and the feature graph is expanded; a missing config, stream table, feature specs or universes, bad
 options and a variant configured twice are errors; no provider is initialised.
 */
 func TestDataLoggerFactory(t *testing.T) {
@@ -334,6 +344,7 @@ func TestDataLoggerFactory(t *testing.T) {
 	p := &barProvider{}
 	opts := func(specs []feature.Spec, options map[string]any) map[string]any {
 		o := map[string]any{
+			"_config":    testConfig,
 			"_streams":   proto.NewStreams([]proto.Subscription{sub5mDerive1h}),
 			"_providers": map[proto.Subscription]proto.DataProvider{sub5mDerive1h: p},
 			"_features":  specs,
@@ -367,6 +378,7 @@ func TestDataLoggerFactory(t *testing.T) {
 		opts map[string]any
 		want string // "" for any error
 	}{
+		"no config":        {without("_config"), ""},
 		"no stream table":  {without("_streams"), ""},
 		"no feature specs": {without("_features"), ""},
 		"no universes":     {without("_universes"), ""},
@@ -391,7 +403,7 @@ subscription, in column order; each column is one frame, the 10:00 one Partial w
 rolling legs; sma_3 reads each stream's own history — the rolling one stepped by 12 columns — and
 returns_1 is exported as its struct. A pair feature runs beside them, on every pair: each value it
 fires lands in both ends' rows, keyed by the other stream's ID — the 5m with the rolling 1h at every
-column, with the direct 1h at hour closes.
+column, with the direct 1h at hour closes. The exporter is handed the engine's manifest before Init.
 */
 func TestDataLoggerExports(t *testing.T) {
 	b5m := bars(proto.Timeframe5m, day0, 288)
@@ -405,6 +417,10 @@ func TestDataLoggerExports(t *testing.T) {
 	}, sma3(t), returns1(t), spread(&fired))
 	if err := runWithin(t, e, context.Background(), 10*time.Second); err != nil {
 		t.Fatalf("Run: %v", err)
+	}
+
+	if exp.manifest == nil || !exp.beforeInit || !reflect.DeepEqual(*exp.manifest, e.Describe()) {
+		t.Errorf("manifest %v before Init %v, want Describe's before Init", exp.manifest != nil, exp.beforeInit)
 	}
 
 	id5m, id1h := sub5mDerive1h.ID(), sub1h.ID()
@@ -571,7 +587,7 @@ func TestDataLoggerNoExporter(t *testing.T) {
 /*
 TestDataLoggerDescribe covers the manifest of what the engine built: version, options, lookback and
 stride; direct and derived streams in table order, a derived one's provider and source by ID; the
-universe's streams and pairs by ID; and the features by composed ID, without the config.
+universe's streams and pairs by ID; the features by composed ID; and the config it was built from.
 */
 func TestDataLoggerDescribe(t *testing.T) {
 	const (
@@ -589,6 +605,7 @@ func TestDataLoggerDescribe(t *testing.T) {
 	pairs := [][2]string{{d1d, d5m}, {d1d, r1h}, {d5m, r1h}}
 	want := proto.Manifest{
 		Version: proto.ManifestVersion,
+		Config:  testConfig,
 		Engine: proto.EngineDescription{
 			Type:     DataLoggerID,
 			Options:  opts,

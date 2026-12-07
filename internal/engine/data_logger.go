@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -49,6 +50,11 @@ func init() {
 			return nil, err
 		}
 
+		raw, err := config.Dep[json.RawMessage](opts, "_config")
+		if err != nil {
+			return nil, err
+		}
+
 		exporter, _, err := config.OptDep[proto.Exporter](opts, "_exporter")
 		if err != nil {
 			return nil, err
@@ -68,6 +74,7 @@ func init() {
 
 		return &DataLogger{
 			id:        id,
+			config:    raw,
 			streams:   streams,
 			universes: universes,
 			providers: providers,
@@ -82,14 +89,15 @@ func init() {
 
 /*
 DataLogger runs the data layer in replay and exports every stream update as a row with its
-features, pair results included. Its factory expands the feature graph. Run initialises each provider
-with its subscription, then builds the data layer and the feature engine and starts the former; each
+features, pair results included. Its factory expands the feature graph. Run hands the exporter its
+manifest (Describe) and initialises it, then each provider with its subscription, then builds the data layer and the feature engine and starts the former; each
 frame is paced and stepped by the feature engine, every stream updated at its column is exported as a
 row, and the frame is logged. The run ends with the data, at limit frames, or when ctx is done or Close is called; the data
 layer is then closed, then the exporter. It runs once, as its graph does.
 */
 type DataLogger struct {
 	id        string
+	config    json.RawMessage // the config file as loaded; kept for Describe
 	streams   *proto.Streams
 	universes map[string]proto.Universe // by name; kept for Describe
 	providers map[proto.Subscription]proto.DataProvider
@@ -142,6 +150,7 @@ func (e *DataLogger) Run(ctx context.Context) error {
 	defer close(e.stopped)
 
 	if e.exporter != nil {
+		e.exporter.Manifest(e.Describe()) // written beside the rows on Close
 		if err := e.exporter.Init(); err != nil {
 			return fmt.Errorf("exporter: init: %w", err)
 		}
@@ -280,8 +289,9 @@ func fillFeatures(dst map[string]any, fv feature.FeaturesView, s int, ids []stri
 }
 
 /*
-Describe returns the manifest of what the factory built, its Config nil: the options, the lookback
-and stride, the stream table in order, the universes by name and the feature graph, streams by ID.
+Describe returns the manifest of what the factory built, with the config it was built from: the
+options, the lookback and stride, the stream table in order, the universes by name and the feature
+graph, streams by ID.
 */
 func (e *DataLogger) Describe() proto.Manifest {
 	ids := func(index []int) []string {
@@ -321,6 +331,7 @@ func (e *DataLogger) Describe() proto.Manifest {
 
 	return proto.Manifest{
 		Version: proto.ManifestVersion,
+		Config:  e.config,
 		Engine: proto.EngineDescription{
 			Type:      DataLoggerID,
 			Options:   e.cfg,

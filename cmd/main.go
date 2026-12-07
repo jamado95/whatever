@@ -67,9 +67,7 @@ func run(args []string, log *logger.Logger) int {
 	}
 
 	if *describePath != "" {
-		m := eng.Describe()
-		m.Config = cfg.Raw
-		if err := writeManifest(*describePath, m); err != nil {
+		if err := writeManifest(*describePath, eng.Describe()); err != nil {
 			log.Error(err, fmt.Sprintf("%s: describe failed", *configPath))
 			return 1
 		}
