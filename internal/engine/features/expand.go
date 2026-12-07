@@ -63,9 +63,11 @@ type expansion struct {
 
 // composition is one composed ID: a variant over one composition of each of its dependency types.
 type composition struct {
-	id      string
-	feature feature.Feature
-	deps    []*composition // in the variant's Deps order
+	id       string
+	feature  feature.Feature
+	typ      string         // its spec's
+	universe string         // its spec's
+	deps     []*composition // in the variant's Deps order
 }
 
 func (x *expansion) fail(format string, args ...any) {
@@ -175,7 +177,13 @@ func (x *expansion) compose(typ string) []*composition {
 			for _, c := range combo {
 				ids = append(ids, c.id)
 			}
-			comps = append(comps, &composition{id: strings.Join(ids, "-"), feature: s.Feature, deps: combo})
+			comps = append(comps, &composition{
+				id:       strings.Join(ids, "-"),
+				feature:  s.Feature,
+				typ:      typ,
+				universe: s.Universe,
+				deps:     combo,
+			})
 		}
 	}
 	x.comps[typ] = comps
@@ -209,7 +217,16 @@ func (x *expansion) place(st *proto.Streams, universes map[string]proto.Universe
 		for i, d := range c.deps {
 			deps[c.feature.Deps[i]] = d.id
 		}
-		out = append(out, instance{feature: c.feature, id: c.id, at: at, deps: deps})
+		out = append(
+			out,
+			instance{
+				feature:  c.feature,
+				id:       c.id,
+				typ:      c.typ,
+				universe: c.universe,
+				at:       at,
+				deps:     deps,
+			})
 
 		for _, d := range c.deps {
 			for _, end := range at {

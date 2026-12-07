@@ -2,6 +2,8 @@ package features
 
 import (
 	"fmt"
+	"reflect"
+	"strings"
 	"unsafe"
 
 	feat "whatever/internal/domains/features"
@@ -21,6 +23,7 @@ type column interface {
 	pin(v frame.View[proto.Candle])          // view at v's frame; every read follows it
 	fire(ring int, col int64) bool           // the node; writes Fresh and returns true, or Gap
 	skip(ring int, col int64, s frame.State) // writes s, Gap or Ended, carrying the last Fresh value
+	value() proto.ValueDescription           // its value type
 }
 
 // results is one composed ID's results: its buffer, its readers' view and the node of each ring.
@@ -116,6 +119,41 @@ func (r *results[T]) fire(ring int, col int64) bool {
 func (r *results[T]) skip(ring int, col int64, s frame.State) {
 	var zero T
 	r.buf.Ring(ring).Put(col, zero, s)
+}
+
+/*
+value describes a value type: float64 as float, int as int, and a struct as struct with its
+exported fields' json names, as encoding/json names them, in field order. Any other type is its kind's
+name; newColumn admits none.
+*/
+func (r *results[T]) value() proto.ValueDescription {
+	typeT := reflect.TypeFor[T]()
+
+	switch typeT.Kind() {
+	case reflect.Float64:
+		return proto.ValueDescription{Kind: "float"}
+	case reflect.Int:
+		return proto.ValueDescription{Kind: "int"}
+	case reflect.Struct:
+		d := proto.ValueDescription{Kind: "struct"}
+		for i := range typeT.NumField() {
+			f := typeT.Field(i)
+			if !f.IsExported() {
+				continue
+			}
+			name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+			switch name {
+			case "-":
+				continue
+			case "":
+				name = f.Name
+			}
+			d.Fields = append(d.Fields, name)
+		}
+		return d
+	}
+
+	return proto.ValueDescription{Kind: typeT.Kind().String()}
 }
 
 // alloc allocates the buffer, then each copy as deep as its stream's depth.

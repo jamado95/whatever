@@ -2,12 +2,16 @@ package features
 
 import (
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
+	feat "whatever/internal/domains/features"
+	proto "whatever/internal/protocol"
 	"whatever/internal/protocol/feature"
 	"whatever/internal/protocol/frame"
+	reg "whatever/internal/registry"
 )
 
 // pair is the coordinate of the pair (a, b).
@@ -282,5 +286,80 @@ func TestGraphErrors(t *testing.T) {
 		if err == nil || err.Error() != c.want {
 			t.Errorf("%s:\n got %v\nwant %s", c.name, err, c.want)
 		}
+	}
+}
+
+/*
+TestGraphDescribe covers each composed ID's description: its spec's type and universe, a dependency
+pulled beyond its own universe keeping its own, a dependency chain, a pair feature with its pairs, int
+and struct values, and coordinates by stream ID in table order.
+*/
+func TestGraphDescribe(t *testing.T) {
+	const (
+		d1h = "BTCUSDT:1h:btc_1h"
+		btc = "BTCUSDT:5m:btc_5m"
+		eth = "ETHUSDT:5m:eth_5m"
+		r1h = "BTCUSDT:1h:derived_BTCUSDT:5m:btc_5m"
+	)
+	returns, err := reg.Features.Create(feat.ReturnsID, period(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	g, err := expandTest([]feature.Spec{
+		spec("last", "eth", last()),
+		spec("diff", "", diff()),
+		spec("ddiff", "btc", ddiff()),
+		spec("sign", "d1h", sign()),
+		spec("pdiff", "pairs", pdiff()),
+		spec(feat.ReturnsID, "btc", returns),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	float := proto.ValueDescription{Kind: "float"}
+	every := []string{d1h, btc, eth, r1h}
+	want := map[string]proto.FeatureDescription{
+		"last": {ID: "last", Type: "last", Variant: "last", Universe: "eth", Lookback: 1, Value: float,
+			Streams: every},
+		"diff-last": {ID: "diff-last", Type: "diff", Variant: "diff", Lookback: 2, Value: float,
+			Deps: map[string]string{"last": "last"}, Streams: every},
+		"ddiff-diff-last": {ID: "ddiff-diff-last", Type: "ddiff", Variant: "ddiff", Universe: "btc",
+			Lookback: 2, Value: float, Deps: map[string]string{"diff": "diff-last"}, Streams: []string{btc}},
+		"sign": {ID: "sign", Type: "sign", Variant: "sign", Universe: "d1h", Lookback: 1,
+			Value: proto.ValueDescription{Kind: "int"}, Streams: []string{d1h}},
+		"pdiff-last": {ID: "pdiff-last", Type: "pdiff", Variant: "pdiff", Universe: "pairs", Pair: true,
+			Lookback: 1, Value: float, Deps: map[string]string{"last": "last"},
+			Pairs: [][2]string{{d1h, r1h}, {btc, eth}}},
+		"returns_1": {ID: "returns_1", Type: feat.ReturnsID, Variant: "returns_1", Universe: "btc",
+			Lookback: 2, Value: proto.ValueDescription{Kind: "struct", Fields: []string{"simple", "log"}},
+			Streams: []string{btc}},
+	}
+
+	got := g.Describe(testStreams())
+	for _, id := range slices.Sorted(maps.Keys(want)) {
+		if !reflect.DeepEqual(got[id], want[id]) {
+			t.Errorf("%s:\n got %+v\nwant %+v", id, got[id], want[id])
+		}
+	}
+	if !slices.Equal(slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want))) {
+		t.Errorf("IDs %v, want %v", slices.Sorted(maps.Keys(got)), slices.Sorted(maps.Keys(want)))
+	}
+}
+
+// TestResultsValue covers a struct value's fields: json names, the field name untagged, "-" and
+// unexported fields skipped.
+func TestResultsValue(t *testing.T) {
+	type value struct {
+		A      float64 `json:"a,omitempty"`
+		B      float64
+		Hidden float64 `json:"-"`
+		c      float64
+	}
+	_ = value{}.c
+	got := (&results[value]{}).value()
+	want := proto.ValueDescription{Kind: "struct", Fields: []string{"a", "B"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("value = %+v, want %+v", got, want)
 	}
 }

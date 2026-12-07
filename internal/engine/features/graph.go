@@ -15,10 +15,12 @@ import (
 // instance is a feature at one coordinate: its composed ID, and the composed ID feeding each of its
 // dependencies there — on each end, for a pair.
 type instance struct {
-	feature feature.Feature
-	id      string
-	at      [2]int            // a stream, or a pair a < b; the second is -1 on a stream
-	deps    map[string]string // dependency type → composed ID
+	feature  feature.Feature
+	id       string
+	typ      string            // its spec's type
+	universe string            // its spec's universe; "" for every stream
+	at       [2]int            // a stream, or a pair a < b; the second is -1 on a stream
+	deps     map[string]string // dependency type → composed ID
 }
 
 // node is a bound instance: its column's ring at its coordinate, due every period columns, and the
@@ -37,14 +39,15 @@ copy allocated. The engine's factory builds it, so --validate-only covers it. It
 hold the addresses of its views, candle copies and dependency copies.
 */
 type Graph struct {
-	columns  map[string]column        // by composed ID
-	all      []column                 // pinned each frame
-	nodes    []node                   // every bound instance, in newGraph's order
-	pairs    feature.PairTable        // the pair table
-	candles  frame.View[proto.Candle] // the candles nodes read, re-pinned each frame
-	history  [][]proto.Candle         // one candle copy per stream, read through Input.Last; nil until New
-	depth    []int                    // each stream's copy depth; 0 where nothing reads its candles
-	lookback int                      // bars every ring holds: the longest Lookback, at least 1
+	columns   map[string]column        // by composed ID
+	all       []column                 // pinned each frame
+	nodes     []node                   // every bound instance, in newGraph's order
+	instances []instance               // the bound instances, as nodes; what Describe reads
+	pairs     feature.PairTable        // the pair table
+	candles   frame.View[proto.Candle] // the candles nodes read, re-pinned each frame
+	history   [][]proto.Candle         // one candle copy per stream, read through Input.Last; nil until New
+	depth     []int                    // each stream's copy depth; 0 where nothing reads its candles
+	lookback  int                      // bars every ring holds: the longest Lookback, at least 1
 }
 
 // Lookback is the longest Lookback across the graph's instances, at least 1: the bars every result
@@ -103,7 +106,50 @@ func newGraph(streams *proto.Streams, instances []instance) (*Graph, error) {
 		return nil, err
 	}
 	g.nodes = g.link(streams, fit)
+	g.instances = fit
 	return g, nil
+}
+
+/*
+Describe returns each composed ID of the graph, by ID: its spec's type and universe, its variant, pair
+flag, lookback, value type and dependencies, and the streams or pairs it runs on, by stream ID, in
+table order. st is the table the graph was built over.
+*/
+func (g *Graph) Describe(st *proto.Streams) map[string]proto.FeatureDescription {
+	out := make(map[string]proto.FeatureDescription, len(g.columns))
+	ats := make(map[string][][2]int, len(g.columns))
+	for _, in := range g.instances {
+		ats[in.id] = append(ats[in.id], in.at)
+		if _, ok := out[in.id]; ok {
+			continue
+		}
+		out[in.id] = proto.FeatureDescription{
+			ID:       in.id,
+			Type:     in.typ,
+			Variant:  in.feature.ID,
+			Universe: in.universe,
+			Pair:     in.feature.Pair,
+			Lookback: in.feature.Lookback,
+			Value:    g.columns[in.id].value(),
+			Deps:     maps.Clone(in.deps),
+		}
+	}
+
+	for id, at := range ats {
+		slices.SortFunc(at, func(a, b [2]int) int {
+			return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
+		})
+		d := out[id]
+		for _, a := range at {
+			if a[1] < 0 {
+				d.Streams = append(d.Streams, st.All[a[0]].Sub.ID())
+			} else {
+				d.Pairs = append(d.Pairs, [2]string{st.All[a[0]].Sub.ID(), st.All[a[1]].Sub.ID()})
+			}
+		}
+		out[id] = d
+	}
+	return out
 }
 
 // link returns one node per instance, each with its dependencies' nodes at its stream, or at each end
