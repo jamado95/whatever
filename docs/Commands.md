@@ -21,12 +21,13 @@ so there is no Python setup step.
 | `make build` | Compile the engine to `./whatever`. |
 | `make run [CONFIG=]` | Run the engine from source (`CONFIG` defaults to `configs/data_logger.json`). |
 | `make validate [CONFIG=]` | Validate a config and exit without running anything. |
+| `make describe [CONFIG=]` | Write a config's manifest to `data/manifests/<config stem>.manifest.json` without running anything. |
 | `./whatever [flags]` | Run a previously built binary. |
 
 The config file format — every block and field, universes by example, common errors — is in
 [configs/README.md](../configs/README.md).
 
-Engine type, provider, features, symbol and limits are all set in the config file; the two flags
+Engine type, provider, features, symbol and limits are all set in the config file; the flags
 below only choose *which* file and *whether to run it*. Ctrl-C shuts down cleanly. Configs live in
 `configs/`. As checked in, `make run` executes the `data_logger` engine
 ([below](#data-logger-run)), the only one registered.
@@ -35,6 +36,7 @@ below only choose *which* file and *whether to run it*. Ctrl-C shuts down cleanl
 |---|---|
 | `--config <path>` | Config file to load. Default `configs/data_logger.json`. |
 | `--validate-only` | Construct every enabled component, report any config errors, then exit without running the engine. |
+| `--describe <path>` | As `--validate-only`, then write the config's manifest to `<path>`, creating its directory: the config as loaded and what the engine builds from it — streams, universes, features by composed ID (`configs/README.md` § Engine). An invalid config writes nothing. Takes precedence over `--validate-only`. |
 
 ```bash
 # Run against an alternative config
@@ -43,6 +45,9 @@ make run CONFIG=configs/my_config.json
 # Check a config without connecting to a data source or writing exports
 make validate
 ./whatever --config configs/generated-042.json --validate-only
+
+# Write the default config's manifest to data/manifests/data_logger.manifest.json
+make describe
 ```
 
 ### Data logger run
@@ -55,7 +60,8 @@ each, 5m deriving a rolling 1h, 1h deriving a rolling 1d, and a direct 1d, from 
 `zscore_50` over `rsi` and `corr_100-returns_1` on the `same_bar` universe: the 5m pair, and every
 pair of the four 1h streams. Each frame is logged (`event=frame`); every stream update is exported
 once as a row to one JSONL file in `data/exports/` (`data_logger_<start>_<end>.jsonl`), the streams'
-rows mixed. A row names its
+rows mixed, with the run's manifest beside it (`data_logger_<start>_<end>.manifest.json`, as
+`--describe` writes it). A row names its
 `stream`, then its `symbol`, `timeframe`, candle and `features`; a pair feature's value is keyed by the
 other stream's ID (`configs/README.md` § Engine). The rolling 1h updates at every 5m close, the rolling
 1d at every 1h close. Feature keys are the feature IDs, defaults included (`ema_20_s2`).
@@ -95,6 +101,7 @@ block surface on the next run, once the dependency is fixed.
 | `make tidy` | Prune and sync `go.mod` / `go.sum`. |
 | `make lint` | Run `staticcheck` over every package. |
 | `make check` | Run `fmt` → `tidy` → `test` → `lint` in sequence. |
+| `go test ./cmd -run TestDescribe -update` | Rewrite the golden manifest `cmd/testdata/describe.manifest.json` from `cmd/testdata/describe.json`, after a deliberate change to the manifest. |
 | `go build ./...` | Compile every package without producing a binary. |
 | `go vet ./...` | Go's built-in static analysis. |
 | `go test -run '^$' -bench Readiness -benchmem ./internal/engine/data/` | Benchmark align → `pipe.FanIn` → readiness at 10, 100 and 1000 1m streams, per released column and per evaluate. |

@@ -2,6 +2,8 @@ package features
 
 import (
 	"fmt"
+	"reflect"
+	"strings"
 	"unsafe"
 
 	feat "whatever/internal/domains/features"
@@ -21,6 +23,7 @@ type column interface {
 	pin(v frame.View[proto.Candle])          // view at v's frame; every read follows it
 	fire(ring int, col int64) bool           // the node; writes Fresh and returns true, or Gap
 	skip(ring int, col int64, s frame.State) // writes s, Gap or Ended, carrying the last Fresh value
+	value() proto.ValueDescription           // its value type
 }
 
 // results is one composed ID's results: its buffer, its readers' view and the node of each ring.
@@ -116,6 +119,55 @@ func (r *results[T]) fire(ring int, col int64) bool {
 func (r *results[T]) skip(ring int, col int64, s frame.State) {
 	var zero T
 	r.buf.Ring(ring).Put(col, zero, s)
+}
+
+/*
+value describes a value type: float64 as float, int as int, and a struct as struct with its
+fields' json names (jsonFields). Any other type is its kind's
+name; newColumn admits none.
+*/
+func (r *results[T]) value() proto.ValueDescription {
+	typeT := reflect.TypeFor[T]()
+
+	switch typeT.Kind() {
+	case reflect.Float64:
+		return proto.ValueDescription{Kind: "float"}
+	case reflect.Int:
+		return proto.ValueDescription{Kind: "int"}
+	case reflect.Struct:
+		return proto.ValueDescription{Kind: "struct", Fields: jsonFields(typeT)}
+	}
+
+	return proto.ValueDescription{Kind: typeT.Kind().String()}
+}
+
+// jsonFields is a struct's fields as encoding/json names them, in field order: an untagged embedded
+// struct's fields promoted in its place, "-" and unexported fields skipped.
+func jsonFields(t reflect.Type) []string {
+	var names []string
+	for i := range t.NumField() {
+		f := t.Field(i)
+		name, _, _ := strings.Cut(f.Tag.Get("json"), ",")
+		if name == "-" {
+			continue
+		}
+		ft := f.Type
+		if ft.Kind() == reflect.Pointer {
+			ft = ft.Elem()
+		}
+		if f.Anonymous && name == "" && ft.Kind() == reflect.Struct {
+			names = append(names, jsonFields(ft)...)
+			continue
+		}
+		if !f.IsExported() {
+			continue
+		}
+		if name == "" {
+			name = f.Name
+		}
+		names = append(names, name)
+	}
+	return names
 }
 
 // alloc allocates the buffer, then each copy as deep as its stream's depth.

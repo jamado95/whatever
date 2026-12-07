@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 
@@ -17,6 +18,8 @@ type Config struct {
 	Universes     []UniverseConfig     `json:"universes"`
 	Subscriptions []SubscriptionConfig `json:"subscriptions"`
 	Engine        EngineConfig         `json:"engine"`
+
+	Raw []byte `json:"-"` // the file's bytes, as Load read them
 }
 
 // SubscriptionConfig is a subscriptions entry, built by the composition root with
@@ -151,11 +154,16 @@ func Load(path string) (*Config, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, fmt.Errorf("failed to parse config: %w", err)
 	}
+	// Raw is embedded in manifests as JSON, so nothing may follow the config
+	if err := dec.Decode(&json.RawMessage{}); err != io.EOF {
+		return nil, fmt.Errorf("failed to parse config: content after the config object")
+	}
 
 	if errs := cfg.validate(); len(errs) > 0 {
 		return nil, errors.Join(errs...)
 	}
 
+	cfg.Raw = data
 	return &cfg, nil
 }
 

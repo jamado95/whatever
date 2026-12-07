@@ -1,8 +1,11 @@
 package exporter
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -88,4 +91,110 @@ func TestJSONLExporter(t *testing.T) {
 			t.Errorf("line %d:\n got %s\nwant %s", i, got[i], want[i])
 		}
 	}
+}
+
+/*
+TestJSONLExporterManifest covers the manifest beside the rows: under their base name, decoding to
+what was stored, its config compared as JSON since it is re-indented; and no file without a row
+exported, the temp file removed, nor after Manifest and Close without Init. TestJSONLExporter covers no manifest file without Manifest.
+*/
+func TestJSONLExporterManifest(t *testing.T) {
+	m := proto.Manifest{
+		Version: proto.ManifestVersion,
+		Config:  json.RawMessage(`{"engine": {"type": "eng"}}`),
+		Engine: proto.EngineDescription{
+			Type:     "eng",
+			Options:  map[string]any{"limit": float64(5)},
+			Lookback: 2,
+			StrideMs: 3_600_000,
+			Streams: []proto.StreamDescription{{ID: "BTCUSDT:1h:btc_1h", Symbol: "BTCUSDT",
+				Timeframe: proto.Timeframe1h, Provider: "btc_1h", Kind: proto.StreamDirect, Period: 1, Window: 1}},
+		},
+	}
+
+	t.Run("beside the rows", func(t *testing.T) {
+		dir := t.TempDir()
+		e := newJSONL(t, dir)
+		e.Manifest(m)
+		if err := e.Init(); err != nil {
+			t.Fatal(err)
+		}
+		sub := proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"}
+		for _, ts := range []int64{100, 200} {
+			if err := e.Export(proto.Row{Sub: sub, Candle: proto.Candle{CloseTs: ts}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := e.Close(); err != nil {
+			t.Fatal(err)
+		}
+
+		var names []string
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, en := range entries {
+			names = append(names, en.Name())
+		}
+		if want := []string{"eng_100_200.jsonl", "eng_100_200.manifest.json"}; !slices.Equal(names, want) {
+			t.Fatalf("files = %v, want %v", names, want)
+		}
+
+		if fi, err := os.Stat(filepath.Join(dir, "eng_100_200.manifest.json")); err != nil {
+			t.Fatal(err)
+		} else if fi.Mode().Perm() != 0o600 {
+			t.Errorf("manifest mode %v, want 0600", fi.Mode().Perm())
+		}
+		b, err := os.ReadFile(filepath.Join(dir, "eng_100_200.manifest.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got proto.Manifest
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatal(err)
+		}
+		var gotCfg, wantCfg any
+		if err := json.Unmarshal(got.Config, &gotCfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(m.Config, &wantCfg); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(gotCfg, wantCfg) {
+			t.Errorf("config = %v, want %v", gotCfg, wantCfg)
+		}
+		want := m
+		got.Config, want.Config = nil, nil
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("manifest = %+v, want %+v", got, want)
+		}
+	})
+
+	t.Run("not without a row", func(t *testing.T) {
+		dir := t.TempDir()
+		e := newJSONL(t, dir)
+		e.Manifest(m)
+		if err := e.Init(); err != nil {
+			t.Fatal(err)
+		}
+		if err := e.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Errorf("files = %v (err %v), want none, the temp file removed", entries, err)
+		}
+	})
+
+	t.Run("not without Init", func(t *testing.T) {
+		dir := t.TempDir()
+		e := newJSONL(t, dir)
+		e.Manifest(m)
+		if err := e.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+			t.Errorf("files = %v (err %v), want none", entries, err)
+		}
+	})
 }

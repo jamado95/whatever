@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"whatever/internal/config"
@@ -34,6 +35,7 @@ func wire(cfg *config.Config, c *components, log *logger.Logger) (reg.Runnable, 
 	// 2. Resolve engine dependencies. The engine block's own keys stay untouched
 	// under "options"; only resolved instances are injected here.
 	engineOpts := cfg.Engine.Opts()
+	engineOpts["_config"] = json.RawMessage(cfg.Raw) // for the engine's manifest
 	engineOpts["_features"] = c.features
 	engineOpts["_universes"] = c.universes
 

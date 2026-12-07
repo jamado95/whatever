@@ -2,7 +2,11 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
+	"flag"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -195,4 +199,94 @@ func TestBuildReportsUniverseErrors(t *testing.T) {
 			t.Errorf("missing error %q, got: %v", want, errs)
 		}
 	}
+}
+
+var update = flag.Bool("update", false, "rewrite the golden manifest")
+
+// errorLines are the messages of the error lines a logger wrote to out as JSON.
+func errorLines(t *testing.T, out *bytes.Buffer) []string {
+	t.Helper()
+	var msgs []string
+	for line := range strings.Lines(out.String()) {
+		var l struct{ Level, Message string }
+		if err := json.Unmarshal([]byte(line), &l); err != nil {
+			t.Fatalf("log line %q: %v", line, err)
+		}
+		if l.Level == "error" {
+			msgs = append(msgs, l.Message)
+		}
+	}
+	return msgs
+}
+
+// TestDescribe covers --describe over the fixture config: the manifest written matches the golden.
+// -update rewrites the golden.
+func TestDescribe(t *testing.T) {
+	const golden = "testdata/describe.manifest.json"
+	path := filepath.Join(t.TempDir(), "manifests", "describe.manifest.json")
+	var out bytes.Buffer
+	log := logger.NewLogger(logger.LoggerConfig{Level: "info", Output: &out})
+	if code := run([]string{"--config", "testdata/describe.json", "--describe", path}, log); code != 0 {
+		t.Fatalf("run = %d, want 0; log:\n%s", code, out.String())
+	}
+
+	if fi, err := os.Stat(path); err != nil {
+		t.Fatal(err)
+	} else if fi.Mode().Perm() != 0o600 {
+		t.Errorf("manifest mode %v, want 0600", fi.Mode().Perm())
+	}
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *update {
+		if err := os.WriteFile(golden, got, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(golden)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Errorf("manifest differs from %s (rerun with -update to accept):\n%s", golden, got)
+	}
+}
+
+// TestDescribeInvalidConfig covers --describe over an invalid config: its errors reported as
+// --validate-only reports them, exit code 1 and no file written.
+func TestDescribeInvalidConfig(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, "config.json")
+	body := `{
+  "providers": [{ "type": "binance_csv", "file": "x.csv" }],
+  "subscriptions": [{ "symbol": "BTCUSDT", "timeframe": "1h", "provider": "ghost" }],
+  "engine": { "type": "data_logger" }
+}`
+	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	logs := make(map[string][]string)
+	path := filepath.Join(dir, "m.json")
+	for _, flags := range [][]string{{"--describe", path}, {"--validate-only"}} {
+		var out bytes.Buffer
+		log := logger.NewLogger(logger.LoggerConfig{Level: "info", Output: &out})
+		if code := run(append([]string{"--config", cfg}, flags...), log); code != 1 {
+			t.Errorf("%s: run = %d, want 1", flags[0], code)
+		}
+		logs[flags[0]] = errorLines(t, &out)
+	}
+
+	if d, v := logs["--describe"], logs["--validate-only"]; !slices.Equal(d, v) || !hasLine(d, `references provider "ghost"`) {
+		t.Errorf("--describe errors %q, want --validate-only's %q, naming the ghost provider", d, v)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("manifest written: stat err %v", err)
+	}
+}
+
+// hasLine reports whether a line contains substr.
+func hasLine(lines []string, substr string) bool {
+	return slices.ContainsFunc(lines, func(l string) bool { return strings.Contains(l, substr) })
 }

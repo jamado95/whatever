@@ -251,7 +251,8 @@ Each rule pairs only its own streams, so no 5m stream is paired with a 1h one.
 | `options.pacer` | Pacing: `{ "type": "fixed", "interval": "50ms" }` waits between frames; `unpaced`, or no `pacer`, runs as fast as the data allows |
 
 The `jsonl` exporter writes `data_logger_<first close>_<last close>.jsonl`, one row
-per stream update:
+per stream update, and the run's manifest beside it, `data_logger_<first close>_<last close>.manifest.json`
+([Manifest](#manifest)):
 
 ```json
 {"stream": "BTCUSDT:1h:btcusdt_1h", "symbol": "BTCUSDT", "timeframe": "1h", "timestamp": 1704430799999,
@@ -264,6 +265,22 @@ per stream update:
 - `stream` is the stream's ID; a derived stream's `timeframe` is its window's.
 - `features` holds the values computed at the row's close, `{}` when none. A pair feature's value is
   keyed by the other stream's ID, and the same value is in the other stream's row.
+
+### Manifest
+
+A manifest holds what the engine builds from a config, beside the config itself. `--describe <path>`
+(`make describe`) writes a config's without running it; every run with a `jsonl` exporter writes its
+own beside its rows, when the exporter closes. A run killed hard leaves neither file.
+
+| Field | Holds |
+|---|---|
+| `version` | The manifest format, `1` |
+| `config` | The config file as loaded |
+| `engine.type`, `engine.options` | The engine and its parsed options, defaults included |
+| `engine.lookback`, `engine.stride_ms` | Bars every result ring holds; ms per column |
+| `engine.streams` | The stream table in order: `id`, `symbol`, `timeframe`, `provider` (a derived stream's source's), `kind`, `source` (a derived stream's source ID), `period`, `window` |
+| `engine.universes` | By name: `streams` and `pairs`, by stream ID |
+| `engine.features` | By composed ID: `type`, `variant`, `universe` (its entry's), `pair`, `lookback`, `value` (`kind` `float`, `int` or `struct`, with a struct's `fields`), `deps` (type → composed ID), and the `streams` or `pairs` it runs on, dependencies pulled beyond their universe included |
 
 ## Common errors
 

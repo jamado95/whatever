@@ -19,6 +19,7 @@ Opened 2026-07-26 from a full review of the codebase at commit `fbee380`.
 | [engine.md](engine.md) | Engine | `data_logger`, the one engine, works; the v1 engines deleted (`docs/plans/v1-retirement.md`); `backtesting` unstarted |
 | [multi-subscription.md](multi-subscription.md) | Cross-cutting — multi-stream flows | **Superseded** — config scope implemented; Synchronizer V2 and its seam built, then replaced by the data layer and deleted (`docs/plans/v1-retirement.md`) |
 | [pipeline-runtime.md](pipeline-runtime.md) | Cross-cutting — runtime model, alignment point, clock | **Direction set** — frame-based data layer; partly implemented through data-layer-v2 (replay data layer, engine-side pacer, `data_logger`) |
+| [ui.md](ui.md) | Cross-cutting — UI: Data, Studies and Config views | **In progress** — TypeScript SPA in `ui/`; iteration 0 done: the engine describes what it built in a run manifest, written by `--describe` and beside every run's rows (`docs/plans/ui`); the UI unstarted |
 | [protocol.md](protocol.md) | Cross-cutting — what protocol holds, import direction | **Implemented** — universes, the feature handoff and subscription invariants in protocol; `docs/plans/protocol-types.md`; value-type constructors, universes as components, `docs/plans/config-instances.md` |
 
 ## Cross-cutting themes
