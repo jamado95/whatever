@@ -155,15 +155,16 @@ make ui-dev ─▶ vite (localhost) ─▶ index.html ─▶ main.tsx: applyThem
 ### Changes — `ui/src`
 
 - `pnpm exec shadcn add sidebar`: `src/components/ui/*`, `src/hooks/use-mobile.ts`.
-- `app/routes.ts`: the views, each with path, title, one-line description, `lucide` icon and group
-  (`main`, `secondary`); the sidebar and the routes both read it.
+- `app/routes.ts`: the views, each with path, title, `lucide` icon, group (`main`, `secondary`)
+  and component; the sidebar and the routes both read it.
 - `app/ThemeProvider.tsx`: the context; `useTheme()`.
 - `app/Shell.tsx`: `SidebarProvider`, the sidebar (views by group, `NavLink`s, the theme toggle in
   the footer), the header, `<Outlet>`.
-- `app/App.tsx`: `ThemeProvider`, `BrowserRouter`, the routes under `Shell`; `/` and `*` redirect to
-  `/data`.
-- `views/data/DataView.tsx`, `views/studies/StudiesView.tsx`, `views/config/ConfigView.tsx`: the
-  placeholders.
+- `app/App.tsx`: `ThemeProvider`, `TooltipProvider` (the sidebar's collapsed tooltips),
+  `BrowserRouter`, the routes under `Shell`; `/` and `*` redirect to `/data`.
+- `views/data/DataPage.tsx`, `views/studies/StudiesPage.tsx`, `views/config/ConfigPage.tsx`: the
+  placeholders, each its one line. `Page`, not `View`: `DataView` shadows the JavaScript global,
+  which Biome rejects.
 - `main.tsx` renders `<App>`.
 
 ### Documentation

@@ -123,3 +123,12 @@ An exported layer is meant to interface between the core trading engine and the 
 Currently, this exported logic lives in `internal/domains/exporter` and was planned under `docs/plans/data-viz-exporter.md`. `data_logger` exports a `Row` per stream update through `Exporter` (`docs/plans/features-layer-v2/stage-11-pair-export.md`). The engine hands its exporter the run's manifest before `Init`; the `jsonl` exporter writes it beside the rows, under their base name (`docs/plans/ui/stage-0b-run-manifest.md`).
 
 This layer is fully open to expansion, deep design refactoring and further development.
+
+## UI
+
+`ui/` is a TypeScript SPA (Vite, React, Tailwind, shadcn/ui), its own pnpm package, planned under
+`docs/plans/ui/main.md`. It reads what the engine and the backtesting pipeline write — exports, run
+manifests, studies — through its own read-only local server; it shares no code with them, and
+nothing outside `ui/` imports from it. Three views: Data (the engine's exports), Studies (the
+backtesting pipeline's results) and Config (a run's config and what the engine built from it).
+Commands: `docs/Commands.md` § UI.
