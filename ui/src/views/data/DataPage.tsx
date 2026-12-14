@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { lazy, Suspense, useMemo } from "react";
 import { useSearchParams } from "react-router";
 import { Progress } from "@/components/ui/progress";
 import { formatBytes } from "@/lib/format";
@@ -7,7 +7,10 @@ import { RunSummary } from "./RunSummary";
 import { type RunState, useRun } from "./useRun";
 import { useRuns } from "./useRuns";
 
-/** DataPage lists the runs and summarises the one named by `?run=`. */
+// The chart, and lightweight-charts with it, loads when a stream is first opened.
+const StreamView = lazy(() => import("./StreamView").then((m) => ({ default: m.StreamView })));
+
+/** DataPage lists the runs and summarises the one named by `?run=`, or charts `?stream=` of it. */
 export function DataPage() {
   const [params, setParams] = useSearchParams();
   const name = params.get("run");
@@ -17,7 +20,15 @@ export function DataPage() {
     [runs, name],
   );
   const run = useRun(entry);
+  const stream = params.get("stream");
 
+  if (stream && run.status === "ready") {
+    return (
+      <Suspense fallback={<p className="text-sm text-muted-foreground">Loading the chart…</p>}>
+        <StreamView run={run.run} streamId={stream} />
+      </Suspense>
+    );
+  }
   return (
     <div className="flex flex-col gap-8">
       <RunPicker state={runs} selected={name} onSelect={(n) => setParams({ run: n })} />

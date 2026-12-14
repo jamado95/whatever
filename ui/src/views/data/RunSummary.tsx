@@ -1,3 +1,4 @@
+import { Link } from "react-router";
 import { Badge } from "@/components/ui/badge";
 import {
   Table,
@@ -51,7 +52,18 @@ function StreamRow({ stream: s, run }: { stream: StreamSeries; run: RunData }) {
   const empty = s.length === 0;
   return (
     <TableRow className="align-top">
-      <TableCell className="font-mono text-xs">{s.id}</TableCell>
+      <TableCell className="font-mono text-xs">
+        {empty ? (
+          s.id
+        ) : (
+          <Link
+            to={{ search: `?${new URLSearchParams({ run: run.entry.name, stream: s.id })}` }}
+            className="underline-offset-4 hover:underline"
+          >
+            {s.id}
+          </Link>
+        )}
+      </TableCell>
       <TableCell>{s.symbol}</TableCell>
       <TableCell>{s.timeframe}</TableCell>
       <TableCell>

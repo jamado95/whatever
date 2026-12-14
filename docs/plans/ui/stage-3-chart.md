@@ -131,8 +131,9 @@ typings:
     `--rangeslider`.
     - *Alternative:* a two-thumb slider without the close line. Simpler, but it does not show where
       to go.
-- **Rebuilds.** Changing the stream, the features or the date range rebuilds the chart. The visible
-  time range is kept if it still falls inside the data; otherwise the bars-at-open window applies.
+- **Rebuilds.** Changing the features or the date range rebuilds the chart. The visible time range
+  is kept if it still meets the data; otherwise the bars-at-open window applies. A new stream mounts
+  a new chart, opening on its window (a 5m stream's range would show a daily stream one bar wide).
   The theme and hidden series apply in place, without a rebuild.
 - **Strict.** A stream whose times are not strictly increasing after stage 2's sort shows an error
   naming the first repeated time, not a chart: an engine bug to see. Today's export has none. A
@@ -218,7 +219,9 @@ typings:
   and the chart; the bars-at-open window, fixed at 200 in this step.
 - `views/data/Legend.tsx`: per the decisions.
 - `views/data/FeatureMenu.tsx`: shadcn `dropdown-menu` checkbox items.
-- `views/data/DataPage.tsx`: `stream` in the URL opens `StreamView`.
+- `views/data/DataPage.tsx`: `stream` in the URL opens `StreamView`, loaded lazily: the chart view
+  and `lightweight-charts` (245 kB) ship as their own chunk, keeping the main chunk under Vite's
+  500 kB warning.
 - `views/data/RunSummary.tsx`: stream IDs open their chart.
 
 ### Acceptance
