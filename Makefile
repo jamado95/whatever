@@ -31,7 +31,7 @@ BINANCE_MARKET := cmd/scripts/binance_market_info/binance_market_info.go
 # Binance: Download klines
 # ------------------------
 # Usage:
-# make binance-klines SYMBOL=BTCUSDT INTERVAL=1h START=2024-01-01 END=2024-01-31 OUT=./data
+# make binance-klines SYMBOL=BTCUSDT INTERVAL=1h START=2024-01-01 END=2024-01-31 OUT=./data/binance
 
 binance-klines:
 	$(GO) run $(BINANCE_KLINES) \
@@ -145,12 +145,12 @@ quick-plot:
 # Report completeness and continuity of a kline CSV. INTERVAL overrides the
 # interval parsed from the filename.
 # Usage:
-# make csv-quality FILE=data/BTCUSDT/BTCUSDT-1h-2024-01.csv [INTERVAL=1h]
+# make csv-quality FILE=data/binance/BTCUSDT/BTCUSDT-1h-2024-01.csv [INTERVAL=1h]
 .PHONY: csv-quality
 csv-quality:
 	@if [ -z "$(FILE)" ]; then \
 		echo "Error: FILE parameter required"; \
-		echo "Usage: make csv-quality FILE=data/<SYMBOL>/<SYMBOL>-<INTERVAL>-<YYYY-MM>.csv [INTERVAL=1h]"; \
+		echo "Usage: make csv-quality FILE=data/binance/<SYMBOL>/<SYMBOL>-<INTERVAL>-<YYYY-MM>.csv [INTERVAL=1h]"; \
 		exit 1; \
 	fi
 	@if [ ! -f "$(FILE)" ]; then \

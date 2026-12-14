@@ -107,8 +107,8 @@ block surface on the next run, once the dependency is fixed.
 | `go test -run '^$' -bench Readiness -benchmem ./internal/engine/data/` | Benchmark align → `pipe.FanIn` → readiness at 10, 100 and 1000 1m streams, per released column and per evaluate. |
 | `go test -run '^$' -bench Aggregate -benchmem ./internal/engine/data/` | Benchmark rolling aggregation at 10, 100 and 1000 derived streams, per column and per derivation. |
 | `go test -run '^$' -bench Step -benchmem ./internal/engine/features/` | Benchmark a feature engine frame at 10, 100 and 1000 direct 5m streams, each running the enabled features of stage 7's default config (`engulfing_candle`, `vwap` 20 and 50, `ema` 20 and 50), per frame and per stream (`BenchmarkStep`); and with `returns_1`, `zscore_50-rsi_14` and `corr_100-returns_1` added, each stream paired with five references at 10, 100 and 1000 streams and every pair at 10 and 100, per frame, stream and pair (`BenchmarkStepGraph`). |
-| `go test -count=1 -run Reference -v ./internal/engine/data/` | Compare rolling 1h and 1d from 5m with the direct bars of the BTCUSDT reference dataset (`data/BTCUSDT/BTCUSDT-{5m,1h,1d}-2024-01.csv`, all of 2024) over a random four-month sample, logged. Skipped without the files; `-count=1` bypasses the test cache, which would otherwise replay the last sample. |
-| `go test -count=1 -run Reference -v ./internal/engine/features/` | Compare every feature type (`internal/domains/features`) with a brute-force evaluation over BTCUSDT and ETHUSDT, each 5m deriving 1h and 1d beside direct 1h and 1d (`data/ETHUSDT/ETHUSDT-{5m,1h,1d}-2024-01.csv` too), `corr` on every pair of one bar length below a day. Over a random four-month sample, logged, at every frame and updated stream or pair. Skipped without the files. |
+| `go test -count=1 -run Reference -v ./internal/engine/data/` | Compare rolling 1h and 1d from 5m with the direct bars of the BTCUSDT reference dataset (`data/binance/BTCUSDT/BTCUSDT-{5m,1h,1d}-2024-01.csv`, all of 2024) over a random four-month sample, logged. Skipped without the files; `-count=1` bypasses the test cache, which would otherwise replay the last sample. |
+| `go test -count=1 -run Reference -v ./internal/engine/features/` | Compare every feature type (`internal/domains/features`) with a brute-force evaluation over BTCUSDT and ETHUSDT, each 5m deriving 1h and 1d beside direct 1h and 1d (`data/binance/ETHUSDT/ETHUSDT-{5m,1h,1d}-2024-01.csv` too), `corr` on every pair of one bar length below a day. Over a random four-month sample, logged, at every frame and updated stream or pair. Skipped without the files. |
 
 `make fmt` and `make lint` need the tools on `PATH`:
 
@@ -124,14 +124,14 @@ reads; the market-info commands are for looking up symbols before configuring a 
 
 | Command | Description |
 |---|---|
-| `make binance-klines SYMBOL= INTERVAL= START= END= [OUT=]` | Download Binance kline CSVs (`OUT` defaults to `./data`). |
+| `make binance-klines SYMBOL= INTERVAL= START= END= [OUT=]` | Download Binance kline CSVs (`OUT` defaults to `./data/binance`). |
 | `make binance-pairs [QUOTE=] [SEARCH=] [JSON=1]` | List available trading pairs. |
 | `make binance-ticker SYMBOL= [JSON=1]` | Fetch 24h stats for one symbol. |
 | `make binance-tickers [QUOTE=] [JSON=1]` | Fetch 24h stats for all symbols. |
 
 ```bash
 # Download January 2024 hourly BTCUSDT klines
-make binance-klines SYMBOL=BTCUSDT INTERVAL=1h START=2024-01-01 END=2024-01-31 OUT=./data
+make binance-klines SYMBOL=BTCUSDT INTERVAL=1h START=2024-01-01 END=2024-01-31 OUT=./data/binance
 
 # Market info
 make binance-pairs QUOTE=USDT
@@ -172,7 +172,7 @@ last row cannot be detected. The exit code is 0 whenever a report is printed, wh
 
 ```bash
 # Check one archive
-make csv-quality FILE=data/BTCUSDT/BTCUSDT-1h-2024-01.csv
+make csv-quality FILE=data/binance/BTCUSDT/BTCUSDT-1h-2024-01.csv
 
 # Override the interval for a file whose name doesn't carry it
 make csv-quality FILE=path/to/klines.csv INTERVAL=5m

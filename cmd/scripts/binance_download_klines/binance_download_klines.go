@@ -19,12 +19,12 @@ func main() {
 	interval := flag.String("interval", "", "Kline interval (e.g., 1h, 4h, 1d)")
 	startDate := flag.String("start", "", "Start date (YYYY-MM-DD)")
 	endDate := flag.String("end", "", "End date (YYYY-MM-DD)")
-	outDir := flag.String("out", "./data", "Output directory")
+	outDir := flag.String("out", "./data/binance", "Output directory")
 
 	flag.Parse()
 
 	if *symbol == "" || *interval == "" || *startDate == "" || *endDate == "" {
-		fmt.Println("Usage: go run download_klines.go -symbol BTCUSDT -interval 1h -start 2024-01-01 -end 2024-03-01 -out ./data")
+		fmt.Println("Usage: go run download_klines.go -symbol BTCUSDT -interval 1h -start 2024-01-01 -end 2024-03-01 -out ./data/binance")
 		flag.PrintDefaults()
 		os.Exit(1)
 	}

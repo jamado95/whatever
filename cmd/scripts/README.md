@@ -7,7 +7,7 @@ Downloads historical kline (candlestick) data from Binance public archives.
 ### Usage
 
 ```bash
-go run cmd/scripts/binance_download_klines/binance_download_klines.go -symbol BTCUSDT -interval 1h -start 2024-01-01 -end 2024-03-01 -out ./data
+go run cmd/scripts/binance_download_klines/binance_download_klines.go -symbol BTCUSDT -interval 1h -start 2024-01-01 -end 2024-03-01 -out ./data/binance
 ```
 
 ### Flags
@@ -18,7 +18,7 @@ go run cmd/scripts/binance_download_klines/binance_download_klines.go -symbol BT
 | `-interval` | Yes | Kline interval (1m, 5m, 15m, 1h, 4h, 1d, etc.) |
 | `-start` | Yes | Start date in YYYY-MM-DD format |
 | `-end` | Yes | End date in YYYY-MM-DD format |
-| `-out` | No | Output directory (default: ./data) |
+| `-out` | No | Output directory (default: ./data/binance) |
 
 ### Output
 
@@ -28,10 +28,10 @@ Creates a CSV file named `{SYMBOL}-{INTERVAL}-{START_MONTH}.csv` in the output d
 
 ```bash
 # Download January 2024 hourly data for BTCUSDT
-go run cmd/scripts/binance_download_klines/binance_download_klines.go -symbol BTCUSDT -interval 1h -start 2024-01-01 -end 2024-01-31 -out ./data
+go run cmd/scripts/binance_download_klines/binance_download_klines.go -symbol BTCUSDT -interval 1h -start 2024-01-01 -end 2024-01-31 -out ./data/binance
 
 # Download Q1 2024 daily data for ETHUSDT
-go run cmd/scripts/binance_download_klines/binance_download_klines.go -symbol ETHUSDT -interval 1d -start 2024-01-01 -end 2024-03-31 -out ./data
+go run cmd/scripts/binance_download_klines/binance_download_klines.go -symbol ETHUSDT -interval 1d -start 2024-01-01 -end 2024-03-31 -out ./data/binance
 ```
 
 ---

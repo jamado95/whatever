@@ -10,8 +10,8 @@ A complete `data_logger` config: BTCUSDT 5m with a rolling 1h derived from it, p
 ```json
 {
   "providers": [
-    { "type": "binance_csv", "name": "btc_5m", "file": "./data/BTCUSDT/BTCUSDT-5m-2024-01.csv" },
-    { "type": "binance_csv", "name": "btc_1d", "file": "./data/BTCUSDT/BTCUSDT-1d-2024-01.csv" }
+    { "type": "binance_csv", "name": "btc_5m", "file": "./data/binance/BTCUSDT/BTCUSDT-5m-2024-01.csv" },
+    { "type": "binance_csv", "name": "btc_1d", "file": "./data/binance/BTCUSDT/BTCUSDT-1d-2024-01.csv" }
   ],
   "subscriptions": [
     { "symbol": "BTCUSDT", "timeframe": "5m", "provider": "btc_5m", "derive": ["1h"] },
