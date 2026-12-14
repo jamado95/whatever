@@ -211,3 +211,37 @@ quality-report:
 .PHONY: clean-venv
 clean-venv:
 	rm -rf .venv
+
+# ------------------------
+# UI
+# ------------------------
+# The TypeScript SPA in ui/ (docs/plans/ui), driven by pnpm. Run make ui-install
+# once, and again whenever ui/pnpm-lock.yaml changes.
+PNPM := pnpm
+UI_DIR := ui
+
+.PHONY: ui-install ui-dev ui-build ui-check ui-fmt ui-test
+
+# Install ui/'s dependencies exactly as locked
+ui-install:
+	$(PNPM) --dir $(UI_DIR) install --frozen-lockfile
+
+# Serve the UI on http://localhost:5173 with hot reload
+ui-dev:
+	$(PNPM) --dir $(UI_DIR) dev
+
+# Type-check and build the UI into ui/dist
+ui-build:
+	$(PNPM) --dir $(UI_DIR) build
+
+# Type-check, lint and check formatting; writes nothing
+ui-check:
+	$(PNPM) --dir $(UI_DIR) check
+
+# Format and apply safe lint fixes
+ui-fmt:
+	$(PNPM) --dir $(UI_DIR) fmt
+
+# Run the UI's unit tests
+ui-test:
+	$(PNPM) --dir $(UI_DIR) test

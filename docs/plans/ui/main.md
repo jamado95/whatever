@@ -102,7 +102,7 @@ Tiered. Stage docs live beside this one, produced iteratively:
 
 - `stage-0a-describe.md` — executed.
 - `stage-0b-run-manifest.md` — executed.
-- `stage-1-shell.md` — *to plan.*
+- `stage-1-shell.md` — executed.
 - `stage-2-runs.md` — *to plan.*
 - `stage-3-chart.md` — *to plan.*
 - `stage-4-row-series.md` — *to plan.*
@@ -125,6 +125,8 @@ ui/
     charts/        lightweight-charts wrappers
     views/         data/, studies/, config/
     components/ui/ shadcn components
+    hooks/         shadcn hooks
+    lib/           shadcn's cn()
 ```
 
 ## Iteration 0 — the run manifest
@@ -208,7 +210,7 @@ data/exports/*.jsonl + .manifest.json ─▶ server ─▶ sources ─▶ worker
 - **Touches:** new `ui/` — Vite, React, TypeScript (strict), Tailwind, shadcn/ui, the linter and
   formatter, Vitest; the app shell: a sidebar with Data, Studies and Config, routes to three empty
   views, dark and light themes, dark by default; `Makefile` targets `ui-install`, `ui-dev`,
-  `ui-build`, `ui-check` (types, lint, format) and `ui-test`; `.gitignore` for `ui/node_modules` and
+  `ui-build`, `ui-check` (types, lint, format), `ui-fmt` and `ui-test`; `.gitignore` for `ui/node_modules` and
   `ui/dist`; `docs/Commands.md` § UI.
 - **Acceptance:** `make ui-check` and `make ui-test` clean; `make ui-build` produces `ui/dist`;
   `make ui-dev` serves the shell; theme switch kept across reloads.
@@ -346,8 +348,8 @@ values, rolling streams, and several streams at once.
 
 - Credentials in the embedded config: not resolved by a stage ([ui.md](../../discussions/ui.md)
   Open Questions 5).
-- The linter and formatter: ESLint with Prettier, or Biome (stage 1).
-- Exact versions, pinned in stage 1.
+- ~~The linter and formatter: ESLint with Prettier, or Biome (stage 1).~~ Biome (stage 1).
+- ~~Exact versions, pinned in stage 1.~~ Pinned (stage 1, `saveExact`).
 - Columnar formats for large exports (Parquet / Arrow): revisited once an export no longer parses
   comfortably (stage 2 records today's cost).
 - Browser tests (Playwright): whether any stage needs them over the hand-run checklist.

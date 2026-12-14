@@ -227,7 +227,9 @@ description types and `Manifest` in `internal/protocol`, `Graph.Describe`, `Data
 `docs/plans/ui/stage-0b-run-manifest.md` (`Manifest.Encode`, the one encoding; `Exporter.Manifest`,
 the JSONL exporter writing the manifest beside the rows; the config injected into the engine as
 `_config`, `Describe` returning the whole manifest, `Run` handing it to the exporter). Iteration 0
-is done.
+is done. `docs/plans/ui/stage-1-shell.md` (the `ui/` package: TypeScript 7, Biome, Vitest, exact
+pins; shadcn/ui's Nova preset on Radix; the shell, its three empty views and the theme; the `ui-*`
+make targets).
 
 ## Open Questions
 
@@ -253,6 +255,9 @@ is done.
   `--describe <path>`, the config embedded without its path, the versioning rule.
 - 2026-12-07: stage 0b executed: every run writes its manifest beside its rows; one encoding,
   `Manifest.Encode`, for both writers. Iteration 0 done; next, stage 1 (the `ui/` shell).
+- 2026-12-14: stage 1 planned and executed: Biome over ESLint (`typescript-eslint` stops at
+  TypeScript 6.0), TypeScript 7; shadcn's Nova preset, Geist bundled; React Router. Next, stage 2
+  (runs).
 
 ## Resources
 

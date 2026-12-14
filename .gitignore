@@ -8,3 +8,7 @@ __pycache__/
 pyproject.toml
 uv.lock
 .python-version
+
+# UI (ui/): dependencies and build output
+ui/node_modules
+ui/dist
