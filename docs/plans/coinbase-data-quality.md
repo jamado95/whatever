@@ -43,10 +43,10 @@ CLI: `coinbase_pad.py [--dir ./data/coinbase] [--product ID,...|all] [--interval
 
 ## Stage 2: Ingestion layer in `csv_quality.py`
 
-- `load(path) -> Candles` returns the provider's column names, rows of cell values in file order, normalised `open_time`s in ms, the timestamp units seen, and the header row if any. It picks the parser from the file name and extension:
+- `load(path) -> Candles` returns the provider's column names, rows of cell values in time order (file order for Binance; reversed for Coinbase, whose files are newest first), normalised `open_time`s in ms, the timestamp units seen, and the header row if any. It picks the parser from the file name and extension:
   - **Binance CSV:** the 12 columns as today, µs scaled to ms, optional header.
   - **Coinbase Exchange `.jsonl`:** columns `open_time, low, high, open, close, volume`. Rows come from every page in order; time in s is converted to ms.
-  - **Coinbase Advanced Trade `.jsonl`:** columns `open_time, open, high, low, close, volume`. Empty strings are missing cells.
+  - **Coinbase Advanced Trade `.jsonl`:** columns `open_time, open, high, low, close, volume`. Empty strings and missing keys are missing cells; unknown keys become extra cells, so the row is malformed.
 - `scan_file` is replaced by a `completeness(candles)` that does the same counting over any column set. *Malformed* means a row whose cell count differs from the provider's columns.
 - `check_continuity`, `detect_interval` and `print_report` stay as they are, apart from taking the column set from `Candles`. The interval token in Coinbase file names (`-1h-`) already matches the filename rule.
 - **Tests:**

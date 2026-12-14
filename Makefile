@@ -156,17 +156,18 @@ quick-plot:
 	$(PYTHON) scripts/plot_market_data.py $$latest
 
 # ------------------------
-# CSV data quality
+# Data quality
 # ------------------------
-# Report completeness and continuity of a kline CSV. INTERVAL overrides the
-# interval parsed from the filename.
+# Report completeness and continuity of a candle file: a Binance kline CSV or a
+# Coinbase .jsonl. INTERVAL overrides the interval parsed from the filename.
 # Usage:
 # make csv-quality FILE=data/binance/BTCUSDT/BTCUSDT-1h-2024-01.csv [INTERVAL=1h]
+# make csv-quality FILE=data/coinbase/BTC-USD/BTC-USD-1h-2024-01_advtrade.jsonl
 .PHONY: csv-quality
 csv-quality:
 	@if [ -z "$(FILE)" ]; then \
 		echo "Error: FILE parameter required"; \
-		echo "Usage: make csv-quality FILE=data/binance/<SYMBOL>/<SYMBOL>-<INTERVAL>-<YYYY-MM>.csv [INTERVAL=1h]"; \
+		echo "Usage: make csv-quality FILE=<kline .csv | Coinbase _exchange/_advtrade .jsonl> [INTERVAL=1h]"; \
 		exit 1; \
 	fi
 	@if [ ! -f "$(FILE)" ]; then \
