@@ -1,11 +1,13 @@
 import type { LogicalRange } from "lightweight-charts";
 import { ArrowLeft } from "lucide-react";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useId, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useTheme } from "@/app/ThemeProvider";
-import { Chart } from "@/charts/Chart";
+import { Chart, type ChartHandle } from "@/charts/Chart";
+import { Navigator } from "@/charts/Navigator";
 import type { ChartSpec } from "@/charts/spec";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -15,12 +17,15 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { parseUtc } from "@/lib/format";
 import type { RunData, StreamSeries } from "@/model/run";
 import { FeatureMenu } from "./FeatureMenu";
 import { Legend } from "./Legend";
 import { featureGroups, LayoutError, streamLayout } from "./layout";
 
 const BARS = 200;
+const DATE = { hint: "YYYY-MM-DD[ HH:MM[:SS]] UTC", className: "h-8 w-56 font-mono text-xs" };
 
 /** StreamView charts one stream of a loaded run, under its toolbar and legend. */
 export function StreamView({ run, streamId }: { run: RunData; streamId: string }) {
@@ -113,16 +118,22 @@ function StreamChart({
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [hover, setHover] = useState<number | null>(null);
   const [range, setRange] = useState<LogicalRange | null>(null);
+  const [from, setFrom] = useState<number | null>(null);
+  const [to, setTo] = useState<number | null>(null);
+  const [bars, setBars] = useState(BARS);
+  const [navigator, setNavigator] = useState(false);
+  const chart = useRef<ChartHandle>(null);
+  const navId = useId();
 
   const groups = useMemo(() => featureGroups(stream, run.features), [stream, run.features]);
   const built = useMemo((): { spec: ChartSpec } | { error: string } => {
     try {
-      return { spec: streamLayout(stream, run.features, { off, volume }) };
+      return { spec: streamLayout(stream, run.features, { off, volume, from, to }) };
     } catch (err) {
       if (err instanceof LayoutError) return { error: err.message };
       throw err;
     }
-  }, [stream, run.features, off, volume]);
+  }, [stream, run.features, off, volume, from, to]);
 
   const toggle = <T,>(set: ReadonlySet<T>, item: T, on: boolean): ReadonlySet<T> => {
     const next = new Set(set);
@@ -154,6 +165,22 @@ function StreamChart({
           onFeature={(id, on) => setOff((s) => toggle(s, id, !on))}
           onVolume={setVolume}
         />
+        <Field label="From" initial="" read={readDate} onApply={setFrom} {...DATE} />
+        <Field label="To" initial="" read={readDate} onApply={setTo} {...DATE} />
+        <Field
+          label="Bars"
+          initial={String(BARS)}
+          read={readBars}
+          onApply={setBars}
+          hint="0 for all"
+          className="h-8 w-20"
+        />
+        <span className="flex items-center gap-2">
+          <Switch id={navId} checked={navigator} onCheckedChange={setNavigator} />
+          <label htmlFor={navId} className="text-sm">
+            Navigator
+          </label>
+        </span>
       </Toolbar>
       <Legend
         spec={spec}
@@ -162,18 +189,92 @@ function StreamChart({
         theme={theme}
         onToggle={(key) => setHidden((s) => toggle(s, key, !s.has(key)))}
       />
-      <div className="relative min-h-0 flex-1">
-        <Chart
-          spec={spec}
-          bars={BARS}
-          hidden={hidden}
-          theme={theme}
-          onHover={setHover}
-          onRange={setRange}
-        />
-      </div>
+      {n === 0 ? (
+        <p className="text-sm text-muted-foreground">No bars between From and To.</p>
+      ) : (
+        <>
+          <div className="relative min-h-0 flex-1">
+            <Chart
+              ref={chart}
+              spec={spec}
+              bars={bars}
+              hidden={hidden}
+              theme={theme}
+              onHover={setHover}
+              onRange={setRange}
+            />
+          </div>
+          {navigator && (
+            <Navigator
+              spec={spec}
+              theme={theme}
+              range={range}
+              onRange={(r) => chart.current?.setRange(r)}
+            />
+          )}
+        </>
+      )}
       <Attribution />
     </>
+  );
+}
+
+/** Parsed is a field's text read: a value to apply, or text to refuse. */
+type Parsed<T> = { ok: true; value: T } | { ok: false };
+
+/** readDate reads a UTC date for From or To; empty clears it. */
+function readDate(text: string): Parsed<number | null> {
+  if (text.trim() === "") return { ok: true, value: null };
+  const ms = parseUtc(text);
+  return ms === null ? { ok: false } : { ok: true, value: ms };
+}
+
+/** readBars reads a whole number of bars, 0 for all. */
+function readBars(text: string): Parsed<number> {
+  return /^\d+$/.test(text.trim()) ? { ok: true, value: Number(text) } : { ok: false };
+}
+
+/** Field is a text input applied on Enter or on leaving it; text that does not read is marked. */
+function Field<T>({
+  label,
+  initial,
+  read,
+  onApply,
+  hint,
+  className,
+}: {
+  label: string;
+  initial: string;
+  read: (text: string) => Parsed<T>;
+  onApply: (value: T) => void;
+  hint: string;
+  className: string;
+}) {
+  const id = useId();
+  const [text, setText] = useState(initial);
+  const [bad, setBad] = useState(false);
+  const apply = () => {
+    const r = read(text);
+    setBad(!r.ok);
+    if (r.ok) onApply(r.value);
+  };
+  return (
+    <span className="flex items-center gap-1.5">
+      <label htmlFor={id} className="text-sm text-muted-foreground">
+        {label}
+      </label>
+      <Input
+        id={id}
+        value={text}
+        aria-invalid={bad}
+        title={hint}
+        placeholder={hint}
+        className={className}
+        onChange={(e) => setText(e.target.value)}
+        onBlur={apply}
+        onKeyDown={(e) => e.key === "Enter" && apply()}
+      />
+    </span>
   );
 }
 

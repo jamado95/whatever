@@ -60,6 +60,7 @@ export function Chart({ spec, bars, hidden, theme, onHover, onRange, ref }: Char
   const el = useRef<HTMLDivElement>(null);
   const built = useRef<Built | null>(null);
   const kept = useRef<{ from: number; to: number } | null>(null);
+  const shownBars = useRef(bars);
   // Read by the build effect without making it rebuild.
   const latest = useRef({ bars, hidden, theme, onHover, onRange });
   latest.current = { bars, hidden, theme, onHover, onRange };
@@ -187,6 +188,13 @@ export function Chart({ spec, bars, hidden, theme, onHover, onRange, ref }: Char
     const b = built.current;
     if (b) applyHidden(b, hidden);
   }, [hidden]);
+
+  useEffect(() => {
+    if (shownBars.current === bars) return;
+    shownBars.current = bars;
+    const n = spec.time.length;
+    if (n > 0) built.current?.chart.timeScale().setVisibleLogicalRange(initialRange(n, bars));
+  }, [bars, spec]);
 
   useEffect(() => {
     const b = built.current;

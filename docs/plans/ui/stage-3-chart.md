@@ -247,6 +247,10 @@ export:
 - `views/data/StreamView.tsx`: From and To inputs, the bars-at-open input and the navigator switch.
 - `charts/Navigator.tsx`: per the decisions; bound to the main chart's time scale through
   `Chart`'s visible range.
+- `charts/window.ts`: the window's drag maths (`dragWindow`, `centreWindow`), pure and
+  unit-tested: a move keeps the width within the bars; an edge stops two bars short of the other.
+- `StreamView`'s fields apply on Enter or on leaving them; a range without bars says so in place of
+  the chart.
 
 ### Documentation
 

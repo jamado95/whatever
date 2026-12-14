@@ -219,6 +219,20 @@ from rows, the Config view showing only a config file the user picks, unresolved
 - **Tiered plan, five iterations**, under `docs/plans/ui/`: the engine manifest (iteration 0); shell
   and Data view parity; beyond parity; Config view; Studies shell.
 
+Taken on 2026-12-14, in stage 3 (closing *Bar time*):
+
+- **A bar is drawn at its end**: its close rounded up to the second (`…:04:59.999` → `…:05:00`),
+  the boundary the engine assigns a close to (`Streams.Column`). A value sits where it became known,
+  so streams of different timeframes on one axis (stage 5) show nothing early. Daily bars are
+  labelled with the next day. The run picker and summary show closes the same way. Rejected: open
+  time, the charting convention, which draws a higher timeframe's value before it was known.
+- **Attribution.** `lightweight-charts`' TradingView logo stays on the chart (the link), and a line
+  under it carries the `NOTICE` text, which the npm package does not ship.
+- **Panes by the registry**, in its order, then a pane per composed ID of a type without an entry;
+  volume last. Struct fields and pair partners are lines of their own.
+- **Colours.** Candles and volume in the script's `#26a69a` and `#ef5350`. Lines from a palette
+  checked for colour-blind separation in both themes (the script's fails it); price overlays leave
+  out the hues near the candles'. A series keeps its colour when others are toggled.
 ## Solution
 
 Main plan: `docs/plans/ui/main.md`. Executed stages: `docs/plans/ui/stage-0a-describe.md` (the
@@ -231,7 +245,9 @@ is done. `docs/plans/ui/stage-1-shell.md` (the `ui/` package: TypeScript 7, Biom
 pins; shadcn/ui's Nova preset on Radix; the shell, its three empty views and the theme; the `ui-*`
 make targets). `docs/plans/ui/stage-2-runs.md` (the artifact server, `/api/runs`; strict parsers in
 a worker into per-stream columns; the feature-type registry; the Data view's run picker and
-summary).
+summary). `docs/plans/ui/stage-3-chart.md` (one stream charted with `lightweight-charts`: panes by
+the registry, a hover legend, feature toggles, date range, bars at open, a navigator; the time
+convention).
 
 ## Open Questions
 
@@ -242,13 +258,11 @@ summary).
    stream.
 2. **Derived streams.** Default display of a rolling stream: overlapping candles every source bar,
    a close line, or its rows at window boundaries only.
-3. **Bar time.** Plot at close time (the row's `timestamp`, as the script and the engine's frames do) or at
-   open time (the charting convention).
-4. **Studies' chart format.** What the generic renderer draws from: declared Vega-Lite specs (a
+3. **Studies' chart format.** What the generic renderer draws from: declared Vega-Lite specs (a
    Python study can emit them with Altair) or the UI's own chart descriptors.
-5. **Credentials.** The manifest copies the config verbatim into `data/exports/`. No config holds
+4. **Credentials.** The manifest copies the config verbatim into `data/exports/`. No config holds
    secrets today; one with a provider's API keys would put them in every export.
-6. **Live engine.** Out of scope now; the source abstraction leaves room for a live endpoint.
+5. **Live engine.** Out of scope now; the source abstraction leaves room for a live endpoint.
 
 ## WIP
 
@@ -266,6 +280,9 @@ summary).
 - 2026-12-14: stage 2 planned and executed: `/api/runs` behind Vite's host check; strict parsing
   (a row disagreeing with its manifest fails the load, naming the line); v1 exports counted, not
   listed. Next, stage 3 (the chart).
+- 2026-12-14: stage 3 planned and executed: bars at their end; panes by the registry; a validated
+  palette; the navigator built as a second chart. Iteration 1 is done once the stage's hand
+  checklist passes in a browser (not yet run). Next, stage 4 (row series).
 
 ## Resources
 

@@ -135,4 +135,8 @@ The server is a Vite plugin (`ui/server`) serving `data/exports/` at `/api/runs`
 `vite preview` alike. A web worker fetches a run and parses its rows and manifest (`ui/src/parsers`)
 into per-stream `Float64Array` columns (`ui/src/model`), which the views read; feature semantics
 come from the manifest, presentation from the registry in `ui/src/features`
-(`docs/plans/ui/stage-2-runs.md`). Commands: `docs/Commands.md` § UI.
+(`docs/plans/ui/stage-2-runs.md`). The Data view charts one stream at a time with
+`lightweight-charts`: the view builds a chart spec from the stream's columns and the registry, and
+the wrapper in `ui/src/charts` draws it. A bar is drawn at its end, its close rounded up to the
+second, the boundary the engine assigns the close to (`docs/plans/ui/stage-3-chart.md`). Commands:
+`docs/Commands.md` § UI.

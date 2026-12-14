@@ -300,6 +300,8 @@ make run
 make ui-dev
 ```
 
+A run's summary links each stream to its chart, `/data?run=<file>&stream=<stream ID>`.
+
 ---
 
 ## Backtest

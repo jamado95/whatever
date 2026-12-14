@@ -89,8 +89,8 @@ From [ui.md](../../discussions/ui.md):
   squashing RSI (0–100) against z-scores (±3). Each feature goes to the pane its entry names; features
   sharing a scale may share one. RSI keeps 30/70; the script's ±150 bounds belong to no current
   feature and are dropped.
-- **Close time on the time axis** until stage 3 decides otherwise
-  ([ui.md](../../discussions/ui.md) Open Questions 3).
+- **A bar at its end on the time axis**: its close rounded up to the second, as the engine assigns
+  closes to columns (decided in stage 3).
 - **Tests.** Go: unit tests per package and a golden manifest (iteration 0). UI: Vitest for the
   server's path handling, the parsers, the registry and series building, over fixtures cut from a
   real export and its manifest. UI behaviour is accepted by a checklist run by hand per stage; browser
@@ -104,7 +104,7 @@ Tiered. Stage docs live beside this one, produced iteratively:
 - `stage-0b-run-manifest.md` — executed.
 - `stage-1-shell.md` — executed.
 - `stage-2-runs.md` — executed.
-- `stage-3-chart.md` — *to plan.*
+- `stage-3-chart.md` — executed.
 - `stage-4-row-series.md` — *to plan.*
 - `stage-5-multi-stream.md` — *to plan.*
 - `stage-6-config.md` — *to plan.*
@@ -249,8 +249,8 @@ data/exports/*.jsonl + .manifest.json ─▶ server ─▶ sources ─▶ worker
     the range slider, toggled;
   - series hidden from the legend or the feature list; hover values for every visible series;
   - full viewport, responsive.
-- Decides the time convention and the `lightweight-charts` attribution
-  ([ui.md](../../discussions/ui.md) Open Questions 3).
+- Decided the time convention (a bar at its end) and the `lightweight-charts` attribution (the logo
+  and the `NOTICE` text under the chart).
 
 ### Iteration 1 — done when
 
@@ -267,9 +267,10 @@ values, rolling streams, and several streams at once.
 
 - **Goal:** pairs, structs and rolling streams drawn as such.
 - **Touches:** `ui/src/views/data`, `ui/src/charts`, the registry.
-- **Acceptance:** a pair feature draws one line per partner, labelled by the partner, and opens the
-  partner's stream on demand; struct fields toggle one by one; a rolling stream, known from the
-  manifest's `kind` and `window`, draws in the mode stage 4 decides by default
+- **Acceptance:** stage 3 already draws a line per pair partner and per struct field, labelled by
+  series key and hidden one by one from the legend. Stage 4 labels a partner by its symbol and
+  timeframe and opens the partner's stream on demand; a rolling stream, known from the manifest's
+  `kind` and `window`, draws in the mode stage 4 decides by default
   ([ui.md](../../discussions/ui.md) Open Questions 2), the others a toggle away.
 
 ### Stage 5 — multi-stream
@@ -314,7 +315,7 @@ values, rolling streams, and several streams at once.
   study; tests; the artifact's format documented for the Python side.
 - **Acceptance:** the fixture lists and renders through the generic renderer; a study of an
   unregistered type renders generically; a test renderer registered for a type replaces it.
-- Decides the chart format ([ui.md](../../discussions/ui.md) Open Questions 4).
+- Decides the chart format ([ui.md](../../discussions/ui.md) Open Questions 3).
 
 ## Targeted discussion-doc updates (as stages land)
 
@@ -347,7 +348,7 @@ values, rolling streams, and several streams at once.
 ## Open items to resolve within stages
 
 - Credentials in the embedded config: not resolved by a stage ([ui.md](../../discussions/ui.md)
-  Open Questions 5).
+  Open Questions 4).
 - ~~The linter and formatter: ESLint with Prettier, or Biome (stage 1).~~ Biome (stage 1).
 - ~~Exact versions, pinned in stage 1.~~ Pinned (stage 1, `saveExact`).
 - Columnar formats for large exports (Parquet / Arrow): revisited once an export no longer parses
