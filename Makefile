@@ -220,7 +220,7 @@ clean-venv:
 PNPM := pnpm
 UI_DIR := ui
 
-.PHONY: ui-install ui-dev ui-build ui-check ui-fmt ui-test
+.PHONY: ui-install ui-dev ui-build ui-preview ui-check ui-fmt ui-test
 
 # Install ui/'s dependencies exactly as locked
 ui-install:
@@ -233,6 +233,10 @@ ui-dev:
 # Type-check and build the UI into ui/dist
 ui-build:
 	$(PNPM) --dir $(UI_DIR) build
+
+# Serve ui/dist, as built, on http://localhost:4173, with the same /api routes
+ui-preview:
+	$(PNPM) --dir $(UI_DIR) preview
 
 # Type-check, lint and check formatting; writes nothing
 ui-check:

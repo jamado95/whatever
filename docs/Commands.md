@@ -272,6 +272,7 @@ only; the UI has its own targets.
 | `make ui-install` | Install `ui/`'s dependencies from `ui/pnpm-lock.yaml`, failing if the lockfile is out of date. Run once, and after the lockfile changes. |
 | `make ui-dev` | Serve the UI on `http://localhost:5173` with hot reload, bound to localhost. |
 | `make ui-build` | Type-check and build the UI into `ui/dist`. |
+| `make ui-preview` | Serve `ui/dist`, as built, on `http://localhost:4173`, with the same `/api` routes as `ui-dev`. |
 | `make ui-check` | Type-check (`tsc -b`), then lint and check formatting and import order (`biome ci`). Writes nothing. |
 | `make ui-fmt` | Format, sort imports and apply safe lint fixes (`biome check --write`). |
 | `make ui-test` | Run the UI's unit tests (Vitest). |
@@ -283,6 +284,15 @@ only; the UI has its own targets.
 make ui-install
 make ui-dev
 ```
+
+Both servers read the engine's exports from `data/exports/`, or from `UI_EXPORTS_DIR` (absolute, or
+relative to the repo root): `UI_EXPORTS_DIR=/tmp/exports make ui-dev`. They answer, read-only and on
+localhost only:
+
+- `GET /api/runs`: every `<engine>_<first>_<last>.jsonl` in that directory, newest first, with its
+  size, modification time, format (`rows`, or `other` for v1 exports) and its manifest when one sits
+  beside it.
+- `GET /api/runs/<file>`: one of those files or its `.manifest.json`, streamed.
 
 ---
 
