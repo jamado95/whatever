@@ -7,7 +7,8 @@
     "root": ".."
   },
   "files": {
-    "ignoreUnknown": false
+    "ignoreUnknown": false,
+    "includes": ["**", "!**/__fixtures__"]
   },
   "formatter": {
     "enabled": true,

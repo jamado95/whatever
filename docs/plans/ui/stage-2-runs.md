@@ -63,9 +63,10 @@ What `make run` writes today (`configs/data_logger.json`, 2026-12-14):
   wires them to `fetch`.
 - **Strict parsing.** The engine writes both files; a mismatch is a bug to see, not to smooth over.
   A load fails, naming the line, on:
-  - a line that is not JSON, or a row without a string `stream`, a numeric `timestamp` and OHLCV,
-    or an object `features`;
-  - a feature value that is not a number or an object of numbers;
+  - a line that is not JSON, or a row without a string `stream`, `symbol` and `timeframe`, a
+    numeric `timestamp` and OHLCV, or an object `features`;
+  - a feature value that is not a number or an object of numbers, or a composed ID that is a number
+    in one row and an object in another (with or without a manifest);
   - with a manifest: a row's stream or composed ID not in it, or a value of another kind than it
     declares (a number for a `struct` or pair, an object for a `float` or `int`), or a struct field
     or pair partner it does not list.
@@ -73,7 +74,10 @@ What `make run` writes today (`configs/data_logger.json`, 2026-12-14):
     the UI does not read are ignored (versioning rule: added fields do not bump the version).
 - **The columnar model** (`model/run.ts`):
   - `RunData`: the run's listing entry, its `Manifest` or `null`, its `StreamSeries` (manifest table
-    order; first-seen order without one), and the row count and parse time.
+    order; first-seen order without one), its `FeatureInfo`s, and the row count and parse time.
+  - `FeatureInfo`, per composed ID: its type, pair flag and struct fields, and its
+    `FeatureDescription` when a manifest has one. With a manifest, every composed ID it declares;
+    without, those the rows hold.
   - `StreamSeries`: `id`, `symbol`, `timeframe`, its `StreamDescription` when a manifest has one,
     `length`, `Float64Array`s `time` (the row's `timestamp`, close time in ms) and `open`, `high`,
     `low`, `close`, `volume`, and its `Series`.
@@ -128,7 +132,9 @@ What `make run` writes today (`configs/data_logger.json`, 2026-12-14):
   `run.jsonl`, its lines 1–40 (cold: `features: {}`, then partly warm) and 5253–5292 (where both ends
   of the 1h pairs carry `corr_100-returns_1`); `run.manifest.json`, its manifest unchanged. Both
   committed (about 70 KB); the manifest embeds `configs/data_logger.json`, which holds no secrets.
-  Edge cases use rows written inline in the tests.
+  Edge cases use rows written inline in the tests. Tests import the fixtures as `?raw` strings (the
+  app project has no Node types), and Biome skips `__fixtures__`, so the manifest stays byte for
+  byte the engine's.
 
 ## Step 1 — the artifact server
 
@@ -182,10 +188,12 @@ Over a temp directory holding a rows export with its manifest, one without, a v1
 - `model/manifest.ts`: `Manifest`, `EngineDescription`, `StreamDescription`, `UniverseDescription`,
   `FeatureDescription`, `ValueDescription`, mirroring `internal/protocol/manifest.go` field for field,
   with its JSON names.
-- `model/run.ts`: `RunEntry` (the listing's), `RunData`, `StreamSeries`, `Series`; `seriesKey`.
+- `model/run.ts`: `RunEntry` (the listing's), `RunData`, `StreamSeries`, `Series`, `FeatureInfo`;
+  `seriesKey`.
 - `parsers/lines.ts`: a splitter over text chunks: lines across chunk boundaries, `\r\n`, a last line
-  without `\n`, blank lines skipped.
-- `parsers/manifest.ts`: `parseManifest(json)`.
+  without `\n`. It returns blank lines; `RowsParser` skips them, counting them for line numbers.
+- `parsers/manifest.ts`: `parseManifest(json)`; `ManifestError` names the field.
+- `ui/biome.json`: `files.includes` leaves out `**/__fixtures__`.
 - `parsers/rows.ts`: `RowsParser`, a column builder per series growing by doubling and back-filled
   with `NaN` when a series first appears; `finish()` classifies (manifest or fallback), sorts where
   needed and trims the arrays.
