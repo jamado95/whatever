@@ -179,6 +179,34 @@ csv-quality:
 	echo "$$cmd"; \
 	$$cmd
 
+# Pad Coinbase candles to the zero-volume standard: a _padded copy beside each
+# year-file with a quiet interval. Defaults: every product and interval under
+# ./data/coinbase, one job per CPU.
+# Usage:
+# make coinbase-pad [PRODUCT=BTC-USD,ETH-USD] [INTERVAL=1h,1m] [DIR=./data/coinbase] [JOBS=12]
+.PHONY: coinbase-pad
+coinbase-pad:
+	$(PYTHON) scripts/coinbase_pad.py \
+		$(if $(DIR),--dir $(DIR),) \
+		$(if $(PRODUCT),--product $(PRODUCT),) \
+		$(if $(INTERVAL),--interval $(INTERVAL),) \
+		$(if $(JOBS),--jobs $(JOBS),)
+
+# Write the quality report of a provider folder; to stdout without OUT.
+# Usage:
+# make quality-report DIR=data/coinbase [OUT=data/coinbase/quality-report.md] [INTERVAL=1h,1d] [JOBS=8]
+.PHONY: quality-report
+quality-report:
+	@if [ -z "$(DIR)" ]; then \
+		echo "Error: DIR parameter required"; \
+		echo "Usage: make quality-report DIR=data/<provider> [OUT=report.md] [INTERVAL=1h,1d] [JOBS=8]"; \
+		exit 1; \
+	fi
+	$(PYTHON) scripts/quality_report.py $(DIR) \
+		$(if $(INTERVAL),--interval $(INTERVAL),) \
+		$(if $(JOBS),--jobs $(JOBS),) \
+		$(if $(OUT),--out $(OUT),)
+
 # Clean virtual environment
 .PHONY: clean-venv
 clean-venv:

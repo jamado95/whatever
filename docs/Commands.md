@@ -161,6 +161,8 @@ standard library and is run through `uv` like the other Python scripts.
 |---|---|
 | `make csv-quality FILE= [INTERVAL=]` | Report completeness and continuity of a kline CSV or Coinbase `.jsonl`. |
 | `uv run scripts/csv_quality.py <file> [--interval]` | Same, invoked directly. |
+| `make coinbase-pad [PRODUCT=] [INTERVAL=] [DIR=] [JOBS=]` | Pad Coinbase candles to the zero-volume standard (see below). Defaults: every product and interval under `./data/coinbase`, one job per CPU. Prints the padded candles per API, interval and year. |
+| `make quality-report DIR= [OUT=] [INTERVAL=] [JOBS=]` | Run the checks over every year-file in a provider folder (`data/binance`, `data/coinbase`) and write the folder-wide markdown report to `OUT`, or stdout. `INTERVAL` limits it to comma-separated intervals; `JOBS` defaults to min(CPUs, 8), about 0.5 GB each on 1m files. |
 
 The report always starts with the **start and end of the analysed period** — the first and last
 `open_time` in the file, in UTC — and the span between them. Then:
@@ -182,6 +184,25 @@ Coinbase times in seconds are scaled to ms, and its newest-first rows are revers
 before the first or after the last row cannot be detected. The exit code is 0 whenever a report is
 printed, whatever the quality.
 
+**Zero-volume standard.** Every interval between a series' first and last candle has a candle;
+intervals without trades are zero-volume candles. Binance archives and Coinbase Exchange bodies
+already have them (Exchange only between trades within one page), Coinbase Advanced Trade omits them.
+`coinbase-pad` brings Coinbase to the standard without touching the raw files: for each year-file
+with a gap it writes `{ID}-{INTERVAL}-{YYYY}-01_{API}_padded.jsonl` beside it, in the API's own body
+format, holding the raw candles byte for byte plus flat candles at the nearest older close (its open
+when the close is empty) with volume 0. A series spans both APIs and all its years; nothing is padded
+before its first candle or after its last. Copies are rebuilt from raw on every run and stale ones
+removed, so it is idempotent. Readers use the `_padded` file when it exists, else the raw one.
+
+**Folder report.** `quality-report` finds `{SYMBOL}/{SYMBOL}-{INTERVAL}-{YYYY}-01.csv` (Binance) and
+`{ID}/{ID}-{INTERVAL}-{YYYY}-01_{API}[_padded].jsonl` (Coinbase, `_padded` preferred) files, checks
+each one as above, and writes: scope, aggregate continuity by interval and year and by quote asset,
+gap windows missing in ≥5 symbols at once (with the overlapping gaps of the other intervals) and the
+gaps not shared, the 20 lowest-continuity files, anomalies (off-grid, duplicate, out-of-order rows,
+missing cells, malformed rows), year seams that are not one interval apart, per-symbol coverage and
+zero-volume share. Provider-specific notes are added by hand. The exit code is 1 if a file could not
+be read.
+
 ```bash
 # Check one archive
 make csv-quality FILE=data/binance/BTCUSDT/BTCUSDT-1h-2024-01.csv
@@ -192,6 +213,10 @@ make csv-quality FILE=data/coinbase/BTC-USD/BTC-USD-1h-2024-01_advtrade.jsonl
 # Override the interval for a file whose name doesn't carry it
 make csv-quality FILE=path/to/klines.csv INTERVAL=5m
 uv run scripts/csv_quality.py path/to/klines.csv --interval 5m
+
+# Pad all Coinbase data, then report on it
+make coinbase-pad JOBS=12
+make quality-report DIR=data/coinbase OUT=data/coinbase/quality-report.md JOBS=12
 ```
 
 ---
@@ -211,6 +236,7 @@ interactive HTML file, written next to the input with an `.html` suffix. It does
 | `make py-sync` | Materialise `.venv` from `uv.lock` — optional, since `uv run` does it automatically. |
 | `make py-lock` | Re-resolve dependencies and update `uv.lock` after editing `pyproject.toml`. |
 | `make clean-venv` | Delete `.venv`; it is rebuilt on the next `uv run`. |
+| `uv run python -m unittest discover -s scripts/tests` | Run the Python script tests (`scripts/tests/`, standard library `unittest`). |
 
 ### Plotting
 
