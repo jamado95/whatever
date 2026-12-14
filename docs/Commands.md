@@ -261,6 +261,31 @@ uv run scripts/plot_market_data.py data/exports/BTCUSDT_1h_data_logger_170407079
 
 ---
 
+## UI
+
+The TypeScript SPA in `ui/` (`docs/plans/ui/main.md`), its own pnpm package. It needs Node ≥ 24
+and pnpm 11; `ui/package.json` pins pnpm 11.17.0 as its `packageManager`. `make check` covers Go
+only; the UI has its own targets.
+
+| Command | Description |
+|---|---|
+| `make ui-install` | Install `ui/`'s dependencies from `ui/pnpm-lock.yaml`, failing if the lockfile is out of date. Run once, and after the lockfile changes. |
+| `make ui-dev` | Serve the UI on `http://localhost:5173` with hot reload, bound to localhost. |
+| `make ui-build` | Type-check and build the UI into `ui/dist`. |
+| `make ui-check` | Type-check (`tsc -b`), then lint and check formatting and import order (`biome ci`). Writes nothing. |
+| `make ui-fmt` | Format, sort imports and apply safe lint fixes (`biome check --write`). |
+| `make ui-test` | Run the UI's unit tests (Vitest). |
+| `pnpm --dir ui add <pkg>` | Add a dependency (`-D` for a dev one). Saved at an exact version (`saveExact` in `ui/pnpm-workspace.yaml`); commit `ui/pnpm-lock.yaml` with it. |
+| `cd ui && pnpm exec shadcn add <name>` | Add a shadcn/ui component, copied into `ui/src/components/ui/`, with the locked CLI. Run `make ui-fmt` after: Biome formats those files but does not lint them. |
+
+```bash
+# First run
+make ui-install
+make ui-dev
+```
+
+---
+
 ## Backtest
 
 **There are no engine-side backtest commands yet.** `internal/engine/backtesting.go` contains a
