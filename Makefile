@@ -26,6 +26,7 @@ describe:
 # Script paths
 BINANCE_KLINES := cmd/scripts/binance_download_klines/binance_download_klines.go
 BINANCE_MARKET := cmd/scripts/binance_market_info/binance_market_info.go
+COINBASE_CANDLES := cmd/scripts/coinbase_download_candles/coinbase_download_candles.go
 
 # ------------------------
 # Binance: Download klines
@@ -68,6 +69,21 @@ binance-tickers:
 		-cmd tickers \
 		$(if $(QUOTE),-quote $(QUOTE),) \
 		$(if $(JSON),-json,)
+
+# ------------------------
+# Coinbase: Download candles
+# ------------------------
+# Usage:
+# make coinbase-candles PRODUCT=all INTERVAL=1d,1h [START=2024-01-01] [END=2025-01-01] [OUT=./data/coinbase] [FILL=1]
+
+coinbase-candles:
+	$(GO) run $(COINBASE_CANDLES) \
+		-product $(PRODUCT) \
+		-interval $(INTERVAL) \
+		$(if $(START),-start $(START),) \
+		$(if $(END),-end $(END),) \
+		$(if $(OUT),-out $(OUT),) \
+		$(if $(FILL),-fill,)
 
 
 # ------------------------

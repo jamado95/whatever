@@ -128,6 +128,7 @@ reads; the market-info commands are for looking up symbols before configuring a 
 | `make binance-pairs [QUOTE=] [SEARCH=] [JSON=1]` | List available trading pairs. |
 | `make binance-ticker SYMBOL= [JSON=1]` | Fetch 24h stats for one symbol. |
 | `make binance-tickers [QUOTE=] [JSON=1]` | Fetch 24h stats for all symbols. |
+| `make coinbase-candles PRODUCT= INTERVAL= [START=] [END=] [OUT=] [FILL=1]` | Download raw Coinbase candles, spread across the Exchange and Advanced Trade APIs, saving the raw response bodies, one `.jsonl` per product, interval and year (`PRODUCT=all` for every online product; `INTERVAL` comma-separated; `OUT` defaults to `./data/coinbase`). Walks newest to oldest; resumable, years with a `.jsonl` are skipped. `FILL=1` instead fetches candles missing between the pages of existing `.jsonl` files in the years of `[START, END)`, from each file's own API. See `data/coinbase/README.md`. |
 
 ```bash
 # Download January 2024 hourly BTCUSDT klines
@@ -138,6 +139,12 @@ make binance-pairs QUOTE=USDT
 make binance-pairs SEARCH=BTC
 make binance-ticker SYMBOL=BTCUSDT
 make binance-tickers QUOTE=USDT JSON=1
+
+# Daily and hourly candles for every online Coinbase product
+make coinbase-candles PRODUCT=all INTERVAL=1d,1h
+
+# Fill page gaps in this year's Coinbase files
+make coinbase-candles PRODUCT=all INTERVAL=1d,1h,5m,1m START=2026-01-01 FILL=1
 ```
 
 ---

@@ -36,6 +36,38 @@ go run cmd/scripts/binance_download_klines/binance_download_klines.go -symbol ET
 
 ---
 
+## coinbase_download_candles.go
+
+Downloads historical candles from the public candles endpoints of the Coinbase Exchange API (300 candles per request) and the Advanced Trade API (350), spreading products across both. Data notes: `data/coinbase/README.md`.
+
+### Usage
+
+```bash
+go run cmd/scripts/coinbase_download_candles/coinbase_download_candles.go -product all -interval 1d,1h -out ./data/coinbase
+```
+
+### Flags
+
+| Flag | Required | Description |
+|------|----------|-------------|
+| `-product` | Yes | Product id (e.g., BTC-USD), comma-separated ids, or `all` for every online product |
+| `-interval` | Yes | Comma-separated intervals: 1m, 5m, 15m, 1h, 6h, 1d |
+| `-start` | No | Start date in YYYY-MM-DD format (default: each product's first traded day) |
+| `-end` | No | End date in YYYY-MM-DD format, exclusive (default: now) |
+| `-out` | No | Output directory (default: ./data/coinbase) |
+| `-sources` | No | Comma-separated APIs to spread products across: `exchange`, `advtrade` (default: both) |
+| `-rps` | No | Requests per second per API (default: 9; public limit is about 10) |
+| `-workers` | No | Products downloaded concurrently per API (default: 4) |
+| `-fill` | No | Instead of downloading, fill gaps between the pages of existing `.jsonl` files in the years of [start, end) (see below) |
+
+### Output
+
+One file per product, interval and calendar year, `{ID}/{ID}-{INTERVAL}-{YYYY}-01_{SOURCE}.jsonl` (`_exchange` or `_advtrade`), holding the API's response bodies byte for byte, one page per line, newest page first. With `-product all`, also saves the Exchange `/products` response as `products.json`. Each market is fetched from the newest candle back to its earliest one; without `-start`, the walk continues past the first traded daily candle until a page has no traded candle. Years that already have a `.jsonl` file are skipped, so an interrupted run resumes; delete it to refetch. Files in other formats from earlier downloads are left alone and do not count.
+
+With `-fill`, each existing `.jsonl` (with `-product all`, every product directory under `-out`) is scanned for time between consecutive non-empty pages; those candles are fetched from the file's own API and their bodies inserted between the pages, keeping the file newest page first. Builds before the fix dropped one candle per page in a current-year file (pages started from an unaligned "now"). A gap with no trades comes back empty on both APIs and is re-requested on every fill.
+
+---
+
 ## binance_market_info.go
 
 Fetches live market data from the Binance REST API.
