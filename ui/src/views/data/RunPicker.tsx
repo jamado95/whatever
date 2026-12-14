@@ -8,7 +8,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatBytes, formatTime } from "@/lib/format";
+import { formatBytes, formatClose, formatTime } from "@/lib/format";
 import type { RunsState } from "./useRuns";
 
 /** RunPicker lists the runs in data_logger's row format, newest first; selecting one opens it. */
@@ -58,8 +58,8 @@ export function RunPicker({
                     {r.name}
                   </button>
                 </TableCell>
-                <TableCell className="tabular-nums">{formatTime(r.first)}</TableCell>
-                <TableCell className="tabular-nums">{formatTime(r.last)}</TableCell>
+                <TableCell className="tabular-nums">{formatClose(r.first)}</TableCell>
+                <TableCell className="tabular-nums">{formatClose(r.last)}</TableCell>
                 <TableCell>{r.engine}</TableCell>
                 <TableCell className="text-right tabular-nums">{formatBytes(r.size)}</TableCell>
                 <TableCell>

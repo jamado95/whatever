@@ -1,0 +1,176 @@
+import {
+  candleData,
+  checkAscending,
+  lineData,
+  markerData,
+  timeSlice,
+  volumeData,
+} from "@/charts/data";
+import type { ChartSpec, PaneSpec, SeriesSpec } from "@/charts/spec";
+import { DOWN, UP, VOLUME_DOWN, VOLUME_UP } from "@/charts/theme";
+import { FALLBACK, FEATURE_TYPES, type FeatureType, featureType } from "@/features/registry";
+import { formatClose } from "@/lib/format";
+import type { FeatureInfo, Series, StreamSeries } from "@/model/run";
+
+export const PRICE = "price";
+export const VOLUME = "volume";
+
+/** LayoutError is a stream the chart cannot draw. */
+export class LayoutError extends Error {}
+
+export interface LayoutOptions {
+  off?: ReadonlySet<string>; // composed IDs left out
+  volume?: boolean; // default true
+  from?: number | null; // bar end, ms, inclusive
+  to?: number | null;
+}
+
+/** FeatureGroup is the composed IDs a stream draws in one pane, for the features menu. */
+export interface FeatureGroup {
+  pane: string;
+  features: { id: string; type: string | null }[];
+}
+
+interface Placed {
+  feature: string;
+  type: string | null;
+  entry: Omit<FeatureType, "type">;
+  pane: string;
+  series: Series[];
+}
+
+const REGISTRY_PANES = [...new Set(FEATURE_TYPES.flatMap((t) => (t.pane ? [t.pane] : [])))];
+
+/** place groups a stream's series by composed ID, each with its registry entry and pane. */
+function place(stream: StreamSeries, features: FeatureInfo[]): Placed[] {
+  const info = new Map(features.map((f) => [f.id, f]));
+  const out = new Map<string, Placed>();
+  for (const s of stream.series) {
+    let p = out.get(s.feature);
+    if (!p) {
+      const type = info.get(s.feature)?.type ?? null;
+      const entry = featureType(type) ?? FALLBACK;
+      const pane = entry.placement === "pane" ? (entry.pane ?? s.feature) : PRICE;
+      p = { feature: s.feature, type, entry, pane, series: [] };
+      out.set(s.feature, p);
+    }
+    p.series.push(s);
+  }
+  return [...out.values()];
+}
+
+/** paneOrder is price, the registry's panes in its order, then the others in feature order. */
+function paneOrder(placed: Placed[]): string[] {
+  const used = new Set(placed.map((p) => p.pane));
+  const order = [PRICE, ...REGISTRY_PANES.filter((p) => used.has(p))];
+  for (const p of placed) if (!order.includes(p.pane)) order.push(p.pane);
+  return order;
+}
+
+/** featureGroups lists a stream's composed IDs by pane, in pane order. */
+export function featureGroups(stream: StreamSeries, features: FeatureInfo[]): FeatureGroup[] {
+  const placed = place(stream, features);
+  return paneOrder(placed)
+    .map((pane) => ({
+      pane,
+      features: placed.filter((p) => p.pane === pane).map((p) => ({ id: p.feature, type: p.type })),
+    }))
+    .filter((g) => g.features.length > 0);
+}
+
+/**
+ * streamLayout builds the chart of one stream: candles, overlays and markers on the price pane, a
+ * pane per registry pane (or per composed ID without an entry), and volume. A line's colour slot is
+ * its position among all of its pane's lines on the stream, so leaving features out repaints none.
+ */
+export function streamLayout(
+  stream: StreamSeries,
+  features: FeatureInfo[],
+  opts: LayoutOptions = {},
+): ChartSpec {
+  if (stream.length === 0) throw new LayoutError(`${stream.id} has no rows`);
+  const bad = checkAscending(stream.time);
+  if (bad !== null) {
+    const t = formatClose(stream.time[bad] as number);
+    throw new LayoutError(`${stream.id}: rows ${bad} and ${bad + 1} share the bar ending ${t}`);
+  }
+
+  const [i0, i1] = timeSlice(stream.time, opts.from, opts.to);
+  const off = opts.off ?? new Set<string>();
+  const placed = place(stream, features);
+  const panes: PaneSpec[] = [];
+
+  for (const id of paneOrder(placed)) {
+    const inPane = placed.filter((p) => p.pane === id);
+    const price = id === PRICE;
+    const series: SeriesSpec[] = [];
+    if (price) {
+      series.push({
+        kind: "candles",
+        key: "candles",
+        label: `${stream.symbol} ${stream.timeframe}`,
+        data: candleData(stream, i0, i1),
+        open: stream.open.subarray(i0, i1),
+        high: stream.high.subarray(i0, i1),
+        low: stream.low.subarray(i0, i1),
+        close: stream.close.subarray(i0, i1),
+      });
+    }
+    let slot = 0;
+    for (const p of inPane) {
+      const marker = p.entry.placement === "marker";
+      for (const s of p.series) {
+        const mine = marker ? 0 : slot++;
+        if (off.has(p.feature)) continue;
+        const values = s.values.subarray(i0, i1);
+        if (marker) {
+          const markers = markerData(stream.time, s.values, i0, i1, UP, DOWN);
+          series.push({ kind: "markers", key: s.key, label: s.key, markers, values });
+        } else {
+          series.push({
+            kind: "line",
+            key: s.key,
+            label: s.key,
+            palette: price ? "overlay" : "line",
+            slot: mine,
+            data: lineData(stream.time, s.values, i0, i1),
+            values,
+          });
+        }
+      }
+    }
+    if (!price && series.length === 0) continue;
+
+    const pane: PaneSpec = {
+      id,
+      title: price ? `${stream.symbol} ${stream.timeframe}` : id,
+      stretch: price ? 3 : 1,
+      format: price ? "price" : "value",
+      lines: price ? [] : [...new Set(inPane.flatMap((p) => p.entry.lines ?? []))],
+      series,
+    };
+    const range = price ? undefined : inPane.find((p) => p.entry.range)?.entry.range;
+    if (range) pane.range = range;
+    panes.push(pane);
+  }
+
+  if (opts.volume !== false) {
+    panes.push({
+      id: VOLUME,
+      title: VOLUME,
+      stretch: 1,
+      format: "value",
+      lines: [],
+      series: [
+        {
+          kind: "histogram",
+          key: VOLUME,
+          label: VOLUME,
+          data: volumeData(stream, i0, i1, VOLUME_UP, VOLUME_DOWN),
+          values: stream.volume.subarray(i0, i1),
+        },
+      ],
+    });
+  }
+  return { time: stream.time.subarray(i0, i1), panes };
+}

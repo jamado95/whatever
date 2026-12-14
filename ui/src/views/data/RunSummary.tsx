@@ -7,7 +7,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { formatCount, formatTime } from "@/lib/format";
+import { formatClose, formatCount } from "@/lib/format";
 import type { RunData, StreamSeries } from "@/model/run";
 import { streamFeatures } from "./summary";
 
@@ -58,10 +58,10 @@ function StreamRow({ stream: s, run }: { stream: StreamSeries; run: RunData }) {
         {d ? (d.kind === "derived" ? `rolling, from ${d.source}` : "direct") : "—"}
       </TableCell>
       <TableCell className="tabular-nums">
-        {empty ? "—" : formatTime(s.time[0] as number)}
+        {empty ? "—" : formatClose(s.time[0] as number)}
       </TableCell>
       <TableCell className="tabular-nums">
-        {empty ? "—" : formatTime(s.time[s.length - 1] as number)}
+        {empty ? "—" : formatClose(s.time[s.length - 1] as number)}
       </TableCell>
       <TableCell className="text-right tabular-nums">{formatCount(s.length)}</TableCell>
       <TableCell className="whitespace-normal">
