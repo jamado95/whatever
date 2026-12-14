@@ -26,12 +26,13 @@ describe:
 # Script paths
 BINANCE_KLINES := cmd/scripts/binance_download_klines/binance_download_klines.go
 BINANCE_MARKET := cmd/scripts/binance_market_info/binance_market_info.go
+COINBASE_CANDLES := cmd/scripts/coinbase_download_candles/coinbase_download_candles.go
 
 # ------------------------
 # Binance: Download klines
 # ------------------------
 # Usage:
-# make binance-klines SYMBOL=BTCUSDT INTERVAL=1h START=2024-01-01 END=2024-01-31 OUT=./data
+# make binance-klines SYMBOL=BTCUSDT INTERVAL=1h START=2024-01-01 END=2024-01-31 OUT=./data/binance
 
 binance-klines:
 	$(GO) run $(BINANCE_KLINES) \
@@ -68,6 +69,21 @@ binance-tickers:
 		-cmd tickers \
 		$(if $(QUOTE),-quote $(QUOTE),) \
 		$(if $(JSON),-json,)
+
+# ------------------------
+# Coinbase: Download candles
+# ------------------------
+# Usage:
+# make coinbase-candles PRODUCT=all INTERVAL=1d,1h [START=2024-01-01] [END=2025-01-01] [OUT=./data/coinbase] [FILL=1]
+
+coinbase-candles:
+	$(GO) run $(COINBASE_CANDLES) \
+		-product $(PRODUCT) \
+		-interval $(INTERVAL) \
+		$(if $(START),-start $(START),) \
+		$(if $(END),-end $(END),) \
+		$(if $(OUT),-out $(OUT),) \
+		$(if $(FILL),-fill,)
 
 
 # ------------------------
@@ -140,17 +156,18 @@ quick-plot:
 	$(PYTHON) scripts/plot_market_data.py $$latest
 
 # ------------------------
-# CSV data quality
+# Data quality
 # ------------------------
-# Report completeness and continuity of a kline CSV. INTERVAL overrides the
-# interval parsed from the filename.
+# Report completeness and continuity of a candle file: a Binance kline CSV or a
+# Coinbase .jsonl. INTERVAL overrides the interval parsed from the filename.
 # Usage:
-# make csv-quality FILE=data/BTCUSDT/BTCUSDT-1h-2024-01.csv [INTERVAL=1h]
+# make csv-quality FILE=data/binance/BTCUSDT/BTCUSDT-1h-2024-01.csv [INTERVAL=1h]
+# make csv-quality FILE=data/coinbase/BTC-USD/BTC-USD-1h-2024-01_advtrade.jsonl
 .PHONY: csv-quality
 csv-quality:
 	@if [ -z "$(FILE)" ]; then \
 		echo "Error: FILE parameter required"; \
-		echo "Usage: make csv-quality FILE=data/<SYMBOL>/<SYMBOL>-<INTERVAL>-<YYYY-MM>.csv [INTERVAL=1h]"; \
+		echo "Usage: make csv-quality FILE=<kline .csv | Coinbase _exchange/_advtrade .jsonl> [INTERVAL=1h]"; \
 		exit 1; \
 	fi
 	@if [ ! -f "$(FILE)" ]; then \
@@ -161,6 +178,34 @@ csv-quality:
 	if [ -n "$(INTERVAL)" ]; then cmd="$$cmd --interval $(INTERVAL)"; fi; \
 	echo "$$cmd"; \
 	$$cmd
+
+# Pad Coinbase candles to the zero-volume standard: a _padded copy beside each
+# year-file with a quiet interval. Defaults: every product and interval under
+# ./data/coinbase, one job per CPU.
+# Usage:
+# make coinbase-pad [PRODUCT=BTC-USD,ETH-USD] [INTERVAL=1h,1m] [DIR=./data/coinbase] [JOBS=12]
+.PHONY: coinbase-pad
+coinbase-pad:
+	$(PYTHON) scripts/coinbase_pad.py \
+		$(if $(DIR),--dir $(DIR),) \
+		$(if $(PRODUCT),--product $(PRODUCT),) \
+		$(if $(INTERVAL),--interval $(INTERVAL),) \
+		$(if $(JOBS),--jobs $(JOBS),)
+
+# Write the quality report of a provider folder; to stdout without OUT.
+# Usage:
+# make quality-report DIR=data/coinbase [OUT=data/coinbase/quality-report.md] [INTERVAL=1h,1d] [JOBS=8]
+.PHONY: quality-report
+quality-report:
+	@if [ -z "$(DIR)" ]; then \
+		echo "Error: DIR parameter required"; \
+		echo "Usage: make quality-report DIR=data/<provider> [OUT=report.md] [INTERVAL=1h,1d] [JOBS=8]"; \
+		exit 1; \
+	fi
+	$(PYTHON) scripts/quality_report.py $(DIR) \
+		$(if $(INTERVAL),--interval $(INTERVAL),) \
+		$(if $(JOBS),--jobs $(JOBS),) \
+		$(if $(OUT),--out $(OUT),)
 
 # Clean virtual environment
 .PHONY: clean-venv

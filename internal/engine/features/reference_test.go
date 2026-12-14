@@ -259,7 +259,7 @@ sample of the BTCUSDT and ETHUSDT reference dataset, each 5m deriving 1h and 1d 
 rolling 1d through the feature engine's candle copies. It checks each result at every frame and
 coordinate updated there, a stream or a pair whose ends both are, against its brute-force evaluation.
 Every result is checked on at least one value and one absence on every coordinate. Skipped without
-data/BTCUSDT or data/ETHUSDT.
+data/binance/BTCUSDT or data/binance/ETHUSDT.
 */
 func TestFeaturesReference(t *testing.T) {
 	sample := datatest.ReferenceOf(t, []string{"BTCUSDT", "ETHUSDT"},

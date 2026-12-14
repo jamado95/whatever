@@ -1,4 +1,4 @@
-// Package datatest samples the reference dataset, data/<symbol>/<symbol>-<tf>-2024-01.csv per symbol
+// Package datatest samples the reference dataset, data/binance/<symbol>/<symbol>-<tf>-2024-01.csv per symbol
 // and timeframe, for reference tests.
 package datatest
 
@@ -38,7 +38,7 @@ func Reference(t testing.TB, tfs ...proto.Timeframe) *Sample {
 }
 
 /*
-ReferenceOf samples data/<symbol>/<symbol>-<tf>-2024-01.csv for each of symbols and each of tfs, found
+ReferenceOf samples data/binance/<symbol>/<symbol>-<tf>-2024-01.csv for each of symbols and each of tfs, found
 from the module root: one window of four months for all, starting on a random day from 2024-01-01 to
 2024-09-01, logged. It skips t when a file is missing.
 */
@@ -46,7 +46,7 @@ func ReferenceOf(t testing.TB, symbols []string, tfs ...proto.Timeframe) *Sample
 	t.Helper()
 	root := moduleRoot(t)
 	src := func(k series) string {
-		return filepath.Join(root, "data", k.symbol, k.symbol+"-"+string(k.tf)+"-2024-01.csv")
+		return filepath.Join(root, "data", "binance", k.symbol, k.symbol+"-"+string(k.tf)+"-2024-01.csv")
 	}
 	var all []series
 	for _, symbol := range symbols {

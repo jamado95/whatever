@@ -107,8 +107,8 @@ block surface on the next run, once the dependency is fixed.
 | `go test -run '^$' -bench Readiness -benchmem ./internal/engine/data/` | Benchmark align → `pipe.FanIn` → readiness at 10, 100 and 1000 1m streams, per released column and per evaluate. |
 | `go test -run '^$' -bench Aggregate -benchmem ./internal/engine/data/` | Benchmark rolling aggregation at 10, 100 and 1000 derived streams, per column and per derivation. |
 | `go test -run '^$' -bench Step -benchmem ./internal/engine/features/` | Benchmark a feature engine frame at 10, 100 and 1000 direct 5m streams, each running the enabled features of stage 7's default config (`engulfing_candle`, `vwap` 20 and 50, `ema` 20 and 50), per frame and per stream (`BenchmarkStep`); and with `returns_1`, `zscore_50-rsi_14` and `corr_100-returns_1` added, each stream paired with five references at 10, 100 and 1000 streams and every pair at 10 and 100, per frame, stream and pair (`BenchmarkStepGraph`). |
-| `go test -count=1 -run Reference -v ./internal/engine/data/` | Compare rolling 1h and 1d from 5m with the direct bars of the BTCUSDT reference dataset (`data/BTCUSDT/BTCUSDT-{5m,1h,1d}-2024-01.csv`, all of 2024) over a random four-month sample, logged. Skipped without the files; `-count=1` bypasses the test cache, which would otherwise replay the last sample. |
-| `go test -count=1 -run Reference -v ./internal/engine/features/` | Compare every feature type (`internal/domains/features`) with a brute-force evaluation over BTCUSDT and ETHUSDT, each 5m deriving 1h and 1d beside direct 1h and 1d (`data/ETHUSDT/ETHUSDT-{5m,1h,1d}-2024-01.csv` too), `corr` on every pair of one bar length below a day. Over a random four-month sample, logged, at every frame and updated stream or pair. Skipped without the files. |
+| `go test -count=1 -run Reference -v ./internal/engine/data/` | Compare rolling 1h and 1d from 5m with the direct bars of the BTCUSDT reference dataset (`data/binance/BTCUSDT/BTCUSDT-{5m,1h,1d}-2024-01.csv`, all of 2024) over a random four-month sample, logged. Skipped without the files; `-count=1` bypasses the test cache, which would otherwise replay the last sample. |
+| `go test -count=1 -run Reference -v ./internal/engine/features/` | Compare every feature type (`internal/domains/features`) with a brute-force evaluation over BTCUSDT and ETHUSDT, each 5m deriving 1h and 1d beside direct 1h and 1d (`data/binance/ETHUSDT/ETHUSDT-{5m,1h,1d}-2024-01.csv` too), `corr` on every pair of one bar length below a day. Over a random four-month sample, logged, at every frame and updated stream or pair. Skipped without the files. |
 
 `make fmt` and `make lint` need the tools on `PATH`:
 
@@ -124,59 +124,99 @@ reads; the market-info commands are for looking up symbols before configuring a 
 
 | Command | Description |
 |---|---|
-| `make binance-klines SYMBOL= INTERVAL= START= END= [OUT=]` | Download Binance kline CSVs (`OUT` defaults to `./data`). |
+| `make binance-klines SYMBOL= INTERVAL= START= END= [OUT=]` | Download Binance kline CSVs (`OUT` defaults to `./data/binance`). |
 | `make binance-pairs [QUOTE=] [SEARCH=] [JSON=1]` | List available trading pairs. |
 | `make binance-ticker SYMBOL= [JSON=1]` | Fetch 24h stats for one symbol. |
 | `make binance-tickers [QUOTE=] [JSON=1]` | Fetch 24h stats for all symbols. |
+| `make coinbase-candles PRODUCT= INTERVAL= [START=] [END=] [OUT=] [FILL=1]` | Download raw Coinbase candles, spread across the Exchange and Advanced Trade APIs, saving the raw response bodies, one `.jsonl` per product, interval and year (`PRODUCT=all` for every online product; `INTERVAL` comma-separated; `OUT` defaults to `./data/coinbase`). Walks newest to oldest; resumable, years with a `.jsonl` are skipped. `FILL=1` instead fetches candles missing between the pages of existing `.jsonl` files in the years of `[START, END)`, from each file's own API. See `data/coinbase/README.md`. |
 
 ```bash
 # Download January 2024 hourly BTCUSDT klines
-make binance-klines SYMBOL=BTCUSDT INTERVAL=1h START=2024-01-01 END=2024-01-31 OUT=./data
+make binance-klines SYMBOL=BTCUSDT INTERVAL=1h START=2024-01-01 END=2024-01-31 OUT=./data/binance
 
 # Market info
 make binance-pairs QUOTE=USDT
 make binance-pairs SEARCH=BTC
 make binance-ticker SYMBOL=BTCUSDT
 make binance-tickers QUOTE=USDT JSON=1
+
+# Daily and hourly candles for every online Coinbase product
+make coinbase-candles PRODUCT=all INTERVAL=1d,1h
+
+# Fill page gaps in this year's Coinbase files
+make coinbase-candles PRODUCT=all INTERVAL=1d,1h,5m,1m START=2026-01-01 FILL=1
 ```
 
 ---
 
 ## Data quality
 
-`scripts/csv_quality.py` checks one kline CSV (as produced by `binance-klines`) and prints a
-completeness and continuity report to the terminal. It uses only the standard library and is run
-through `uv` like the other Python scripts.
+`scripts/csv_quality.py` checks one candle file and prints a completeness and continuity report to
+the terminal. It reads Binance kline CSVs (as produced by `binance-klines`) and Coinbase `.jsonl`
+files (as produced by `coinbase-candles`, raw or `_padded`): a parser per format turns the file into
+standard candles in time order, and the checks are the same for every format. It uses only the
+standard library and is run through `uv` like the other Python scripts.
 
 | Command | Description |
 |---|---|
-| `make csv-quality FILE= [INTERVAL=]` | Report completeness and continuity of a kline CSV. |
+| `make csv-quality FILE= [INTERVAL=]` | Report completeness and continuity of a kline CSV or Coinbase `.jsonl`. |
 | `uv run scripts/csv_quality.py <file> [--interval]` | Same, invoked directly. |
+| `make coinbase-pad [PRODUCT=] [INTERVAL=] [DIR=] [JOBS=]` | Pad Coinbase candles to the zero-volume standard (see below). Defaults: every product and interval under `./data/coinbase`, one job per CPU. Prints the padded candles per API, interval and year. |
+| `make quality-report DIR= [OUT=] [INTERVAL=] [JOBS=]` | Run the checks over every year-file in a provider folder (`data/binance`, `data/coinbase`) and write the folder-wide markdown report to `OUT`, or stdout. `INTERVAL` limits it to comma-separated intervals; `JOBS` defaults to min(CPUs, 8), about 0.5 GB each on 1m files. |
 
 The report always starts with the **start and end of the analysed period** — the first and last
 `open_time` in the file, in UTC — and the span between them. Then:
 
 - **Completeness** — per column and in total, the count and percentage of missing cells. A cell is
-  missing if it is absent (short row), empty, non-numeric or `nan`. Rows whose column count isn't 12
-  are also counted as malformed.
+  missing if it is absent (short row, or a missing key or `null` in a Coinbase candle), empty,
+  non-numeric or `nan`. Rows whose cell count differs from the format's columns (12 for Binance, 6
+  for Coinbase) are also counted as malformed.
 - **Continuity** — expected candles from first to last `open_time` at the file's interval, how many
   are present, and the gaps (count, largest, top 10). **Continuity score = present / expected.**
   Duplicates, out-of-order rows, and timestamps that don't fall on the interval (e.g. Binance's
   off-grid candles after the February 2018 outage) are reported, but do not count as present.
 
 The interval comes from `INTERVAL` / `--interval` if given, else the filename
-(`{SYMBOL}-{INTERVAL}-{YYYY-MM}.csv`), else the most common gap between timestamps. Calendar-month
-intervals (`1M`) skip the continuity check. Microsecond timestamps (Binance archives from 2025-01)
-are scaled to ms, and an optional header row is skipped. Missing data before the first or after the
-last row cannot be detected. The exit code is 0 whenever a report is printed, whatever the quality.
+(`{SYMBOL}-{INTERVAL}-{YYYY-MM}.csv`, `{ID}-{INTERVAL}-{YYYY}-01_{API}.jsonl`), else the most common
+gap between timestamps. Calendar-month intervals (`1M`) skip the continuity check. Microsecond
+timestamps (Binance archives from 2025-01) are scaled to ms, and an optional header row is skipped.
+Coinbase times in seconds are scaled to ms, and its newest-first rows are reversed. Missing data
+before the first or after the last row cannot be detected. The exit code is 0 whenever a report is
+printed, whatever the quality.
+
+**Zero-volume standard.** Every interval between a series' first and last candle has a candle;
+intervals without trades are zero-volume candles. Binance archives and Coinbase Exchange bodies
+already have them (Exchange only between trades within one page), Coinbase Advanced Trade omits them.
+`coinbase-pad` brings Coinbase to the standard without touching the raw files: for each year-file
+with a gap it writes `{ID}-{INTERVAL}-{YYYY}-01_{API}_padded.jsonl` beside it, in the API's own body
+format, holding the raw candles byte for byte plus flat candles at the nearest older close (its open
+when the close is empty) with volume 0. A series spans both APIs and all its years; nothing is padded
+before its first candle or after its last. Copies are rebuilt from raw on every run and stale ones
+removed, so it is idempotent. Readers use the `_padded` file when it exists, else the raw one.
+
+**Folder report.** `quality-report` finds `{SYMBOL}/{SYMBOL}-{INTERVAL}-{YYYY}-01.csv` (Binance) and
+`{ID}/{ID}-{INTERVAL}-{YYYY}-01_{API}[_padded].jsonl` (Coinbase, `_padded` preferred) files, checks
+each one as above, and writes: scope, aggregate continuity by interval and year and by quote asset,
+gap windows missing in ≥5 symbols at once (with the overlapping gaps of the other intervals) and the
+gaps not shared, the 20 lowest-continuity files, anomalies (off-grid, duplicate, out-of-order rows,
+missing cells, malformed rows), year seams that are not one interval apart, per-symbol coverage and
+zero-volume share. Provider-specific notes are added by hand. The exit code is 1 if a file could not
+be read.
 
 ```bash
 # Check one archive
-make csv-quality FILE=data/BTCUSDT/BTCUSDT-1h-2024-01.csv
+make csv-quality FILE=data/binance/BTCUSDT/BTCUSDT-1h-2024-01.csv
+
+# Check one Coinbase year-file
+make csv-quality FILE=data/coinbase/BTC-USD/BTC-USD-1h-2024-01_advtrade.jsonl
 
 # Override the interval for a file whose name doesn't carry it
 make csv-quality FILE=path/to/klines.csv INTERVAL=5m
 uv run scripts/csv_quality.py path/to/klines.csv --interval 5m
+
+# Pad all Coinbase data, then report on it
+make coinbase-pad JOBS=12
+make quality-report DIR=data/coinbase OUT=data/coinbase/quality-report.md JOBS=12
 ```
 
 ---
@@ -196,6 +236,7 @@ interactive HTML file, written next to the input with an `.html` suffix. It does
 | `make py-sync` | Materialise `.venv` from `uv.lock` — optional, since `uv run` does it automatically. |
 | `make py-lock` | Re-resolve dependencies and update `uv.lock` after editing `pyproject.toml`. |
 | `make clean-venv` | Delete `.venv`; it is rebuilt on the next `uv run`. |
+| `uv run python -m unittest discover -s scripts/tests` | Run the Python script tests (`scripts/tests/`, standard library `unittest`). |
 
 ### Plotting
 

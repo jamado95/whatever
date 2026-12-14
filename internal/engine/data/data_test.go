@@ -619,7 +619,7 @@ TestDataPipelineReference compares rolling 1h and 1d legs over BTCUSDT 5m with t
 bars of the reference dataset — all of 2024, agreeing exactly in decimal — over four months sampled
 at random each run. Every hour and day of the sample is compared: timestamps and OHLC exactly,
 volume within 1e-9 relative. Rolling 1d over 5m equals rolling 1d over the rolling 1h, so a 1h → 1d
-derivation's match follows. Skipped without data/BTCUSDT.
+derivation's match follows. Skipped without data/binance/BTCUSDT.
 */
 func TestDataPipelineReference(t *testing.T) {
 	sample := datatest.Reference(t, proto.Timeframe5m, proto.Timeframe1h, proto.Timeframe1d)
