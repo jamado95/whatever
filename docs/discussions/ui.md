@@ -229,12 +229,17 @@ the JSONL exporter writing the manifest beside the rows; the config injected int
 `_config`, `Describe` returning the whole manifest, `Run` handing it to the exporter). Iteration 0
 is done. `docs/plans/ui/stage-1-shell.md` (the `ui/` package: TypeScript 7, Biome, Vitest, exact
 pins; shadcn/ui's Nova preset on Radix; the shell, its three empty views and the theme; the `ui-*`
-make targets).
+make targets). `docs/plans/ui/stage-2-runs.md` (the artifact server, `/api/runs`; strict parsers in
+a worker into per-stream columns; the feature-type registry; the Data view's run picker and
+summary).
 
 ## Open Questions
 
 1. **Scale.** JSONL in a worker for now. When to move to a columnar format (Parquet / Arrow), and who
    converts: an engine-side Parquet exporter, a Python script, or DuckDB-WASM in the browser.
+   Today's cost (stage 2): `configs/data_logger.json`'s export, 43,400 rows and 26 MB, is fetched and
+   parsed in about 150 ms (Node, over the dev server); the columns take about 1.5 MB per 10,000-row
+   stream.
 2. **Derived streams.** Default display of a rolling stream: overlapping candles every source bar,
    a close line, or its rows at window boundaries only.
 3. **Bar time.** Plot at close time (the row's `timestamp`, as the script and the engine's frames do) or at
@@ -258,6 +263,9 @@ make targets).
 - 2026-12-14: stage 1 planned and executed: Biome over ESLint (`typescript-eslint` stops at
   TypeScript 6.0), TypeScript 7; shadcn's Nova preset, Geist bundled; React Router. Next, stage 2
   (runs).
+- 2026-12-14: stage 2 planned and executed: `/api/runs` behind Vite's host check; strict parsing
+  (a row disagreeing with its manifest fails the load, naming the line); v1 exports counted, not
+  listed. Next, stage 3 (the chart).
 
 ## Resources
 

@@ -63,7 +63,7 @@ export interface ParsedRows {
 export interface RunData extends ParsedRows {
   entry: RunEntry;
   manifest: Manifest | null;
-  parseMs: number;
+  loadMs: number; // fetch and parse, in the worker
 }
 
 /** seriesKey names a series: `rsi_14`, `returns_1.log`, `corr_100-returns_1@<partner>`. */

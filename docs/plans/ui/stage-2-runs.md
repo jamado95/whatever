@@ -227,12 +227,17 @@ Over a temp directory holding a rows export with its manifest, one without, a v1
 
 - `sources/api.ts`: `listRuns()`, `runFileUrl(name)`.
 - `parsers/run.worker.ts`: fetch, stream, parse, post progress and the result (buffers transferred)
-  or the error.
+  or the error. It decodes with `TextDecoder` in streaming mode rather than `TextDecoderStream`, to
+  count bytes for the progress.
+- `model/run.ts`: `RunData.parseMs` becomes `loadMs`: the worker's time from the first fetch to the
+  columns, which is what the summary shows.
 - `parsers/loadRun.ts`: starts the worker, reports progress, resolves `RunData`; `abort()`
   terminates it.
 - `views/data/useRuns.ts`, `views/data/useRun.ts`: the hooks; the module cache.
 - `views/data/RunPicker.tsx`, `views/data/RunSummary.tsx`; `DataPage.tsx` composes them and reads
-  `run` from the URL.
+  `run` from the URL; a name not in the listing says so.
+- `views/data/summary.ts`: `streamFeatures`, a stream's series grouped by composed ID;
+  `lib/format.ts`: times in UTC, sizes, counts. Both unit-tested.
 - `pnpm exec shadcn add table badge progress`.
 
 ### Documentation
@@ -259,6 +264,11 @@ export (`make run`):
 - `data_logger_v2_*` (no manifest) loads with the same streams and features, "no manifest" shown;
 - a reload keeps the run; leaving Data and coming back does not reload it; choosing another run
   while one loads cancels the first.
+
+Load time recorded on 2026-12-14: today's export (43,400 rows, 26 MB) is fetched over the dev server
+and parsed in about 150 ms in Node (210 ms on the first of three rounds), the worker's code path
+without the worker. The browser figure shows in the summary ("loaded in … ms"); it is recorded here
+when the hand checklist runs.
 
 ## Out of scope
 

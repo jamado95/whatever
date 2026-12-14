@@ -294,6 +294,12 @@ localhost only:
   beside it.
 - `GET /api/runs/<file>`: one of those files or its `.manifest.json`, streamed.
 
+```bash
+# Open a run: write today's export and its manifest, serve the UI, then pick it under Data
+make run
+make ui-dev
+```
+
 ---
 
 ## Backtest

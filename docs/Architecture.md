@@ -131,4 +131,8 @@ This layer is fully open to expansion, deep design refactoring and further devel
 manifests, studies — through its own read-only local server; it shares no code with them, and
 nothing outside `ui/` imports from it. Three views: Data (the engine's exports), Studies (the
 backtesting pipeline's results) and Config (a run's config and what the engine built from it).
-Commands: `docs/Commands.md` § UI.
+The server is a Vite plugin (`ui/server`) serving `data/exports/` at `/api/runs`, for `vite dev` and
+`vite preview` alike. A web worker fetches a run and parses its rows and manifest (`ui/src/parsers`)
+into per-stream `Float64Array` columns (`ui/src/model`), which the views read; feature semantics
+come from the manifest, presentation from the registry in `ui/src/features`
+(`docs/plans/ui/stage-2-runs.md`). Commands: `docs/Commands.md` § UI.

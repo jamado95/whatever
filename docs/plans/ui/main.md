@@ -103,7 +103,7 @@ Tiered. Stage docs live beside this one, produced iteratively:
 - `stage-0a-describe.md` — executed.
 - `stage-0b-run-manifest.md` — executed.
 - `stage-1-shell.md` — executed.
-- `stage-2-runs.md` — *to plan.*
+- `stage-2-runs.md` — executed.
 - `stage-3-chart.md` — *to plan.*
 - `stage-4-row-series.md` — *to plan.*
 - `stage-5-multi-stream.md` — *to plan.*
@@ -351,5 +351,6 @@ values, rolling streams, and several streams at once.
 - ~~The linter and formatter: ESLint with Prettier, or Biome (stage 1).~~ Biome (stage 1).
 - ~~Exact versions, pinned in stage 1.~~ Pinned (stage 1, `saveExact`).
 - Columnar formats for large exports (Parquet / Arrow): revisited once an export no longer parses
-  comfortably (stage 2 records today's cost).
+  comfortably. Stage 2 recorded today's cost: 26 MB in about 150 ms
+  ([ui.md](../../discussions/ui.md) Open Questions 1).
 - Browser tests (Playwright): whether any stage needs them over the hand-run checklist.
