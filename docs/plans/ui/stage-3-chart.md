@@ -124,15 +124,19 @@ typings:
     digits.
   - A gap shows `—`.
   - The crosshair's time label is the bar's end in UTC, to the second.
-- **Legend** above the chart, one row per pane: the pane's name, then each series with a short
-  stroke of its colour, its label and its value. Text stays in text colours.
-  - The price row shows O, H, L, C and the marker (`bullish`, `bearish` or `—`). The volume row
+- **Legend** inside each pane, at its top left (2026-12-15, after review; it was above the chart, one
+  row per pane): each series with a short stroke of its colour, its label and its value. Text stays
+  in text colours; the pointer passes through to the chart, except on a series' name. Feature and
+  volume panes keep their top 28% clear for it.
+  - A pair's partner is labelled by its stream name (`corr_100-returns_1 ETHUSDT 1h rolling 5m`),
+    its series key on hover. This part of stage 4 is done here.
+  - The price pane shows the bar's time, O, H, L, C and the marker (`bullish`, `bearish` or `—`). The volume pane
     shows the volume.
   - Values are at the crosshair's bar, or the last bar in view when the pointer is off the chart.
   - Clicking a series hides it: the line hides, the markers clear. Clicking again shows it.
   - A pane whose series are all hidden collapses, volume included, and the others share its height
-    (`IPaneApi.setVisible`; 2026-12-15, after review). Its legend row stays, to bring it back at the
-    size it had. The price pane always shows.
+    (`IPaneApi.setVisible`; 2026-12-15, after review). Its series move to a `Hidden` row above the
+    chart, to bring it back at the size it had. The price pane always shows.
 - **Features menu** (behaviour 3): the stream's composed IDs grouped by pane, each with a checkbox,
   plus volume. An unchecked feature is not built; a pane left without series goes. The legend hides
   single series of the features built.
@@ -312,9 +316,9 @@ The script cannot read the rows, so it is compared for look and behaviour:
 ## Out of scope
 
 - Several streams on one chart; layout kept per run (stage 5).
-- Partner labels by symbol and timeframe, opening a partner's stream, rolling-stream display
+- Opening a partner's stream, rolling-stream display
   (stage 4).
-- Legends drawn inside each pane; drawing tools; browser tests (Playwright, main.md open item).
+- Drawing tools; browser tests (Playwright, main.md open item).
 
 ## Verification
 

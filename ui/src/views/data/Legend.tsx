@@ -1,51 +1,66 @@
 import { cn } from "cn";
 import type { Theme } from "@/app/theme";
+import { paneShown } from "@/charts/data";
 import type { ChartSpec, PaneSpec, SeriesSpec } from "@/charts/spec";
 import { lineColor, UP, VOLUME_UP } from "@/charts/theme";
 import { formatClose, formatPrice, formatValue } from "@/lib/format";
 
-/**
- * Legend lists every pane's series with its value at bar `index`, one row per pane. Clicking a
- * series hides or shows it; the candles cannot be hidden.
- */
-export function Legend({
-  spec,
-  index,
-  hidden,
-  theme,
-  onToggle,
-}: {
+// Keeps the text readable over the lines.
+const CHIP = "rounded-sm bg-background/70";
+
+interface LegendProps {
   spec: ChartSpec;
-  index: number | null;
+  index: number; // bar the values are read at
   hidden: ReadonlySet<string>;
   theme: Theme;
   onToggle: (key: string) => void;
-}) {
-  const i = index ?? spec.time.length - 1;
-  const time = spec.time[i];
+}
+
+/**
+ * PaneLegend names a pane's series, each with its colour and its value at bar `index`; it is drawn
+ * over the pane. Clicking a series hides or shows it; the candles cannot be hidden.
+ */
+export function PaneLegend({ pane, ...props }: LegendProps & { pane: PaneSpec }) {
+  const time = props.spec.time[props.index];
+  const candles = pane.series.some((s) => s.kind === "candles");
   return (
-    <div className="flex flex-col gap-1 text-xs">
-      <div className="font-medium tabular-nums">
-        {time === undefined ? "—" : `${formatClose(time)} UTC`}
-      </div>
-      {spec.panes.map((pane) => (
-        <div key={pane.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <span className="w-16 shrink-0 truncate text-muted-foreground">{pane.title}</span>
-          {pane.series.map((s) => (
-            <Item
-              key={s.key}
-              series={s}
-              pane={pane}
-              i={i}
-              hidden={hidden.has(s.key)}
-              theme={theme}
-              onToggle={onToggle}
-            />
-          ))}
-        </div>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs leading-4 text-foreground">
+      {candles && time !== undefined && (
+        <span className={cn(CHIP, "text-muted-foreground tabular-nums")}>
+          {formatClose(time)} UTC
+        </span>
+      )}
+      <Items pane={pane} {...props} />
+    </div>
+  );
+}
+
+/** CollapsedPanes lists the series of the panes hidden whole, to bring them back. */
+export function CollapsedPanes(props: LegendProps) {
+  const panes = props.spec.panes.filter((p) => !paneShown(p, props.hidden));
+  if (panes.length === 0) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+      <span className="text-muted-foreground">Hidden</span>
+      {panes.map((pane) => (
+        <Items key={pane.id} pane={pane} {...props} />
       ))}
     </div>
   );
+}
+
+function Items({ pane, index, hidden, theme, onToggle }: LegendProps & { pane: PaneSpec }) {
+  return pane.series.map((s) => (
+    <Item
+      key={s.key}
+      series={s}
+      pane={pane}
+      i={index}
+      hidden={hidden.has(s.key)}
+      theme={theme}
+      onToggle={onToggle}
+    />
+  ));
 }
 
 function Item({
@@ -68,7 +83,7 @@ function Item({
 
   if (s.kind === "candles") {
     return (
-      <span className="flex gap-2 tabular-nums">
+      <span className={cn(CHIP, "flex gap-2 tabular-nums")}>
         {(["O", "H", "L", "C"] as const).map((k) => {
           const a = { O: s.open, H: s.high, L: s.low, C: s.close }[k];
           return (
@@ -94,10 +109,11 @@ function Item({
   return (
     <button
       type="button"
-      title={hidden ? `Show ${s.label}` : `Hide ${s.label}`}
+      title={`${hidden ? "Show" : "Hide"} ${s.key}`}
       onClick={() => onToggle(s.key)}
       className={cn(
-        "flex items-center gap-1.5 hover:underline",
+        CHIP,
+        "pointer-events-auto flex items-center gap-1.5 text-left hover:underline",
         hidden && "opacity-40 line-through",
       )}
     >

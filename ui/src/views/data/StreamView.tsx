@@ -22,14 +22,14 @@ import { parseUtc } from "@/lib/format";
 import type { RunData, StreamSeries } from "@/model/run";
 import { streamNames } from "@/model/streamName";
 import { FeatureMenu } from "./FeatureMenu";
-import { Legend } from "./Legend";
+import { CollapsedPanes, PaneLegend } from "./Legend";
 import { featureGroups, LayoutError, streamLayout } from "./layout";
 import { StreamTags } from "./StreamTags";
 
 const BARS = 200;
 const DATE = { hint: "YYYY-MM-DD[ HH:MM[:SS]] UTC", className: "h-8 w-56 font-mono text-xs" };
 
-/** StreamView charts one stream of a loaded run, under its toolbar and legend. */
+/** StreamView charts one stream of a loaded run, under its toolbar. */
 export function StreamView({ run, streamId }: { run: RunData; streamId: string }) {
   const stream = run.streams.find((s) => s.id === streamId);
   const back = `?${new URLSearchParams({ run: run.entry.name })}`;
@@ -128,14 +128,15 @@ function StreamChart({
   const navId = useId();
 
   const groups = useMemo(() => featureGroups(stream, run.features), [stream, run.features]);
+  const names = useMemo(() => streamNames(run.streams), [run.streams]);
   const built = useMemo((): { spec: ChartSpec } | { error: string } => {
     try {
-      return { spec: streamLayout(stream, run.features, { off, volume, from, to }) };
+      return { spec: streamLayout(stream, run.features, { off, volume, from, to, names }) };
     } catch (err) {
       if (err instanceof LayoutError) return { error: err.message };
       throw err;
     }
-  }, [stream, run.features, off, volume, from, to]);
+  }, [stream, run.features, off, volume, from, to, names]);
 
   const toggle = <T,>(set: ReadonlySet<T>, item: T, on: boolean): ReadonlySet<T> => {
     const next = new Set(set);
@@ -155,6 +156,13 @@ function StreamChart({
   const { spec } = built;
   const n = spec.time.length;
   const lastInView = range ? Math.min(n - 1, Math.max(0, Math.floor(range.to))) : n - 1;
+  const legend = {
+    spec,
+    index: hover ?? lastInView,
+    hidden,
+    theme,
+    onToggle: (key: string) => setHidden((s) => toggle(s, key, !s.has(key))),
+  };
 
   return (
     <>
@@ -184,13 +192,7 @@ function StreamChart({
           </label>
         </span>
       </Toolbar>
-      <Legend
-        spec={spec}
-        index={hover ?? lastInView}
-        hidden={hidden}
-        theme={theme}
-        onToggle={(key) => setHidden((s) => toggle(s, key, !s.has(key)))}
-      />
+      <CollapsedPanes {...legend} />
       {n === 0 ? (
         <p className="text-sm text-muted-foreground">No bars between From and To.</p>
       ) : (
@@ -202,6 +204,7 @@ function StreamChart({
               bars={bars}
               hidden={hidden}
               theme={theme}
+              paneLabel={(pane) => <PaneLegend pane={pane} {...legend} />}
               onHover={setHover}
               onRange={setRange}
             />

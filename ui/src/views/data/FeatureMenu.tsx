@@ -34,7 +34,10 @@ export function FeatureMenu({
           Features {count}/{total}
         </Button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent align="start" className="max-h-[70vh] overflow-y-auto">
+      <DropdownMenuContent
+        align="start"
+        className="max-h-[70vh] w-max max-w-[90vw] overflow-y-auto"
+      >
         {groups.map((g) => (
           <DropdownMenuGroup key={g.pane}>
             <DropdownMenuLabel className="text-xs text-muted-foreground">
@@ -47,8 +50,12 @@ export function FeatureMenu({
                 onCheckedChange={(on) => onFeature(f.id, on)}
                 onSelect={keepOpen}
               >
-                <span className="font-mono text-xs">{f.id}</span>
-                <span className="text-xs text-muted-foreground">{f.type ?? "unknown type"}</span>
+                <span className="font-mono text-xs whitespace-nowrap">{f.id}</span>
+                {f.type === null && (
+                  <span className="text-xs whitespace-nowrap text-muted-foreground">
+                    unknown type
+                  </span>
+                )}
               </DropdownMenuCheckboxItem>
             ))}
           </DropdownMenuGroup>

@@ -52,7 +52,6 @@ export type SeriesSpec = CandlesSpec | LineSpec | HistogramSpec | MarkersSpec;
 
 export interface PaneSpec {
   id: string;
-  title: string;
   stretch: number;
   format: ValueFormat;
   range?: [number, number]; // a fixed value range; none fits the visible bars

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { LineSpec, PaneSpec } from "@/charts/spec";
 import type { Manifest } from "@/model/manifest";
 import type { FeatureInfo, ParsedRows, StreamSeries } from "@/model/run";
+import { streamNames } from "@/model/streamName";
 import rowsText from "@/parsers/__fixtures__/run.jsonl?raw";
 import manifestText from "@/parsers/__fixtures__/run.manifest.json?raw";
 import { LineSplitter } from "@/parsers/lines";
@@ -48,7 +49,6 @@ describe("streamLayout, BTCUSDT 5m with its manifest", () => {
 
   it("puts candles, overlays and markers on the price pane", () => {
     const price = pane(panes, "price");
-    expect(price.title).toBe("BTCUSDT 5m");
     expect(price.series.map((s) => s.kind)).toEqual([
       "candles",
       "line",
@@ -64,6 +64,15 @@ describe("streamLayout, BTCUSDT 5m with its manifest", () => {
       ["vwap_50", 3],
     ]);
     expect(price.series.every((s) => s.kind !== "line" || s.palette === "overlay")).toBe(true);
+  });
+
+  it("labels a pair by its partner's name, keeping the stream ID in the key", () => {
+    const { panes } = streamLayout(btc, withManifest.features, {
+      names: streamNames(withManifest.streams),
+    });
+    const corr = pane(panes, "corr").series[0];
+    expect(corr?.key).toBe("corr_100-returns_1@ETHUSDT:5m:ethusdt_5m");
+    expect(corr?.label).toBe("corr_100-returns_1 ETHUSDT 5m");
   });
 
   it("marks each engulfing 1 and -1", () => {

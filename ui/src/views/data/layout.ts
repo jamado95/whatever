@@ -11,6 +11,7 @@ import { DOWN, UP, VOLUME_DOWN, VOLUME_UP } from "@/charts/theme";
 import { FALLBACK, FEATURE_TYPES, type FeatureType, featureType } from "@/features/registry";
 import { formatClose } from "@/lib/format";
 import type { FeatureInfo, Series, StreamSeries } from "@/model/run";
+import { nameText, type StreamName } from "@/model/streamName";
 
 export const PRICE = "price";
 export const VOLUME = "volume";
@@ -23,6 +24,7 @@ export interface LayoutOptions {
   volume?: boolean; // default true
   from?: number | null; // bar end, ms, inclusive
   to?: number | null;
+  names?: ReadonlyMap<string, StreamName>; // by stream ID, to label a pair's partners
 }
 
 /** FeatureGroup is the composed IDs a stream draws in one pane, for the features menu. */
@@ -57,6 +59,12 @@ function place(stream: StreamSeries, features: FeatureInfo[]): Placed[] {
     p.series.push(s);
   }
   return [...out.values()];
+}
+
+/** seriesLabel is a series' key, a pair's partner by its name rather than its stream ID. */
+function seriesLabel(s: Series, names: LayoutOptions["names"]): string {
+  const partner = s.partner === undefined ? undefined : names?.get(s.partner);
+  return partner ? `${s.feature} ${nameText(partner)}` : s.key;
 }
 
 /** paneOrder is price, the registry's panes in its order, then the others in feature order. */
@@ -123,14 +131,15 @@ export function streamLayout(
         const mine = marker ? 0 : slot++;
         if (off.has(p.feature)) continue;
         const values = s.values.subarray(i0, i1);
+        const label = seriesLabel(s, opts.names);
         if (marker) {
           const markers = markerData(stream.time, s.values, i0, i1, UP, DOWN);
-          series.push({ kind: "markers", key: s.key, label: s.key, markers, values });
+          series.push({ kind: "markers", key: s.key, label, markers, values });
         } else {
           series.push({
             kind: "line",
             key: s.key,
-            label: s.key,
+            label,
             palette: price ? "overlay" : "line",
             slot: mine,
             data: lineData(stream.time, s.values, i0, i1),
@@ -143,7 +152,6 @@ export function streamLayout(
 
     const pane: PaneSpec = {
       id,
-      title: price ? `${stream.symbol} ${stream.timeframe}` : id,
       stretch: price ? 3 : 1,
       format: price ? "price" : "value",
       lines: price ? [] : [...new Set(inPane.flatMap((p) => p.entry.lines ?? []))],
@@ -157,7 +165,6 @@ export function streamLayout(
   if (opts.volume !== false) {
     panes.push({
       id: VOLUME,
-      title: VOLUME,
       stretch: 1,
       format: "value",
       lines: [],
