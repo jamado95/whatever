@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { FeatureInfo, StreamSeries } from "@/model/run";
-import { streamFeatures } from "./summary";
+import { groupByType, type StreamFeature, streamFeatures } from "./summary";
 
 const none = new Float64Array(0);
 
@@ -29,6 +29,39 @@ describe("streamFeatures", () => {
       { id: "rsi_14", type: "rsi", fields: [], partners: [] },
       { id: "returns_1", type: "returns", fields: ["simple", "log"], partners: [] },
       { id: "c", type: null, fields: [], partners: ["B", "C"] },
+    ]);
+  });
+});
+
+describe("groupByType", () => {
+  const f = (id: string, type: string | null): StreamFeature => ({
+    id,
+    type,
+    fields: [],
+    partners: [],
+  });
+  const groups = (features: StreamFeature[]) =>
+    groupByType(features).map((g) => [g.name, g.variants.map((v) => v.params)]);
+
+  it("lists each type once, with what its IDs add to it", () => {
+    expect(
+      groups([
+        f("ema_20_s2", "ema"),
+        f("engulfing_candle", "engulfing_candle"),
+        f("ema_50_s2", "ema"),
+        f("zscore_50-rsi_14", "zscore"),
+      ]),
+    ).toEqual([
+      ["ema", ["20_s2", "50_s2"]],
+      ["engulfing_candle", [""]],
+      ["zscore", ["50-rsi_14"]],
+    ]);
+  });
+
+  it("keeps the whole ID when the type is unknown or does not start it", () => {
+    expect(groups([f("foo_3", null), f("bar_1", "rsi")])).toEqual([
+      ["foo_3", [""]],
+      ["rsi", ["bar_1"]],
     ]);
   });
 });

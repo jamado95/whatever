@@ -5,6 +5,7 @@ import {
   createSeriesMarkers,
   HistogramSeries,
   type IChartApi,
+  type IPaneApi,
   type IPriceLine,
   type ISeriesApi,
   type ISeriesMarkersPluginApi,
@@ -19,7 +20,7 @@ import {
 import { type Ref, useEffect, useImperativeHandle, useRef } from "react";
 import type { Theme } from "@/app/theme";
 import { formatPrice, formatTime, formatValue } from "@/lib/format";
-import { initialRange } from "./data";
+import { initialRange, paneShown } from "./data";
 import type { ChartSpec, LineSpec, MarkersSpec, PaneSpec } from "./spec";
 import { CHART_THEMES, DOWN, lineColor, UP } from "./theme";
 
@@ -40,6 +41,7 @@ export interface ChartProps {
 
 interface Built {
   chart: IChartApi;
+  panes: { spec: PaneSpec; api: IPaneApi<Time> }[];
   series: { key: string; line: LineSpec | null; api: ISeriesApi<SeriesType, Time> }[];
   priceLines: IPriceLine[];
   markers: { specs: MarkersSpec[]; api: ISeriesMarkersPluginApi<Time> } | null;
@@ -90,7 +92,7 @@ export function Chart({ spec, bars, hidden, theme, onHover, onRange, ref }: Char
       localization: { timeFormatter: (t: Time) => formatTime((t as UTCTimestamp) * 1000) },
     });
 
-    const b: Built = { chart, series: [], priceLines: [], markers: null };
+    const b: Built = { chart, panes: [], series: [], priceLines: [], markers: null };
     spec.panes.forEach((pane, index) => {
       const format = priceFormat(pane);
       const autoscaleInfoProvider = pane.range
@@ -150,7 +152,11 @@ export function Chart({ spec, bars, hidden, theme, onHover, onRange, ref }: Char
       if (candles && markerSpecs.length > 0) {
         b.markers = { specs: markerSpecs, api: createSeriesMarkers(candles, []) };
       }
-      chart.panes()[index]?.setStretchFactor(pane.stretch);
+      const api = chart.panes()[index];
+      if (api) {
+        api.setStretchFactor(pane.stretch);
+        b.panes.push({ spec: pane, api });
+      }
     });
     built.current = b;
     applyHidden(b, latest.current.hidden);
@@ -219,12 +225,19 @@ export function Chart({ spec, bars, hidden, theme, onHover, onRange, ref }: Char
   return <div ref={el} className="size-full min-h-0" />;
 }
 
-/** applyHidden hides the series and clears the markers named in hidden; it shows the rest. */
+/**
+ * applyHidden hides the series and clears the markers named in hidden; it shows the rest. A pane
+ * left without a shown series collapses, the others taking its height, until one is shown again.
+ */
 function applyHidden(b: Built, hidden: ReadonlySet<string>): void {
   for (const { key, api } of b.series) api.applyOptions({ visible: !hidden.has(key) });
   if (b.markers) {
     const shown = b.markers.specs.filter((m) => !hidden.has(m.key)).flatMap((m) => m.markers);
     shown.sort((x, y) => x.time - y.time);
     b.markers.api.setMarkers(shown);
+  }
+  for (const { spec, api } of b.panes) {
+    const shown = paneShown(spec, hidden);
+    if (api.visible() !== shown) api.setVisible(shown);
   }
 }

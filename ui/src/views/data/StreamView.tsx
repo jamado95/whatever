@@ -20,9 +20,11 @@ import {
 import { Switch } from "@/components/ui/switch";
 import { parseUtc } from "@/lib/format";
 import type { RunData, StreamSeries } from "@/model/run";
+import { streamNames } from "@/model/streamName";
 import { FeatureMenu } from "./FeatureMenu";
 import { Legend } from "./Legend";
 import { featureGroups, LayoutError, streamLayout } from "./layout";
+import { StreamTags } from "./StreamTags";
 
 const BARS = 200;
 const DATE = { hint: "YYYY-MM-DD[ HH:MM[:SS]] UTC", className: "h-8 w-56 font-mono text-xs" };
@@ -39,7 +41,6 @@ export function StreamView({ run, streamId }: { run: RunData; streamId: string }
           Run
         </Link>
       </Button>
-      {stream && <Title stream={stream} />}
       <StreamSelect run={run} value={streamId} />
     </>
   );
@@ -61,27 +62,30 @@ function Toolbar({ children }: { children: ReactNode }) {
   return <div className="flex flex-wrap items-center gap-2">{children}</div>;
 }
 
-function Title({ stream: s }: { stream: StreamSeries }) {
-  const d = s.description;
-  const kind = d?.kind === "derived" ? `rolling, from ${d.source}` : d ? "direct" : "";
-  return (
-    <h2 className="flex items-baseline gap-2 text-sm font-medium">
-      {s.symbol} {s.timeframe}
-      {kind && <span className="text-xs font-normal text-muted-foreground">{kind}</span>}
-    </h2>
-  );
-}
-
-/** StreamSelect switches stream, grouped by symbol; streams without rows cannot be picked. */
+/**
+ * StreamSelect is the view's title, the charted stream's name, and switches stream, grouped by
+ * symbol; streams without rows cannot be picked.
+ */
 function StreamSelect({ run, value }: { run: RunData; value: string }) {
   const [, setParams] = useSearchParams();
+  const names = useMemo(() => streamNames(run.streams), [run.streams]);
   const symbols = [...new Set(run.streams.map((s) => s.symbol))];
+  const name = names.get(value);
   return (
     <Select value={value} onValueChange={(stream) => setParams({ run: run.entry.name, stream })}>
-      <SelectTrigger size="sm" className="w-auto min-w-40">
-        <SelectValue />
+      <SelectTrigger size="sm" aria-label="Stream" className="font-medium">
+        <SelectValue>
+          {name ? (
+            <>
+              {name.symbol} {name.timeframe}
+              <StreamTags name={name} />
+            </>
+          ) : (
+            "Pick a stream"
+          )}
+        </SelectValue>
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent position="popper" align="start">
         {symbols.map((symbol) => (
           <SelectGroup key={symbol}>
             <SelectLabel>{symbol}</SelectLabel>
@@ -90,10 +94,8 @@ function StreamSelect({ run, value }: { run: RunData; value: string }) {
               .map((s) => (
                 <SelectItem key={s.id} value={s.id} disabled={s.length === 0}>
                   {s.timeframe}
-                  <span className="text-xs text-muted-foreground">
-                    {s.description?.kind === "derived" ? "rolling" : "direct"}
-                    {s.length === 0 && ", no rows"}
-                  </span>
+                  <StreamTags name={names.get(s.id)} />
+                  {s.length === 0 && <span className="text-xs">no rows</span>}
                 </SelectItem>
               ))}
           </SelectGroup>

@@ -61,13 +61,25 @@ typings:
     carries it (recorded on install, in place of stopping).
 - **One stream per chart; the chart takes the view.**
   - `/data?run=<name>&stream=<id>` shows the chart. A toolbar on top holds: the way back to the run,
-    the title (symbol, timeframe and kind), a stream select grouped by symbol, the date range, the
+    the title, which is also the stream select, grouped by symbol, the date range, the
     bars at open, the features menu and the navigator switch. The chart fills the rest of the view
     and resizes with it (`autoSize`).
   - `/data?run=<name>` keeps stage 2's picker and summary. Each stream ID in the summary opens its
     chart.
   - A reload or a link reopens the same stream. The date range, bars at open, features, hidden
     series and the navigator are view state, reset when the stream changes.
+  - **Stream names** (2026-12-15, after review): symbol and timeframe, then tags only where they say
+    something. A rolling stream has `rolling <source timeframe>` (`BTCUSDT 1h` `rolling 5m`), its
+    source ID on hover; a direct stream has none. The provider is a tag only when two streams would
+    read the same without it. Without a manifest, the source is read from the stream ID
+    (`derived_<source ID>`). The title, the select and the summary's Kind column share it
+    (`model/streamName.ts`, `views/data/StreamTags.tsx`).
+  - **The summary's features** (2026-12-15, after review) are one chip per type with its variants
+    (`ema 20_s2 50_s2`, `rsi 14 21`), flowing along the row, so that rows come out close in height:
+    streams differ less in types than in composed IDs. A variant shows its fields, or how many
+    pairs; its composed ID and partners' names are on hover (`groupByType`, `nameText`).
+  - **The run picker's manifest column** (2026-12-15, after review) is gone: every new run has a
+    manifest, so a run without one carries a `no manifest` tag beside its name instead.
 - **Panes by the registry** (stage 2's table), top to bottom:
   - price: candles, overlays and markers;
   - one pane per registry `pane`, in the registry's order (`rsi`, `zscore`, `returns`, `corr`; all
@@ -118,6 +130,9 @@ typings:
     shows the volume.
   - Values are at the crosshair's bar, or the last bar in view when the pointer is off the chart.
   - Clicking a series hides it: the line hides, the markers clear. Clicking again shows it.
+  - A pane whose series are all hidden collapses, volume included, and the others share its height
+    (`IPaneApi.setVisible`; 2026-12-15, after review). Its legend row stays, to bring it back at the
+    size it had. The price pane always shows.
 - **Features menu** (behaviour 3): the stream's composed IDs grouped by pane, each with a checkbox,
   plus volume. An unchecked feature is not built; a pane left without series goes. The legend hides
   single series of the features built.

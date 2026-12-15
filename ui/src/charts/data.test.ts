@@ -6,9 +6,11 @@ import {
   initialRange,
   lineData,
   markerData,
+  paneShown,
   timeSlice,
   volumeData,
 } from "./data";
+import type { SeriesSpec } from "./spec";
 
 const MIN = 60_000;
 const T0 = 1704067200000; // 2024-01-01 00:00 UTC
@@ -94,5 +96,18 @@ describe("initialRange", () => {
     ["all for more bars than rows", 34, 200, { from: 0, to: 33 }],
   ] as const)("%s", (_, n, bars, want) => {
     expect(initialRange(n, bars)).toEqual(want);
+  });
+});
+
+describe("paneShown", () => {
+  const pane = { series: [{ key: "rsi_14" }, { key: "rsi_21" }] as SeriesSpec[] };
+
+  it("shows a pane while any of its series is shown", () => {
+    expect(paneShown(pane, new Set())).toBe(true);
+    expect(paneShown(pane, new Set(["rsi_14", "volume"]))).toBe(true);
+  });
+
+  it("collapses a pane once all of them are hidden", () => {
+    expect(paneShown(pane, new Set(["rsi_14", "rsi_21"]))).toBe(false);
   });
 });

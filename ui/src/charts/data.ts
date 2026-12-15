@@ -8,6 +8,7 @@ import type {
   WhitespaceData,
 } from "lightweight-charts";
 import type { StreamSeries } from "@/model/run";
+import type { PaneSpec } from "./spec";
 import { barEnd, barTime } from "./time";
 
 /** lowerBound returns the first index in [0, n) for which pred holds, pred being monotone. */
@@ -119,4 +120,9 @@ export function markerData(
 export function initialRange(n: number, bars: number): LogicalRange {
   const from = bars > 0 && bars < n ? n - bars : 0;
   return { from, to: Math.max(n - 1, 0) } as LogicalRange;
+}
+
+/** paneShown reports whether a pane has a series left to show; one without gives up its space. */
+export function paneShown(pane: Pick<PaneSpec, "series">, hidden: ReadonlySet<string>): boolean {
+  return pane.series.some((s) => !hidden.has(s.key));
 }

@@ -23,3 +23,22 @@ export function streamFeatures(stream: StreamSeries, features: FeatureInfo[]): S
   }
   return [...out.values()];
 }
+
+/** TypeGroup is a stream's composed IDs of one type, each with what its ID adds to the type. */
+export interface TypeGroup {
+  name: string; // the type, or the composed ID when its type is unknown
+  variants: { feature: StreamFeature; params: string }[]; // `rsi_14` adds `14`; `""` when nothing
+}
+
+/** groupByType groups features by type, in order of first appearance; an unknown type stands alone. */
+export function groupByType(features: StreamFeature[]): TypeGroup[] {
+  const out = new Map<string, TypeGroup>();
+  for (const f of features) {
+    const name = f.type ?? f.id;
+    const group = out.get(name) ?? { name, variants: [] };
+    const params = f.id.startsWith(`${name}_`) ? f.id.slice(name.length + 1) : f.id;
+    group.variants.push({ feature: f, params: f.id === name ? "" : params });
+    out.set(name, group);
+  }
+  return [...out.values()];
+}

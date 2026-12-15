@@ -1,5 +1,4 @@
 import type { ReactNode } from "react";
-import { Badge } from "@/components/ui/badge";
 import {
   Table,
   TableBody,
@@ -9,7 +8,11 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { formatBytes, formatClose, formatTime } from "@/lib/format";
+import { Tag } from "./Tag";
 import type { RunsState } from "./useRuns";
+
+const NO_MANIFEST =
+  "The engine wrote no manifest beside this run: feature types, pairs and fields are read from its values and names";
 
 /** RunPicker lists the runs in data_logger's row format, newest first; selecting one opens it. */
 export function RunPicker({
@@ -42,7 +45,6 @@ export function RunPicker({
               <TableHead>Last close (UTC)</TableHead>
               <TableHead>Engine</TableHead>
               <TableHead className="text-right">Size</TableHead>
-              <TableHead>Manifest</TableHead>
               <TableHead>Modified (UTC)</TableHead>
             </TableRow>
           </TableHeader>
@@ -50,21 +52,21 @@ export function RunPicker({
             {runs.map((r) => (
               <TableRow key={r.name} data-state={r.name === selected ? "selected" : undefined}>
                 <TableCell>
-                  <button
-                    type="button"
-                    className="font-mono text-xs underline-offset-4 hover:underline"
-                    onClick={() => onSelect(r.name)}
-                  >
-                    {r.name}
-                  </button>
+                  <span className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className="font-mono text-xs underline-offset-4 hover:underline"
+                      onClick={() => onSelect(r.name)}
+                    >
+                      {r.name}
+                    </button>
+                    {!r.manifest && <Tag hint={NO_MANIFEST}>no manifest</Tag>}
+                  </span>
                 </TableCell>
                 <TableCell className="tabular-nums">{formatClose(r.first)}</TableCell>
                 <TableCell className="tabular-nums">{formatClose(r.last)}</TableCell>
                 <TableCell>{r.engine}</TableCell>
                 <TableCell className="text-right tabular-nums">{formatBytes(r.size)}</TableCell>
-                <TableCell>
-                  {r.manifest ? <Badge variant="secondary">manifest</Badge> : <span>—</span>}
-                </TableCell>
                 <TableCell className="tabular-nums">{formatTime(r.mtime)}</TableCell>
               </TableRow>
             ))}
