@@ -1,3 +1,4 @@
+import type { LogicalRange } from "lightweight-charts";
 import { describe, expect, it } from "vitest";
 import type { StreamSeries } from "@/model/run";
 import {
@@ -6,8 +7,10 @@ import {
   initialRange,
   lineData,
   markerData,
+  openRange,
   paneShown,
   timeSlice,
+  viewOf,
   volumeData,
 } from "./data";
 import type { SeriesSpec } from "./spec";
@@ -89,6 +92,16 @@ describe("series data", () => {
   });
 });
 
+describe("markerData on a line", () => {
+  it("puts an up arrow at the row's low and a down arrow at its high", () => {
+    const values = Float64Array.from([1, 0, -1]);
+    expect(markerData(stream.time, values, 0, 3, "u", "d", stream)).toEqual([
+      { time: s(0), position: "atPriceBottom", price: 9, shape: "arrowUp", color: "u" },
+      { time: s(2), position: "atPriceTop", price: 12, shape: "arrowDown", color: "d" },
+    ]);
+  });
+});
+
 describe("initialRange", () => {
   it.each([
     ["the last 200 of 10,000", 10_000, 200, { from: 9_800, to: 9_999 }],
@@ -96,6 +109,84 @@ describe("initialRange", () => {
     ["all for more bars than rows", 34, 200, { from: 0, to: 33 }],
   ] as const)("%s", (_, n, bars, want) => {
     expect(initialRange(n, bars)).toEqual(want);
+  });
+});
+
+// n closes `every` minutes apart, the first bar ending at `start` minutes
+const closes = (n: number, every: number, start = every) =>
+  Float64Array.from({ length: n }, (_, i) => T0 + (start + i * every) * MIN - 1);
+const end = (minutes: number) => T0 + minutes * MIN;
+const END = Number.POSITIVE_INFINITY;
+
+describe("viewOf", () => {
+  const time = closes(100, 5);
+  const range = (from: number, to: number) => ({ from, to }) as LogicalRange;
+
+  it("gives the bar ends nearest a logical range's ends", () => {
+    expect(viewOf(time, range(9.8, 29.2))).toEqual({ from: end(55), to: end(150) });
+  });
+
+  it("is open-ended once the range reaches the last bar", () => {
+    expect(viewOf(time, range(79, 98.9999))).toEqual({ from: end(400), to: END });
+    expect(viewOf(time, range(79, 120))).toEqual({ from: end(400), to: END });
+  });
+
+  it("stays within the bars", () => {
+    expect(viewOf(time, range(-30, 9))).toEqual({ from: end(5), to: end(50) });
+    expect(viewOf(new Float64Array(), range(0, 9))).toBeNull();
+  });
+});
+
+describe("openRange", () => {
+  const minutes = closes(10_000, 1);
+
+  it.each([
+    ["no view: the last bars", minutes, null, 200, { from: 9_800, to: 9_999 }],
+    ["20 bars: the view", minutes, { from: end(101), to: end(120) }, 200, { from: 100, to: 119 }],
+    [
+      "19 bars: the bars up to its end",
+      minutes,
+      { from: end(1_002), to: end(1_020) },
+      200,
+      { from: 820, to: 1_019 },
+    ],
+    [
+      "2,000 bars: the view",
+      minutes,
+      { from: end(1), to: end(2_000) },
+      200,
+      { from: 0, to: 1_999 },
+    ],
+    [
+      "2,001 bars: the bars up to its end",
+      minutes,
+      { from: end(1), to: end(2_001) },
+      200,
+      { from: 1_801, to: 2_000 },
+    ],
+    [
+      "up to the end: the last bar, wherever the stream ends",
+      closes(100, 60),
+      { from: end(50 * 60), to: END },
+      200,
+      { from: 49, to: 99 },
+    ],
+    [
+      "before the first bar: the last bars",
+      closes(500, 1, 1_000),
+      { from: end(1), to: end(100) },
+      200,
+      { from: 300, to: 499 },
+    ],
+    [
+      "bars 0: every bar up to its end",
+      minutes,
+      { from: end(1_020), to: end(1_020) },
+      0,
+      { from: 0, to: 1_019 },
+    ],
+  ] as const)("%s", (_, time, view, bars, want) => {
+    expect(openRange(time, view, bars)).toEqual(want);
   });
 });
 

@@ -6,7 +6,7 @@ import {
   timeSlice,
   volumeData,
 } from "@/charts/data";
-import type { ChartSpec, PaneSpec, SeriesSpec } from "@/charts/spec";
+import type { ChartSpec, PaneSpec, PriceDraw, SeriesSpec } from "@/charts/spec";
 import { DOWN, UP, VOLUME_DOWN, VOLUME_UP } from "@/charts/theme";
 import { FALLBACK, FEATURE_TYPES, type FeatureType, featureType } from "@/features/registry";
 import { formatClose } from "@/lib/format";
@@ -22,6 +22,7 @@ export class LayoutError extends Error {}
 export interface LayoutOptions {
   off?: ReadonlySet<string>; // composed IDs left out
   volume?: boolean; // default true
+  price?: PriceDraw; // default candles
   from?: number | null; // bar end, ms, inclusive
   to?: number | null;
   names?: ReadonlyMap<string, StreamName>; // by stream ID, to label a pair's partners
@@ -87,7 +88,7 @@ export function featureGroups(stream: StreamSeries, features: FeatureInfo[]): Fe
 }
 
 /**
- * streamLayout builds the chart of one stream: candles, overlays and markers on the price pane, a
+ * streamLayout builds the chart of one stream: its price, overlays and markers on the price pane, a
  * pane per registry pane (or per composed ID without an entry), and volume. A line's colour slot is
  * its position among all of its pane's lines on the stream, so leaving features out repaints none.
  */
@@ -105,6 +106,7 @@ export function streamLayout(
 
   const [i0, i1] = timeSlice(stream.time, opts.from, opts.to);
   const off = opts.off ?? new Set<string>();
+  const draw = opts.price ?? "candles";
   const placed = place(stream, features);
   const panes: PaneSpec[] = [];
 
@@ -115,6 +117,7 @@ export function streamLayout(
     if (price) {
       series.push({
         kind: "candles",
+        draw,
         key: "candles",
         label: `${stream.symbol} ${stream.timeframe}`,
         data: candleData(stream, i0, i1),
@@ -133,7 +136,8 @@ export function streamLayout(
         const values = s.values.subarray(i0, i1);
         const label = seriesLabel(s, opts.names);
         if (marker) {
-          const markers = markerData(stream.time, s.values, i0, i1, UP, DOWN);
+          const at = draw === "line" ? stream : undefined;
+          const markers = markerData(stream.time, s.values, i0, i1, UP, DOWN, at);
           series.push({ kind: "markers", key: s.key, label, markers, values });
         } else {
           series.push({

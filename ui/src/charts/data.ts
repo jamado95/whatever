@@ -97,7 +97,10 @@ export function lineData(
   return out;
 }
 
-/** markerData draws a pattern's 1 as an up arrow below the bar and its -1 as a down arrow above. */
+/**
+ * markerData draws a pattern's 1 as an up arrow below the bar and its -1 as a down arrow above. The
+ * bar's own extent places them on candles; on a line, `at` gives each row's high and low.
+ */
 export function markerData(
   time: Float64Array,
   values: Float64Array,
@@ -105,13 +108,20 @@ export function markerData(
   i1: number,
   up: string,
   down: string,
+  at?: Pick<StreamSeries, "high" | "low">,
 ): SeriesMarker<UTCTimestamp>[] {
   const out: SeriesMarker<UTCTimestamp>[] = [];
   for (let i = i0; i < i1; i++) {
     const v = values[i];
+    if (v !== 1 && v !== -1) continue;
     const t = barTime(time[i] as number);
-    if (v === 1) out.push({ time: t, position: "belowBar", shape: "arrowUp", color: up });
-    else if (v === -1) out.push({ time: t, position: "aboveBar", shape: "arrowDown", color: down });
+    const mark =
+      v === 1
+        ? ({ time: t, shape: "arrowUp", color: up } as const)
+        : ({ time: t, shape: "arrowDown", color: down } as const);
+    if (!at) out.push({ ...mark, position: v === 1 ? "belowBar" : "aboveBar" });
+    else if (v === 1) out.push({ ...mark, position: "atPriceBottom", price: at.low[i] as number });
+    else out.push({ ...mark, position: "atPriceTop", price: at.high[i] as number });
   }
   return out;
 }
@@ -120,6 +130,40 @@ export function markerData(
 export function initialRange(n: number, bars: number): LogicalRange {
   const from = bars > 0 && bars < n ? n - bars : 0;
   return { from, to: Math.max(n - 1, 0) } as LogicalRange;
+}
+
+/** View is a stretch of time on a chart, in bar ends (ms); an infinite `to` is the last bar's. */
+export interface View {
+  from: number;
+  to: number;
+}
+
+/** viewOf returns what a visible logical range covers; null over no bars. */
+export function viewOf(time: Float64Array, range: LogicalRange): View | null {
+  const last = time.length - 1;
+  if (last < 0) return null;
+  const at = (i: number) => Math.min(Math.max(Math.round(i), 0), last);
+  const end = (i: number) => barEnd(time[i] as number);
+  const to = at(range.to);
+  return { from: end(at(range.from)), to: to === last ? Number.POSITIVE_INFINITY : end(to) };
+}
+
+// How many bars of another stream a view may hold and still be worth opening on: fewer say little,
+// and more do not fit 1,000 px at the library's narrowest bars (0.5 px).
+const OPEN_MIN = 20;
+const OPEN_MAX = 2000;
+
+/**
+ * openRange is the logical range a chart opens on, given the view kept from the chart before it: the
+ * same view when it holds OPEN_MIN to OPEN_MAX bars, else the `bars` bars (0 all) up to its end. With
+ * no view, or no bar up to its end, the last `bars` bars.
+ */
+export function openRange(time: Float64Array, view: View | null, bars: number): LogicalRange {
+  if (!view) return initialRange(time.length, bars);
+  const [i0, i1] = timeSlice(time, view.from, view.to);
+  const held = i1 - i0;
+  if (held >= OPEN_MIN && held <= OPEN_MAX) return { from: i0, to: i1 - 1 } as LogicalRange;
+  return initialRange(i1 > 0 ? i1 : time.length, bars);
 }
 
 /** paneShown reports whether a pane has a series left to show; one without gives up its space. */

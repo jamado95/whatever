@@ -13,6 +13,9 @@ export type Palette = "line" | "overlay";
 /** ValueFormat is how a pane's axis and legend show values. */
 export type ValueFormat = "price" | "value";
 
+/** PriceDraw is how a stream's bars are drawn: as candles, or as lines of their four prices. */
+export type PriceDraw = "candles" | "line";
+
 interface Base {
   key: string; // series key, unique in the chart
   label: string;
@@ -20,6 +23,7 @@ interface Base {
 
 export interface CandlesSpec extends Base {
   kind: "candles";
+  draw: PriceDraw;
   data: CandlestickData<UTCTimestamp>[];
   open: Float64Array;
   high: Float64Array;

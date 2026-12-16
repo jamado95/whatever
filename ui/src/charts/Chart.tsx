@@ -21,8 +21,8 @@ import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useSt
 import { createPortal } from "react-dom";
 import type { Theme } from "@/app/theme";
 import { formatPrice, formatTime, formatValue } from "@/lib/format";
-import { initialRange, paneShown } from "./data";
-import type { ChartSpec, LineSpec, MarkersSpec, PaneSpec } from "./spec";
+import { initialRange, openRange, paneShown, type View } from "./data";
+import type { CandlesSpec, ChartSpec, MarkersSpec, PaneSpec } from "./spec";
 import { CHART_THEMES, DOWN, lineColor, UP } from "./theme";
 
 /** ChartHandle lets a sibling (the navigator) move the chart's visible range. */
@@ -33,6 +33,7 @@ export interface ChartHandle {
 export interface ChartProps {
   spec: ChartSpec;
   bars: number; // bars in view when built; 0 all
+  start?: View | null; // the view to open on, when first built (openRange)
   hidden: ReadonlySet<string>; // series keys
   theme: Theme;
   paneLabel?: (pane: PaneSpec) => ReactNode; // drawn over the pane, at its top left
@@ -50,7 +51,11 @@ interface PaneLabel {
 interface Built {
   chart: IChartApi;
   panes: { spec: PaneSpec; api: IPaneApi<Time> }[];
-  series: { key: string; line: LineSpec | null; api: ISeriesApi<SeriesType, Time> }[];
+  series: {
+    key: string;
+    color: ((theme: Theme) => string) | null; // null: the same in every theme
+    api: ISeriesApi<SeriesType, Time>;
+  }[];
   priceLines: IPriceLine[];
   markers: { specs: MarkersSpec[]; api: ISeriesMarkersPluginApi<Time> } | null;
 }
@@ -64,20 +69,43 @@ function priceFormat(pane: PaneSpec): PriceFormat {
     : { type: "custom", formatter: (v: number) => formatValue(v), minMove: 1e-8 };
 }
 
+const muted = (t: Theme) => CHART_THEMES[t].text;
+
+/**
+ * PRICE_LINES are the lines of a price drawn as lines, the close last, over the others. The open is
+ * dotted, to tell it from the high and low it runs between.
+ */
+const PRICE_LINES = [
+  { field: "high", width: 1, style: LineStyle.Solid, color: muted },
+  { field: "low", width: 1, style: LineStyle.Solid, color: muted },
+  { field: "open", width: 1, style: LineStyle.Dotted, color: muted },
+  { field: "close", width: 2, style: LineStyle.Solid, color: (t: Theme) => CHART_THEMES[t].price },
+] as const;
+
 /**
  * Chart draws a ChartSpec with lightweight-charts: one pane per PaneSpec on a shared time scale.
- * A new spec builds a new chart, keeping the visible time range when it still meets the data; the
- * theme and hidden series apply in place.
+ * It opens on `start`. A new spec builds a new chart, keeping the visible time range when it still
+ * meets the data; the theme and hidden series apply in place.
  */
-export function Chart({ spec, bars, hidden, theme, paneLabel, onHover, onRange, ref }: ChartProps) {
+export function Chart({
+  spec,
+  bars,
+  start = null,
+  hidden,
+  theme,
+  paneLabel,
+  onHover,
+  onRange,
+  ref,
+}: ChartProps) {
   const el = useRef<HTMLDivElement>(null);
   const built = useRef<Built | null>(null);
   const [labels, setLabels] = useState<PaneLabel[]>([]);
   const kept = useRef<{ from: number; to: number } | null>(null);
   const shownBars = useRef(bars);
   // Read by the build effect without making it rebuild.
-  const latest = useRef({ bars, hidden, theme, onHover, onRange });
-  latest.current = { bars, hidden, theme, onHover, onRange };
+  const latest = useRef({ bars, start, hidden, theme, onHover, onRange });
+  latest.current = { bars, start, hidden, theme, onHover, onRange };
 
   useImperativeHandle(ref, () => ({
     setRange: (range) => built.current?.chart.timeScale().setVisibleLogicalRange(range),
@@ -111,11 +139,21 @@ export function Chart({ spec, bars, hidden, theme, paneLabel, onHover, onRange, 
         ? () => ({ priceRange: { minValue: pane.range?.[0] ?? 0, maxValue: pane.range?.[1] ?? 0 } })
         : undefined;
       const common = { priceFormat: format, lastValueVisible: false, priceLineVisible: false };
-      let candles: ISeriesApi<"Candlestick", Time> | null = null;
+      let price: ISeriesApi<SeriesType, Time> | null = null; // what the markers sit on
       const markerSpecs: MarkersSpec[] = [];
       for (const s of pane.series) {
-        if (s.kind === "candles") {
-          candles = chart.addSeries(
+        if (s.kind === "candles" && s.draw === "line") {
+          for (const { field, width, style, color } of PRICE_LINES) {
+            price = chart.addSeries(
+              LineSeries,
+              { ...common, color: color(theme), lineWidth: width, lineStyle: style },
+              index,
+            );
+            price.setData(priceLine(s, field));
+            b.series.push({ key: s.key, color, api: price });
+          }
+        } else if (s.kind === "candles") {
+          price = chart.addSeries(
             CandlestickSeries,
             {
               ...common,
@@ -128,13 +166,14 @@ export function Chart({ spec, bars, hidden, theme, paneLabel, onHover, onRange, 
             },
             index,
           );
-          candles.setData(s.data);
+          price.setData(s.data);
         } else if (s.kind === "line") {
+          const color = (t: Theme) => lineColor(t, s.palette, s.slot);
           const api = chart.addSeries(
             LineSeries,
             {
               ...common,
-              color: lineColor(theme, s.palette, s.slot),
+              color: color(theme),
               lineWidth: 2,
               ...(autoscaleInfoProvider && { autoscaleInfoProvider }),
             },
@@ -152,17 +191,17 @@ export function Chart({ spec, bars, hidden, theme, paneLabel, onHover, onRange, 
               }),
             );
           }
-          b.series.push({ key: s.key, line: s, api });
+          b.series.push({ key: s.key, color, api });
         } else if (s.kind === "histogram") {
           const api = chart.addSeries(HistogramSeries, common, index);
           api.setData(s.data);
-          b.series.push({ key: s.key, line: null, api });
+          b.series.push({ key: s.key, color: null, api });
         } else {
           markerSpecs.push(s);
         }
       }
-      if (candles && markerSpecs.length > 0) {
-        b.markers = { specs: markerSpecs, api: createSeriesMarkers(candles, []) };
+      if (price && markerSpecs.length > 0) {
+        b.markers = { specs: markerSpecs, api: createSeriesMarkers(price, []) };
       }
       const api = chart.panes()[index];
       if (api) {
@@ -185,7 +224,8 @@ export function Chart({ spec, bars, hidden, theme, paneLabel, onHover, onRange, 
         to: range.to as UTCTimestamp,
       });
     } else if (n > 0) {
-      chart.timeScale().setVisibleLogicalRange(initialRange(n, latest.current.bars));
+      const { start, bars } = latest.current;
+      chart.timeScale().setVisibleLogicalRange(openRange(spec.time, range ? null : start, bars));
     }
 
     chart.subscribeCrosshairMove((p) => {
@@ -196,10 +236,13 @@ export function Chart({ spec, bars, hidden, theme, paneLabel, onHover, onRange, 
     chart.timeScale().subscribeVisibleLogicalRangeChange(onLogical);
     onLogical(chart.timeScale().getVisibleLogicalRange());
 
-    // The library creates the panes' elements when it first draws, in a frame of its own.
+    // The library creates the panes' elements, and applies the range set above, when it first draws, in
+    // a frame of its own. Until then the chart's range is the library's default, not one to keep.
     let frame = 0;
+    let drawn = false;
     const mountLabels = () => {
       const next = labelElements(b);
+      drawn = next !== null;
       if (next) setLabels(next);
       else frame = requestAnimationFrame(mountLabels);
     };
@@ -207,8 +250,8 @@ export function Chart({ spec, bars, hidden, theme, paneLabel, onHover, onRange, 
 
     return () => {
       cancelAnimationFrame(frame);
-      const r = chart.timeScale().getVisibleRange();
-      kept.current = r ? { from: r.from as number, to: r.to as number } : null;
+      const r = drawn ? chart.timeScale().getVisibleRange() : null;
+      if (r) kept.current = { from: r.from as number, to: r.to as number };
       built.current = null;
       chart.remove();
     };
@@ -240,8 +283,8 @@ export function Chart({ spec, bars, hidden, theme, paneLabel, onHover, onRange, 
       rightPriceScale: { borderColor: colors.separator },
       timeScale: { borderColor: colors.separator },
     });
-    for (const { line, api } of b.series) {
-      if (line) api.applyOptions({ color: lineColor(theme, line.palette, line.slot) });
+    for (const { color, api } of b.series) {
+      if (color) api.applyOptions({ color: color(theme) });
     }
     for (const line of b.priceLines) line.applyOptions({ color: colors.reference });
   }, [theme]);
@@ -252,6 +295,11 @@ export function Chart({ spec, bars, hidden, theme, paneLabel, onHover, onRange, 
       {paneLabel && labels.map(({ pane, el }) => createPortal(paneLabel(pane), el, pane.id))}
     </>
   );
+}
+
+/** priceLine is one field of a stream's bars as a line. */
+function priceLine(s: CandlesSpec, field: (typeof PRICE_LINES)[number]["field"]) {
+  return s.data.map((c) => ({ time: c.time, value: c[field] }));
 }
 
 /** labelElements adds an element over each pane for its label; null until every pane is drawn. */

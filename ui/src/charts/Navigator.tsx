@@ -5,6 +5,7 @@ import {
   type IChartApi,
   type ISeriesApi,
   LineSeries,
+  type Logical,
   type LogicalRange,
 } from "lightweight-charts";
 import { type PointerEvent, useCallback, useEffect, useRef, useState } from "react";
@@ -51,7 +52,8 @@ export function Navigator({
       grid: { vertLines: { visible: false }, horzLines: { visible: false } },
       crosshair: { mode: CrosshairMode.Hidden },
       rightPriceScale: { visible: false },
-      timeScale: { visible: false },
+      // The library's narrowest bar, 0.5 px, would leave out all but the last 2,000 or so.
+      timeScale: { visible: false, minBarSpacing: 0.001 },
       handleScroll: false,
       handleScale: false,
     });
@@ -91,9 +93,13 @@ export function Navigator({
   useEffect(() => {
     const ts = chart.current?.timeScale();
     if (!ts || !range) return setBox(null);
-    const x0 = ts.logicalToCoordinate(Math.max(range.from, -0.5) as LogicalRange["from"]);
-    const x1 = ts.logicalToCoordinate(Math.min(range.to, n - 0.5) as LogicalRange["to"]);
-    setBox(x0 === null || x1 === null ? null : { left: x0, width: Math.max(x1 - x0, 2) });
+    // The library places whole bars only (a fractional one at 0): go by the first two.
+    const first = ts.logicalToCoordinate(0 as Logical);
+    const second = ts.logicalToCoordinate(1 as Logical);
+    if (first === null || second === null) return setBox(null);
+    const x = (i: number) => first + (second - first) * i;
+    const left = x(Math.max(range.from, -0.5));
+    setBox({ left, width: Math.max(x(Math.min(range.to, n - 0.5)) - left, 2) });
   }, [range, n, resized]);
 
   const logicalAt = useCallback((e: PointerEvent<HTMLDivElement>): number | null => {

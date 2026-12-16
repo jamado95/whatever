@@ -116,6 +116,32 @@ describe("streamLayout options", () => {
     expect(panes.map((p) => p.id)).not.toContain("volume");
   });
 
+  it("draws the price as a line, changing only that and where the markers sit", () => {
+    // The fixture's stream has no engulfing signal.
+    const values = Float64Array.from(btc.time, (_, i) => [0, 1, -1][i % 3] as number);
+    const signals: StreamSeries = {
+      ...btc,
+      series: btc.series.map((s) => (s.key === "engulfing_candle" ? { ...s, values } : s)),
+    };
+    const candles = streamLayout(signals, withManifest.features);
+    const line = streamLayout(signals, withManifest.features, { price: "line" });
+    const shape = (panes: PaneSpec[]) =>
+      panes.map((p) => [p.id, p.series.map((s) => [s.key, s.kind]), lines(p)]);
+    expect(shape(line.panes)).toEqual(shape(candles.panes));
+
+    const [was, is] = [candles, line].map((c) => pane(c.panes, "price").series[0]);
+    expect(was).toMatchObject({ kind: "candles", draw: "candles" });
+    expect(is).toEqual({ ...was, draw: "line" });
+
+    const marks = (panes: PaneSpec[]) => {
+      const m = pane(panes, "price").series.find((s) => s.kind === "markers");
+      return m?.kind === "markers" ? m.markers : [];
+    };
+    expect(marks(line.panes)).toHaveLength(12);
+    expect(marks(line.panes).map((m) => m.time)).toEqual(marks(candles.panes).map((m) => m.time));
+    expect(marks(line.panes).every((m) => m.position.startsWith("atPrice"))).toBe(true);
+  });
+
   it("slices by bar end, both ends inclusive", () => {
     const end = (i: number) => Math.ceil((btc.time[i] as number) / 1000) * 1000;
     const { time, panes } = streamLayout(btc, withManifest.features, { from: end(2), to: end(5) });
