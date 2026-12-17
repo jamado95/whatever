@@ -225,6 +225,10 @@ function StreamChart({
     hidden,
     theme,
     onToggle: (key: string) => setHidden((s) => toggle(s, key, !s.has(key))),
+    streamLink: (id: string) =>
+      run.streams.some((s) => s.id === id && s.length > 0)
+        ? `?${new URLSearchParams({ run: run.entry.name, stream: id })}`
+        : null,
   };
 
   return (

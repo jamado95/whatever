@@ -18,7 +18,8 @@ export type PriceDraw = "candles" | "line";
 
 interface Base {
   key: string; // series key, unique in the chart
-  label: string;
+  label: string; // the member's name in a group
+  group?: string; // the composed ID this is one field or partner of
 }
 
 export interface CandlesSpec extends Base {
@@ -35,6 +36,8 @@ export interface LineSpec extends Base {
   kind: "line";
   palette: Palette;
   slot: number; // colour slot in the palette, fixed per series
+  stream?: string; // a pair's partner, its stream ID
+  steps: boolean; // holds each value until the next, across rows without one
   data: (LineData<UTCTimestamp> | WhitespaceData<UTCTimestamp>)[];
   values: Float64Array;
 }

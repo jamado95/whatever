@@ -1,6 +1,7 @@
 import {
   candleData,
   checkAscending,
+  hasGaps,
   lineData,
   markerData,
   timeSlice,
@@ -62,10 +63,15 @@ function place(stream: StreamSeries, features: FeatureInfo[]): Placed[] {
   return [...out.values()];
 }
 
-/** seriesLabel is a series' key, a pair's partner by its name rather than its stream ID. */
-function seriesLabel(s: Series, names: LayoutOptions["names"]): string {
-  const partner = s.partner === undefined ? undefined : names?.get(s.partner);
-  return partner ? `${s.feature} ${nameText(partner)}` : s.key;
+/**
+ * naming is how the legend names a series: a plain feature by its composed ID, a struct's field or a
+ * pair's partner by its own name, in the feature's group.
+ */
+function naming(s: Series, names: LayoutOptions["names"]): { label: string; group?: string } {
+  if (s.field !== undefined) return { label: s.field, group: s.feature };
+  if (s.partner === undefined) return { label: s.feature };
+  const partner = names?.get(s.partner);
+  return { label: partner ? nameText(partner) : s.partner, group: s.feature };
 }
 
 /** paneOrder is price, the registry's panes in its order, then the others in feature order. */
@@ -134,18 +140,20 @@ export function streamLayout(
         const mine = marker ? 0 : slot++;
         if (off.has(p.feature)) continue;
         const values = s.values.subarray(i0, i1);
-        const label = seriesLabel(s, opts.names);
+        const name = naming(s, opts.names);
         if (marker) {
           const at = draw === "line" ? stream : undefined;
           const markers = markerData(stream.time, s.values, i0, i1, UP, DOWN, at);
-          series.push({ kind: "markers", key: s.key, label, markers, values });
+          series.push({ kind: "markers", key: s.key, ...name, markers, values });
         } else {
           series.push({
             kind: "line",
             key: s.key,
-            label,
+            ...name,
             palette: price ? "overlay" : "line",
             slot: mine,
+            ...(s.partner !== undefined && { stream: s.partner }),
+            steps: s.partner !== undefined && hasGaps(values),
             data: lineData(stream.time, s.values, i0, i1),
             values,
           });

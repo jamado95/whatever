@@ -97,6 +97,21 @@ export function lineData(
   return out;
 }
 
+/** hasGaps reports whether a row after the first value has none. */
+export function hasGaps(values: Float64Array): boolean {
+  const first = values.findIndex((v) => !Number.isNaN(v));
+  return first >= 0 && values.subarray(first).some((v) => Number.isNaN(v));
+}
+
+/** heldValue is the last value at or before row i; NaN before the first. */
+export function heldValue(values: Float64Array, i: number): number {
+  for (let j = Math.min(i, values.length - 1); j >= 0; j--) {
+    const v = values[j] as number;
+    if (!Number.isNaN(v)) return v;
+  }
+  return Number.NaN;
+}
+
 /**
  * markerData draws a pattern's 1 as an up arrow below the bar and its -1 as a down arrow above. The
  * bar's own extent places them on candles; on a line, `at` gives each row's high and low.

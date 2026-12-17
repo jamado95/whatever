@@ -4,6 +4,8 @@ import type { StreamSeries } from "@/model/run";
 import {
   candleData,
   checkAscending,
+  hasGaps,
+  heldValue,
   initialRange,
   lineData,
   markerData,
@@ -89,6 +91,31 @@ describe("series data", () => {
       { time: s(0), position: "belowBar", shape: "arrowUp", color: "u" },
       { time: s(2), position: "aboveBar", shape: "arrowDown", color: "d" },
     ]);
+  });
+});
+
+describe("gaps in a series", () => {
+  const nan = Number.NaN;
+
+  it.each([
+    ["none", [1, 2, 3], false],
+    ["before the first value only", [nan, nan, 1, 2], false],
+    ["between two values", [nan, 1, nan, 2], true],
+    ["after the last value", [1, 2, nan], true],
+    ["no values", [nan, nan], false],
+    ["no rows", [], false],
+  ])("hasGaps: %s", (_, values, want) => {
+    expect(hasGaps(Float64Array.from(values))).toBe(want);
+  });
+
+  it.each([
+    ["on a value", 1, 5],
+    ["in a gap", 3, 5],
+    ["on the next value", 4, 7],
+    ["past the last row", 9, 7],
+    ["before the first value", 0, nan],
+  ])("heldValue: %s", (_, i, want) => {
+    expect(heldValue(Float64Array.from([nan, 5, nan, nan, 7]), i)).toBe(want);
   });
 });
 

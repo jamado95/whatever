@@ -66,13 +66,49 @@ describe("streamLayout, BTCUSDT 5m with its manifest", () => {
     expect(price.series.every((s) => s.kind !== "line" || s.palette === "overlay")).toBe(true);
   });
 
-  it("labels a pair by its partner's name, keeping the stream ID in the key", () => {
-    const { panes } = streamLayout(btc, withManifest.features, {
-      names: streamNames(withManifest.streams),
+  it("groups a struct's fields and a pair's partners under their feature, not a plain feature", () => {
+    const names = streamNames(withManifest.streams);
+    const btc1h = stream(withManifest, "BTCUSDT:1h:btcusdt_1h");
+    const { panes } = streamLayout(btc1h, withManifest.features, { names });
+    const named = (id: string) =>
+      pane(panes, id).series.map((s) => [s.group, s.label, s.kind === "line" ? s.stream : null]);
+    expect(named("returns")).toEqual([
+      ["returns_1", "simple", undefined],
+      ["returns_1", "log", undefined],
+    ]);
+    const corr = "corr_100-returns_1";
+    expect(named("corr")).toEqual([
+      [corr, "ETHUSDT 1h", "ETHUSDT:1h:ethusdt_1h"],
+      [corr, "BTCUSDT 1h rolling 5m", "BTCUSDT:1h:derived_BTCUSDT:5m:btcusdt_5m"],
+      [corr, "ETHUSDT 1h rolling 5m", "ETHUSDT:1h:derived_ETHUSDT:5m:ethusdt_5m"],
+    ]);
+    expect(named("rsi")[0]).toEqual([undefined, "rsi_14", undefined]);
+  });
+
+  it("names a partner by its stream ID when the run does not name it", () => {
+    expect(pane(panes, "corr").series[0]).toMatchObject({
+      key: `corr_100-returns_1@${ETH_5M}`,
+      label: ETH_5M,
     });
-    const corr = pane(panes, "corr").series[0];
-    expect(corr?.key).toBe("corr_100-returns_1@ETHUSDT:5m:ethusdt_5m");
-    expect(corr?.label).toBe("corr_100-returns_1 ETHUSDT 5m");
+  });
+
+  it("steps a partner with gaps in the rows shown, and nothing else", () => {
+    // A value on every third row, none in between.
+    const values = Float64Array.from(btc.time, (_, i) => (i % 3 === 0 ? 0.5 : Number.NaN));
+    const sparse: StreamSeries = {
+      ...btc,
+      series: btc.series.map((s) =>
+        s.partner !== undefined || s.key === "rsi_14" ? { ...s, values } : s,
+      ),
+    };
+    const stepped = (opts?: { from: number; to: number }) =>
+      streamLayout(sparse, withManifest.features, opts)
+        .panes.flatMap((p) => p.series)
+        .filter((s) => s.kind === "line" && s.steps)
+        .map((s) => s.key);
+    expect(stepped()).toEqual([`corr_100-returns_1@${ETH_5M}`]);
+    const end = Math.ceil((btc.time[3] as number) / 1000) * 1000;
+    expect(stepped({ from: end, to: end })).toEqual([]);
   });
 
   it("marks each engulfing 1 and -1", () => {

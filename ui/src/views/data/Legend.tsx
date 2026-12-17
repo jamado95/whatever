@@ -1,6 +1,8 @@
 import { cn } from "cn";
+import { ArrowRight } from "lucide-react";
+import { Link } from "react-router";
 import type { Theme } from "@/app/theme";
-import { paneShown } from "@/charts/data";
+import { heldValue, paneShown } from "@/charts/data";
 import type { ChartSpec, PaneSpec, SeriesSpec } from "@/charts/spec";
 import { lineColor, UP, VOLUME_UP } from "@/charts/theme";
 import { formatClose, formatPrice, formatValue } from "@/lib/format";
@@ -14,11 +16,13 @@ interface LegendProps {
   hidden: ReadonlySet<string>;
   theme: Theme;
   onToggle: (key: string) => void;
+  streamLink: (id: string) => string | null; // a partner's chart; null when it has none
 }
 
 /**
  * PaneLegend names a pane's series, each with its colour and its value at bar `index`; it is drawn
- * over the pane. Clicking a series hides or shows it; the candles cannot be hidden.
+ * over the pane. A struct or a pair is named once, before its fields or partners. Clicking a series
+ * hides or shows it, the arrow after a partner opens it; the candles cannot be hidden.
  */
 export function PaneLegend({ pane, ...props }: LegendProps & { pane: PaneSpec }) {
   const time = props.spec.time[props.index];
@@ -49,18 +53,49 @@ export function CollapsedPanes(props: LegendProps) {
   );
 }
 
-function Items({ pane, index, hidden, theme, onToggle }: LegendProps & { pane: PaneSpec }) {
-  return pane.series.map((s) => (
-    <Item
-      key={s.key}
-      series={s}
-      pane={pane}
-      i={index}
-      hidden={hidden.has(s.key)}
-      theme={theme}
-      onToggle={onToggle}
-    />
-  ));
+function Items({
+  pane,
+  index,
+  hidden,
+  theme,
+  onToggle,
+  streamLink,
+}: LegendProps & { pane: PaneSpec }) {
+  return pane.series.map((s, i) => {
+    const partner = s.kind === "line" ? s.stream : undefined;
+    const link = partner === undefined ? null : streamLink(partner);
+    return (
+      // A group's name stays on the line of its first member.
+      <span key={s.key} className="flex items-center gap-x-2">
+        {s.group !== undefined && s.group !== pane.series[i - 1]?.group && (
+          <span className={cn(CHIP, "font-mono text-muted-foreground")}>{s.group}</span>
+        )}
+        <span className="flex items-center gap-x-1">
+          <Item
+            series={s}
+            pane={pane}
+            i={index}
+            hidden={hidden.has(s.key)}
+            theme={theme}
+            onToggle={onToggle}
+          />
+          {link !== null && (
+            <Link
+              to={link}
+              aria-label={`Open ${s.label}`}
+              title={`Open ${s.label}`}
+              className={cn(
+                CHIP,
+                "pointer-events-auto text-muted-foreground hover:text-foreground",
+              )}
+            >
+              <ArrowRight className="size-3" />
+            </Link>
+          )}
+        </span>
+      </span>
+    );
+  });
 }
 
 function Item({
@@ -104,7 +139,7 @@ function Item({
     value = v === 1 ? "bullish" : v === -1 ? "bearish" : "—";
   } else {
     key = s.kind === "line" ? lineColor(theme, s.palette, s.slot) : VOLUME_UP;
-    value = at(s.values);
+    value = s.kind === "line" && s.steps ? format(heldValue(s.values, i)) : at(s.values);
   }
   return (
     <button
@@ -122,7 +157,7 @@ function Item({
         style={{ background: key }}
       />
       <span className="font-mono">{s.label}</span>
-      <span className="tabular-nums">{hidden ? "" : value}</span>
+      {!hidden && <span className="tabular-nums">{value}</span>}
     </button>
   );
 }
