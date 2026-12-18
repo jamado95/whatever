@@ -21,7 +21,7 @@ export const VOLUME = "volume";
 export class LayoutError extends Error {}
 
 export interface LayoutOptions {
-  off?: ReadonlySet<string>; // composed IDs left out
+  off?: ReadonlySet<string>; // composed IDs and series keys left out
   volume?: boolean; // default true
   price?: PriceDraw; // default candles
   from?: number | null; // bar end, ms, inclusive
@@ -32,7 +32,7 @@ export interface LayoutOptions {
 /** FeatureGroup is the composed IDs a stream draws in one pane, for the features menu. */
 export interface FeatureGroup {
   pane: string;
-  features: { id: string; type: string | null }[];
+  features: { id: string; type: string | null; partners: string[] }[]; // a pair's series keys
 }
 
 interface Placed {
@@ -70,9 +70,17 @@ function place(stream: StreamSeries, features: FeatureInfo[]): Placed[] {
 function naming(s: Series, names: LayoutOptions["names"]): { label: string; group?: string } {
   if (s.field !== undefined) return { label: s.field, group: s.feature };
   if (s.partner === undefined) return { label: s.feature };
-  const partner = names?.get(s.partner);
-  return { label: partner ? nameText(partner) : s.partner, group: s.feature };
+  return { label: partnerName(s.partner, names), group: s.feature };
 }
+
+/** partnerName is a partner's stream name, or its stream ID when the run does not name it. */
+export function partnerName(id: string, names: LayoutOptions["names"]): string {
+  const name = names?.get(id);
+  return name ? nameText(name) : id;
+}
+
+const partnerKeys = (p: Placed) =>
+  p.series.filter((s) => s.partner !== undefined).map((s) => s.key);
 
 /** paneOrder is price, the registry's panes in its order, then the others in feature order. */
 function paneOrder(placed: Placed[]): string[] {
@@ -88,9 +96,18 @@ export function featureGroups(stream: StreamSeries, features: FeatureInfo[]): Fe
   return paneOrder(placed)
     .map((pane) => ({
       pane,
-      features: placed.filter((p) => p.pane === pane).map((p) => ({ id: p.feature, type: p.type })),
+      features: placed
+        .filter((p) => p.pane === pane)
+        .map((p) => ({ id: p.feature, type: p.type, partners: partnerKeys(p) })),
     }))
     .filter((g) => g.features.length > 0);
+}
+
+/** groupDrawn is how many of a pane's features are drawn, for the features menu. */
+export function groupDrawn(group: FeatureGroup, off: ReadonlySet<string>): "all" | "some" | "none" {
+  const drawn = group.features.filter((f) => !off.has(f.id)).length;
+  if (drawn === group.features.length) return "all";
+  return drawn === 0 ? "none" : "some";
 }
 
 /**
@@ -136,9 +153,10 @@ export function streamLayout(
     let slot = 0;
     for (const p of inPane) {
       const marker = p.entry.placement === "marker";
+      const partners = partnerKeys(p).length;
       for (const s of p.series) {
         const mine = marker ? 0 : slot++;
-        if (off.has(p.feature)) continue;
+        if (off.has(p.feature) || off.has(s.key)) continue;
         const values = s.values.subarray(i0, i1);
         const name = naming(s, opts.names);
         if (marker) {
@@ -152,7 +170,7 @@ export function streamLayout(
             ...name,
             palette: price ? "overlay" : "line",
             slot: mine,
-            ...(s.partner !== undefined && { stream: s.partner }),
+            ...(s.partner !== undefined && { stream: s.partner, partners }),
             steps: s.partner !== undefined && hasGaps(values),
             data: lineData(stream.time, s.values, i0, i1),
             values,
@@ -191,5 +209,5 @@ export function streamLayout(
       ],
     });
   }
-  return { time: stream.time.subarray(i0, i1), panes };
+  return { time: stream.time.subarray(i0, i1), first: i0, panes };
 }

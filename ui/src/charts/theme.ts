@@ -52,8 +52,19 @@ const PALETTES: Record<Palette, Record<Theme, string[]>> = {
   },
 };
 
-/** lineColor is a slot's colour; past the palette's end slots repeat, the legend naming each line. */
+/** lineColor is a slot's colour; past the palette's end the colours repeat, in another stroke. */
 export function lineColor(theme: Theme, palette: Palette, slot: number): string {
   const colors = PALETTES[palette][theme];
   return colors[slot % colors.length] as string;
+}
+
+/** LineDash is a line's stroke, named as in CSS. */
+export type LineDash = "solid" | "dashed" | "dotted";
+
+const DASHES: LineDash[] = ["solid", "dashed", "dotted"];
+
+/** lineDash is a slot's stroke: solid through the palette, then dashed, then dotted, then over again. */
+export function lineDash(palette: Palette, slot: number): LineDash {
+  const n = PALETTES[palette].light.length;
+  return DASHES[Math.floor(slot / n) % DASHES.length] as LineDash;
 }

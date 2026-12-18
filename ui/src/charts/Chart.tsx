@@ -25,7 +25,7 @@ import type { Theme } from "@/app/theme";
 import { formatPrice, formatTime, formatValue } from "@/lib/format";
 import { initialRange, labelAt, openRange, paneShown, priceLineId, type View } from "./data";
 import type { CandlesSpec, ChartSpec, MarkersSpec, PaneSpec } from "./spec";
-import { CHART_THEMES, DOWN, lineColor, UP } from "./theme";
+import { CHART_THEMES, DOWN, type LineDash, lineColor, lineDash, UP } from "./theme";
 
 /** ChartHandle lets a sibling (the navigator) move the chart's visible range. */
 export interface ChartHandle {
@@ -81,6 +81,12 @@ function priceFormat(pane: PaneSpec): PriceFormat {
 }
 
 const LINE_WIDTH = 2;
+
+const LINE_STYLES: Record<LineDash, LineStyle> = {
+  solid: LineStyle.Solid,
+  dashed: LineStyle.Dashed,
+  dotted: LineStyle.Dotted,
+};
 
 const muted = (t: Theme) => CHART_THEMES[t].text;
 
@@ -201,6 +207,7 @@ export function Chart({
               ...common,
               color: color(theme),
               lineWidth: LINE_WIDTH,
+              lineStyle: LINE_STYLES[lineDash(s.palette, s.slot)],
               lineType: s.steps ? LineType.WithSteps : LineType.Simple,
               ...(autoscaleInfoProvider && { autoscaleInfoProvider }),
             },

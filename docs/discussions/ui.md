@@ -233,6 +233,26 @@ Taken on 2026-12-14, in stage 3 (closing *Bar time*):
 - **Colours.** Candles and volume in the script's `#26a69a` and `#ef5350`. Lines from a palette
   checked for colour-blind separation in both themes (the script's fails it); price overlays leave
   out the hues near the candles'. A series keeps its colour when others are toggled.
+
+Taken on 2026-12-16 to 2026-12-18, in stage 4 (closing *Derived streams*):
+
+- **A rolling stream has two displays**, a `Closed bars` switch apart. Every update, the default:
+  every row, its price as lines (the close; the open in long dashes, in the close's colour; the
+  window's high and low thin and muted). Closed bars: the rows ending on the stream's timeframe, in
+  UTC, as candles. Overlapping candles are dropped. Rejected as the default: closed bars, which leave
+  out 11 rows of 12 and most signals.
+- **Streams open where the last one was left**, replacing *a new stream opens on its window*: the
+  visible time range is kept when the new stream has 20 to 2,000 bars in it, else the bars-at-open
+  count ending there.
+- **The highlighted line is named at its pane's axis**, with its value, in its colour: the line
+  pointed at in the chart or in the legend. The crosshair's price label is hidden meanwhile.
+  Rejected: every line of a pane named (a feature pane fits 4 labels).
+- **At most 8 partners per pair at open**, the line palette's length, in stream-table order; the
+  others are picked in the features menu, listed by their value at the legend's bar. Past a
+  palette's end, lines change stroke: solid, dashed, dotted. A pair or struct is named once in the
+  legend; a partner links to its stream. Rejected: the 8 strongest, as the UI cannot say what strong
+  means for a pair type it does not know.
+
 ## Solution
 
 Main plan: `docs/plans/ui/main.md`. Executed stages: `docs/plans/ui/stage-0a-describe.md` (the
@@ -247,7 +267,10 @@ make targets). `docs/plans/ui/stage-2-runs.md` (the artifact server, `/api/runs`
 a worker into per-stream columns; the feature-type registry; the Data view's run picker and
 summary). `docs/plans/ui/stage-3-chart.md` (one stream charted with `lightweight-charts`: panes by
 the registry, a hover legend, feature toggles, date range, bars at open, a navigator; the time
-convention).
+convention). `docs/plans/ui/stage-4-row-series.md` (rolling streams as lines of every update or as
+closed bars; the range kept across streams; pairs and structs named once, partners linked, sparse
+ones stepped; the highlighted line named at its axis; at most 8 partners at open, picked in the
+features menu).
 
 ## Open Questions
 
@@ -256,13 +279,11 @@ convention).
    Today's cost (stage 2): `configs/data_logger.json`'s export, 43,400 rows and 26 MB, is fetched and
    parsed in about 150 ms (Node, over the dev server); the columns take about 1.5 MB per 10,000-row
    stream.
-2. **Derived streams.** Default display of a rolling stream: overlapping candles every source bar,
-   a close line, or its rows at window boundaries only.
-3. **Studies' chart format.** What the generic renderer draws from: declared Vega-Lite specs (a
+2. **Studies' chart format.** What the generic renderer draws from: declared Vega-Lite specs (a
    Python study can emit them with Altair) or the UI's own chart descriptors.
-4. **Credentials.** The manifest copies the config verbatim into `data/exports/`. No config holds
+3. **Credentials.** The manifest copies the config verbatim into `data/exports/`. No config holds
    secrets today; one with a provider's API keys would put them in every export.
-5. **Live engine.** Out of scope now; the source abstraction leaves room for a live endpoint.
+4. **Live engine.** Out of scope now; the source abstraction leaves room for a live endpoint.
 
 ## WIP
 
@@ -283,6 +304,9 @@ convention).
 - 2026-12-14: stage 3 planned and executed: bars at their end; panes by the registry; a validated
   palette; the navigator built as a second chart. Iteration 1 is done once the stage's hand
   checklist passes in a browser (not yet run). Next, stage 4 (row series).
+- 2026-12-16 to 2026-12-18: stage 4 planned and executed: rolling streams as lines by default, closed
+  bars a switch away; the range kept across streams; the axis label; many partners, from
+  `configs/all_features_1h.json`'s 49. Next, stage 5 (multi-stream).
 
 ## Resources
 

@@ -1,7 +1,8 @@
 # Stage 4 — row series (UI, iteration 2)
 
 *Approved 2026-12-16. Amended the same day after step 1's review: the open is drawn too (step 1), the
-axis label is a new step 3, and many partners became step 4.*
+axis label is a new step 3, and many partners became step 4. Amended 2026-12-18 in step 4's review:
+a pane's title in the features menu turns all its features off or on.*
 
 ## Context
 
@@ -39,7 +40,9 @@ StreamSeries ─▶ closedBars() when asked           model/rolling.ts
 
 `configs/all_features_1h.json`'s export (50 direct 1h streams, 330,372 rows, 244 MB):
 
-- It parses in 1.4 s in Node, into 61 MB of columns. Loading is not the problem.
+- It parses in 1.4 s in Node, into 61 MB of columns. Loading is not the problem. In the browser
+  (`make ui-dev`, headless Edge), BTCUSDT 1h is drawn 1.9 s after navigating to it, 2.2 s the first
+  time (step 4).
 - BTCUSDT's `corr` pane gets 49 lines from 8 colours, and as many legend entries. Every other stream
   has one partner.
 - The price pane gets 8 overlays from 5 colours, so three pairs of lines look the same.
@@ -140,6 +143,10 @@ touching the others, its documentation then moving to step 3.
   alike. 24 lines are distinct on a feature pane, 15 on the price pane, which separates
   `all_features_1h.json`'s eight overlays. Step 3's label names one line at a time; this tells
   them apart without pointing.
+- **A pane's title in the features menu toggles its features**: a stop sign when none is drawn, a
+  dash when some are, nothing when all are (a faint stop sign under the pointer). A click leaves them
+  all out when any is drawn, else draws them all. `price` covers
+  every overlay and the markers; volume keeps its own item. A pair's partners keep their picks.
 
 ## Step 1 — rolling streams and the kept range
 
@@ -276,14 +283,17 @@ export:
 ### Changes — `ui/src/`
 
 - `charts/theme.ts`: `lineDash(palette, slot)`; `Chart.tsx` and the legend's stroke use it.
-- `charts/spec.ts`: `ChartSpec.first`, the stream's row of the chart's first bar.
+- `charts/spec.ts`: `ChartSpec.first`, the stream's row of the chart's first bar; `LineSpec.partners`,
+  how many partners a partner's pair has, drawn or not, for the legend's count.
 - `views/data/partners.ts` (new):
   - `partnersOff(stream)`: the series keys past the first 8 of each pair feature, `off`'s first value;
   - `partnersAt(stream, feature, row)`: its partners with their held values, highest first, those
     without one last.
 - `views/data/layout.ts`: `off` matches a composed ID or a series key; a slot still counts every
-  series.
-- `views/data/FeatureMenu.tsx`: the submenu (`DropdownMenuSub`, already vendored).
+  series. `FeatureGroup` lists a pair's partners by series key; `partnerName` is shared with the
+  menu.
+- `views/data/FeatureMenu.tsx`: the submenu (`DropdownMenuSub`, already vendored); each pane's title
+  a menu item, its sign from `groupDrawn(group, off)` in `layout.ts`: all, some or none drawn.
 - `views/data/Legend.tsx`: `8 of 49` after a pair's name when some are left out.
 
 ### Tests
@@ -292,7 +302,7 @@ export:
 - `partners`, inline with ten partners: two off; a feature with eight, none; the order by value, gaps
   last.
 - `layout`: a partner left out keeps the others' slots; all of them left out drops the pane, and the
-  menu still lists the feature.
+  menu still lists the feature. `groupDrawn` with all, some and none of a pane's features drawn.
 
 ### Documentation
 
@@ -309,11 +319,13 @@ export:
 `make ui-check`, `make ui-test` and `make ui-build` clean. By hand, on an export of
 `configs/all_features_1h.json`:
 
-- the load time in the browser, recorded here;
+- the load time in the browser, recorded under Measured;
 - BTCUSDT 1h opens with 8 of 49 partners in distinct colours; the submenu lists 49 by value; typing
   `SOL` reaches SOLUSDT; `None` drops the pane and `All` brings back 49 lines;
 - the eight overlays differ in colour or stroke, in both themes;
-- a stream with one partner has no submenu.
+- a stream with one partner has no submenu;
+- `rsi`'s title leaves out `rsi_14` and `rsi_21` and drops the pane, showing a stop sign, and draws
+  both again; with one left out it shows a dash; `price`'s leaves the candles alone.
 
 ## Out of scope
 

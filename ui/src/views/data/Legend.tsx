@@ -4,7 +4,7 @@ import { Link } from "react-router";
 import type { Theme } from "@/app/theme";
 import { lineValue, paneShown } from "@/charts/data";
 import type { ChartSpec, PaneSpec, SeriesSpec } from "@/charts/spec";
-import { lineColor, UP, VOLUME_UP } from "@/charts/theme";
+import { lineColor, lineDash, UP, VOLUME_UP } from "@/charts/theme";
 import { formatClose, formatPrice, formatValue } from "@/lib/format";
 
 // Keeps the text readable over the lines.
@@ -70,7 +70,10 @@ function Items({
       // A group's name stays on the line of its first member.
       <span key={s.key} className="flex items-center gap-x-2">
         {s.group !== undefined && s.group !== pane.series[i - 1]?.group && (
-          <span className={cn(CHIP, "font-mono text-muted-foreground")}>{s.group}</span>
+          <span className={cn(CHIP, "font-mono text-muted-foreground")}>
+            {s.group}
+            <Drawn series={s} pane={pane} />
+          </span>
         )}
         <span className="flex items-center gap-x-1">
           <Item
@@ -99,6 +102,18 @@ function Items({
       </span>
     );
   });
+}
+
+/** Drawn is `8 of 49` after a pair's name, when some of its partners are left out. */
+function Drawn({ series: s, pane }: { series: SeriesSpec; pane: PaneSpec }) {
+  if (s.kind !== "line" || s.partners === undefined) return null;
+  const drawn = pane.series.filter((m) => m.group === s.group).length;
+  if (drawn === s.partners) return null;
+  return (
+    <span className="pl-1.5 font-sans tabular-nums">
+      {drawn} of {s.partners}
+    </span>
+  );
 }
 
 function Item({
@@ -146,6 +161,11 @@ function Item({
     key = s.kind === "line" ? lineColor(theme, s.palette, s.slot) : VOLUME_UP;
     value = s.kind === "line" ? format(lineValue(s, i)) : at(s.values);
   }
+  // A line's stroke as the chart draws it.
+  const swatch =
+    s.kind === "line"
+      ? { borderTop: `2px ${lineDash(s.palette, s.slot)} ${key}` }
+      : { background: key };
   return (
     <button
       type="button"
@@ -165,8 +185,8 @@ function Item({
       )}
     >
       <span
-        className={cn("inline-block shrink-0", s.kind === "line" ? "h-0.5 w-3" : "size-2")}
-        style={{ background: key }}
+        className={cn("inline-block shrink-0", s.kind === "line" ? "w-3.5" : "size-2")}
+        style={swatch}
       />
       <span className="font-mono">{s.label}</span>
       {!hidden && <span className="tabular-nums">{value}</span>}

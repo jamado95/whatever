@@ -25,7 +25,8 @@ import type { RunData, StreamSeries } from "@/model/run";
 import { streamNames } from "@/model/streamName";
 import { FeatureMenu } from "./FeatureMenu";
 import { CollapsedPanes, PaneLegend } from "./Legend";
-import { featureGroups, LayoutError, streamLayout } from "./layout";
+import { featureGroups, LayoutError, partnerName, streamLayout } from "./layout";
+import { partnersAt, partnersOff } from "./partners";
 import { StreamTags } from "./StreamTags";
 
 const BARS = 200;
@@ -125,7 +126,7 @@ function StreamChart({
   view: RefObject<View | null>;
 }) {
   const { theme } = useTheme();
-  const [off, setOff] = useState<ReadonlySet<string>>(new Set());
+  const [off, setOff] = useState<ReadonlySet<string>>(() => partnersOff(stream));
   const [volume, setVolume] = useState(true);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [hover, setHover] = useState<number | null>(null);
@@ -173,6 +174,11 @@ function StreamChart({
     setPointed(line);
   };
 
+  const n = "spec" in built ? built.spec.time.length : 0;
+  const lastInView = range ? Math.min(n - 1, Math.max(0, Math.floor(range.to))) : n - 1;
+  const index = hover ?? lastInView; // the bar the legend reads
+  const row = ("spec" in built ? built.spec.first : 0) + index; // and its row in `shown`
+
   const controls = (
     <Toolbar>
       {toolbar}
@@ -191,7 +197,13 @@ function StreamChart({
         groups={groups}
         off={off}
         volume={volume}
+        partners={(id) =>
+          partnersAt(shown, id, row).map((p) => ({ ...p, label: partnerName(p.stream, names) }))
+        }
         onFeature={(id, on) => setOff((s) => toggle(s, id, !on))}
+        onPartners={(keys, on) =>
+          setOff((s) => keys.reduce((next, key) => toggle(next, key, !on), s))
+        }
         onVolume={setVolume}
       />
       <Field label="From" initial="" read={readDate} onApply={setFrom} {...DATE} />
@@ -220,15 +232,13 @@ function StreamChart({
     );
   }
   const { spec } = built;
-  const n = spec.time.length;
-  const lastInView = range ? Math.min(n - 1, Math.max(0, Math.floor(range.to))) : n - 1;
   const onRange = (r: LogicalRange | null) => {
     setRange(r);
     if (r && moved.current) view.current = viewOf(spec.time, r);
   };
   const legend = {
     spec,
-    index: hover ?? lastInView,
+    index,
     hidden,
     theme,
     onToggle: (key: string) => {

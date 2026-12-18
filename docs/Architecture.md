@@ -138,5 +138,6 @@ come from the manifest, presentation from the registry in `ui/src/features`
 (`docs/plans/ui/stage-2-runs.md`). The Data view charts one stream at a time with
 `lightweight-charts`: the view builds a chart spec from the stream's columns and the registry, and
 the wrapper in `ui/src/charts` draws it. A bar is drawn at its end, its close rounded up to the
-second, the boundary the engine assigns the close to (`docs/plans/ui/stage-3-chart.md`). Commands:
-`docs/Commands.md` § UI.
+second, the boundary the engine assigns the close to (`docs/plans/ui/stage-3-chart.md`). A rolling
+stream is drawn as lines of every update, or as candles of its closed bars, those ending on its
+timeframe (`docs/plans/ui/stage-4-row-series.md`). Commands: `docs/Commands.md` § UI.

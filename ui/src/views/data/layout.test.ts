@@ -8,7 +8,7 @@ import manifestText from "@/parsers/__fixtures__/run.manifest.json?raw";
 import { LineSplitter } from "@/parsers/lines";
 import { parseManifest } from "@/parsers/manifest";
 import { RowsParser } from "@/parsers/rows";
-import { featureGroups, LayoutError, streamLayout } from "./layout";
+import { featureGroups, groupDrawn, LayoutError, streamLayout } from "./layout";
 
 const BTC_5M = "BTCUSDT:5m:btcusdt_5m";
 const ETH_5M = "ETHUSDT:5m:ethusdt_5m";
@@ -147,6 +147,29 @@ describe("streamLayout options", () => {
     expect(none.panes.map((p) => p.id)).not.toContain("rsi");
   });
 
+  describe("partners left out", () => {
+    const btc1h = stream(withManifest, "BTCUSDT:1h:btcusdt_1h");
+    const corr = "corr_100-returns_1";
+    const keys = btc1h.series.filter((s) => s.feature === corr).map((s) => s.key);
+
+    it("keep the others' slots, each knowing its pair's partners", () => {
+      const { panes } = streamLayout(btc1h, withManifest.features, { off: new Set([keys[0]]) });
+      const corrPane = pane(panes, "corr");
+      expect(lines(corrPane)).toEqual([
+        [keys[1], 1],
+        [keys[2], 2],
+      ]);
+      expect(corrPane.series.map((s) => s.kind === "line" && s.partners)).toEqual([3, 3]);
+    });
+
+    it("drop the pane when all are, the menu still listing the feature", () => {
+      const { panes } = streamLayout(btc1h, withManifest.features, { off: new Set(keys) });
+      expect(panes.map((p) => p.id)).not.toContain("corr");
+      const group = featureGroups(btc1h, withManifest.features).find((g) => g.pane === "corr");
+      expect(group?.features).toEqual([{ id: corr, type: "corr", partners: keys }]);
+    });
+  });
+
   it("leaves volume out", () => {
     const { panes } = streamLayout(btc, withManifest.features, { volume: false });
     expect(panes.map((p) => p.id)).not.toContain("volume");
@@ -180,8 +203,12 @@ describe("streamLayout options", () => {
 
   it("slices by bar end, both ends inclusive", () => {
     const end = (i: number) => Math.ceil((btc.time[i] as number) / 1000) * 1000;
-    const { time, panes } = streamLayout(btc, withManifest.features, { from: end(2), to: end(5) });
+    const { time, first, panes } = streamLayout(btc, withManifest.features, {
+      from: end(2),
+      to: end(5),
+    });
     expect([...time]).toEqual([...btc.time.subarray(2, 6)]);
+    expect(first).toBe(2);
     expect(pane(panes, "volume").series[0]).toMatchObject({ data: { length: 4 } });
   });
 
@@ -235,6 +262,14 @@ describe("streamLayout, other sources of semantics", () => {
 });
 
 describe("featureGroups", () => {
+  it("tells whether all of a pane's features are drawn, some, or none", () => {
+    const rsi = featureGroups(btc, withManifest.features).find((g) => g.pane === "rsi");
+    if (!rsi) throw new Error("no rsi");
+    expect(groupDrawn(rsi, new Set())).toBe("all");
+    expect(groupDrawn(rsi, new Set(["rsi_14"]))).toBe("some");
+    expect(groupDrawn(rsi, new Set(["rsi_14", "rsi_21"]))).toBe("none");
+  });
+
   it("lists composed IDs by pane", () => {
     expect(
       featureGroups(btc, withManifest.features).map((g) => [g.pane, g.features.map((f) => f.id)]),

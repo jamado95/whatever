@@ -37,6 +37,7 @@ export interface LineSpec extends Base {
   palette: Palette;
   slot: number; // colour slot in the palette, fixed per series
   stream?: string; // a pair's partner, its stream ID
+  partners?: number; // a partner's: how many its pair has, drawn or not
   steps: boolean; // holds each value until the next, across rows without one
   data: (LineData<UTCTimestamp> | WhitespaceData<UTCTimestamp>)[];
   values: Float64Array;
@@ -69,5 +70,6 @@ export interface PaneSpec {
 /** ChartSpec is one chart: its bars' close times (ms) and its panes, top to bottom. */
 export interface ChartSpec {
   time: Float64Array;
+  first: number; // the stream's row of the first bar
   panes: PaneSpec[];
 }

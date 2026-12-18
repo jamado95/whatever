@@ -105,7 +105,7 @@ Tiered. Stage docs live beside this one, produced iteratively:
 - `stage-1-shell.md` — executed.
 - `stage-2-runs.md` — executed.
 - `stage-3-chart.md` — executed.
-- `stage-4-row-series.md` — *to plan.*
+- `stage-4-row-series.md` — executed.
 - `stage-5-multi-stream.md` — *to plan.*
 - `stage-6-config.md` — *to plan.*
 - `stage-7-studies.md` — *to plan.*
@@ -268,10 +268,13 @@ values, rolling streams, and several streams at once.
 - **Goal:** pairs, structs and rolling streams drawn as such.
 - **Touches:** `ui/src/views/data`, `ui/src/charts`, the registry.
 - **Acceptance:** stage 3 already draws a line per pair partner and per struct field, labelled by
-  series key and hidden one by one from the legend. Stage 4 labels a partner by its symbol and
-  timeframe and opens the partner's stream on demand; a rolling stream, known from the manifest's
-  `kind` and `window`, draws in the mode stage 4 decides by default
-  ([ui.md](../../discussions/ui.md) Open Questions 2), the others a toggle away.
+  series key and hidden one by one from the legend. Stage 4 names a pair or struct once in the
+  legend, then its members, a partner by its stream name with a link opening its stream at the same
+  time range; a sparse partner steps; a rolling stream draws every update as lines of its window's
+  prices by default, its closed bars as candles a switch away; the highlighted line is named at its
+  axis; at most 8 partners per pair are drawn at open, the others picked in the features menu.
+- Decided the rolling display, closing [ui.md](../../discussions/ui.md)'s *Derived streams*, and
+  that streams open where the last one was left.
 
 ### Stage 5 — multi-stream
 
@@ -315,7 +318,7 @@ values, rolling streams, and several streams at once.
   study; tests; the artifact's format documented for the Python side.
 - **Acceptance:** the fixture lists and renders through the generic renderer; a study of an
   unregistered type renders generically; a test renderer registered for a type replaces it.
-- Decides the chart format ([ui.md](../../discussions/ui.md) Open Questions 3).
+- Decides the chart format ([ui.md](../../discussions/ui.md) Open Questions 2).
 
 ## Targeted discussion-doc updates (as stages land)
 
@@ -348,7 +351,7 @@ values, rolling streams, and several streams at once.
 ## Open items to resolve within stages
 
 - Credentials in the embedded config: not resolved by a stage ([ui.md](../../discussions/ui.md)
-  Open Questions 4).
+  Open Questions 3).
 - ~~The linter and formatter: ESLint with Prettier, or Biome (stage 1).~~ Biome (stage 1).
 - ~~Exact versions, pinned in stage 1.~~ Pinned (stage 1, `saveExact`).
 - Columnar formats for large exports (Parquet / Arrow): revisited once an export no longer parses

@@ -152,6 +152,7 @@ describe("labelAt", () => {
   };
   const spec = (draw: CandlesSpec["draw"]): ChartSpec => ({
     time: Float64Array.of(0, 1),
+    first: 0,
     panes: [
       [price(draw), line("ema_20", "ema_20", [nan, 10])],
       [line("corr_1@X", "X 1h", [0.5, nan], true), line("rsi_14", "rsi_14", [30, nan])],
