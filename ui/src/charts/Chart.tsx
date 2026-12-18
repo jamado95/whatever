@@ -84,15 +84,18 @@ const LINE_WIDTH = 2;
 
 const muted = (t: Theme) => CHART_THEMES[t].text;
 
+const priceColor = (t: Theme) => CHART_THEMES[t].price;
+
 /**
  * PRICE_LINES are the lines of a price drawn as lines, the close last, over the others. The open is
- * dotted, to tell it from the high and low it runs between.
+ * in the close's colour, to tell it from the high and low it runs between, and in long dashes, to tell
+ * it from the close (a 1px dotted line reads as solid).
  */
 const PRICE_LINES = [
   { field: "high", width: 1, style: LineStyle.Solid, color: muted },
   { field: "low", width: 1, style: LineStyle.Solid, color: muted },
-  { field: "open", width: 1, style: LineStyle.Dotted, color: muted },
-  { field: "close", width: 2, style: LineStyle.Solid, color: (t: Theme) => CHART_THEMES[t].price },
+  { field: "open", width: 1, style: LineStyle.LargeDashed, color: priceColor },
+  { field: "close", width: 2, style: LineStyle.Solid, color: priceColor },
 ] as const;
 
 /**

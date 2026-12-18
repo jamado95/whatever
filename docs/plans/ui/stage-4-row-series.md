@@ -59,7 +59,7 @@ StreamSeries ─▶ closedBars() when asked           model/rolling.ts
 - **Two displays: every update (default) and closed bars.** A `Closed bars` switch in the toolbar,
   only on rolling streams.
   - **Every update**: every row, the price as a line of its close, with the window's high and low as
-    thin muted lines and its open as a dotted one. Features and volume at every row. The legend still
+    thin muted lines and its open as a dashed one. Features and volume at every row. The legend still
     reads O, H, L and C.
   - **Closed bars**: the rows whose bar end is a multiple of the stream's timeframe, in UTC, as
     candles, with the features and volume of those rows. It reads as the direct stream would.
@@ -157,7 +157,8 @@ touching the others, its documentation then moving to step 3.
   - `markerData` takes an optional high and low per row, placing the arrows at those prices.
 - `charts/theme.ts`: `ChartTheme.price`, the close line.
 - `charts/Chart.tsx`:
-  - draws `line` as four line series, high, low, open (dotted) and close, with the markers on the close;
+  - draws `line` as four line series, high, low, open (long dashes, the close's colour) and close,
+    with the markers on the close;
   - re-colours them with the theme;
   - a `start` prop, the view to open on, read when the chart is first built.
 - `views/data/layout.ts`: `LayoutOptions.price`, `"candles"` by default.
@@ -190,7 +191,7 @@ touching the others, its documentation then moving to step 3.
 `make ui-check`, `make ui-test` and `make ui-build` clean. By hand in `make ui-dev`, on
 `configs/data_logger.json`'s export:
 
-- `BTCUSDT 1h rolling 5m` opens as a line between its window's high and low, the open dotted, arrows
+- `BTCUSDT 1h rolling 5m` opens as a line between its window's high and low, the open dashed, arrows
   beyond them;
 - `Closed bars` shows candles, the last 200 of 833, matching `BTCUSDT 1h` bar for bar; switching back
   stays at the same end;

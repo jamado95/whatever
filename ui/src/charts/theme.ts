@@ -14,7 +14,7 @@ export interface ChartTheme {
   separator: string;
   crosshair: string;
   reference: string; // reference lines
-  price: string; // the close, when the price is drawn as a line
+  price: string; // the close and open, when the price is drawn as lines
 }
 
 export const CHART_THEMES: Record<Theme, ChartTheme> = {
