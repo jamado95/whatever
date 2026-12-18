@@ -129,6 +129,8 @@ function StreamChart({
   const [volume, setVolume] = useState(true);
   const [hidden, setHidden] = useState<ReadonlySet<string>>(new Set());
   const [hover, setHover] = useState<number | null>(null);
+  const [pointed, setPointed] = useState<string | null>(null); // the line under the pointer
+  const [entry, setEntry] = useState<string | null>(null); // the legend entry under it
   const [range, setRange] = useState<LogicalRange | null>(null);
   const [from, setFrom] = useState<number | null>(null);
   const [to, setTo] = useState<number | null>(null);
@@ -166,6 +168,11 @@ function StreamChart({
     return next;
   };
 
+  const onHover = (index: number | null, line: string | null) => {
+    setHover(index);
+    setPointed(line);
+  };
+
   const controls = (
     <Toolbar>
       {toolbar}
@@ -175,7 +182,7 @@ function StreamChart({
           checked={closed}
           onChange={(on) => {
             setClosed(on);
-            setHover(null);
+            onHover(null, null);
             moved.current = false; // a new chart, opening on the view
           }}
         />
@@ -224,7 +231,11 @@ function StreamChart({
     index: hover ?? lastInView,
     hidden,
     theme,
-    onToggle: (key: string) => setHidden((s) => toggle(s, key, !s.has(key))),
+    onToggle: (key: string) => {
+      setHidden((s) => toggle(s, key, !s.has(key)));
+      setEntry(null); // the entry may go with its pane, never seeing the pointer leave
+    },
+    onHighlight: setEntry,
     streamLink: (id: string) =>
       run.streams.some((s) => s.id === id && s.length > 0)
         ? `?${new URLSearchParams({ run: run.entry.name, stream: id })}`
@@ -256,8 +267,10 @@ function StreamChart({
               start={view.current}
               hidden={hidden}
               theme={theme}
+              highlighted={entry ?? pointed}
+              index={legend.index}
               paneLabel={(pane) => <PaneLegend pane={pane} {...legend} />}
-              onHover={setHover}
+              onHover={onHover}
               onRange={onRange}
             />
           </div>

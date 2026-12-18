@@ -2,7 +2,7 @@ import { cn } from "cn";
 import { ArrowRight } from "lucide-react";
 import { Link } from "react-router";
 import type { Theme } from "@/app/theme";
-import { heldValue, paneShown } from "@/charts/data";
+import { lineValue, paneShown } from "@/charts/data";
 import type { ChartSpec, PaneSpec, SeriesSpec } from "@/charts/spec";
 import { lineColor, UP, VOLUME_UP } from "@/charts/theme";
 import { formatClose, formatPrice, formatValue } from "@/lib/format";
@@ -16,6 +16,7 @@ interface LegendProps {
   hidden: ReadonlySet<string>;
   theme: Theme;
   onToggle: (key: string) => void;
+  onHighlight: (key: string | null) => void; // the entry under the pointer or the keyboard focus
   streamLink: (id: string) => string | null; // a partner's chart; null when it has none
 }
 
@@ -59,6 +60,7 @@ function Items({
   hidden,
   theme,
   onToggle,
+  onHighlight,
   streamLink,
 }: LegendProps & { pane: PaneSpec }) {
   return pane.series.map((s, i) => {
@@ -78,6 +80,7 @@ function Items({
             hidden={hidden.has(s.key)}
             theme={theme}
             onToggle={onToggle}
+            onHighlight={onHighlight}
           />
           {link !== null && (
             <Link
@@ -105,6 +108,7 @@ function Item({
   hidden,
   theme,
   onToggle,
+  onHighlight,
 }: {
   series: SeriesSpec;
   pane: PaneSpec;
@@ -112,6 +116,7 @@ function Item({
   hidden: boolean;
   theme: Theme;
   onToggle: (key: string) => void;
+  onHighlight: (key: string | null) => void;
 }) {
   const format = pane.format === "price" ? formatPrice : (v: number) => formatValue(v);
   const at = (a: Float64Array) => format(a[i] ?? Number.NaN);
@@ -139,13 +144,20 @@ function Item({
     value = v === 1 ? "bullish" : v === -1 ? "bearish" : "—";
   } else {
     key = s.kind === "line" ? lineColor(theme, s.palette, s.slot) : VOLUME_UP;
-    value = s.kind === "line" && s.steps ? format(heldValue(s.values, i)) : at(s.values);
+    value = s.kind === "line" ? format(lineValue(s, i)) : at(s.values);
   }
   return (
     <button
       type="button"
       title={`${hidden ? "Show" : "Hide"} ${s.key}`}
       onClick={() => onToggle(s.key)}
+      onPointerEnter={() => onHighlight(s.key)}
+      onPointerLeave={() => onHighlight(null)}
+      onFocus={(e) => {
+        // Not the focus a click leaves behind.
+        if (e.currentTarget.matches(":focus-visible")) onHighlight(s.key);
+      }}
+      onBlur={() => onHighlight(null)}
       className={cn(
         CHIP,
         "pointer-events-auto flex items-center gap-1.5 text-left hover:underline",

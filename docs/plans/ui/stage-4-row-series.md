@@ -238,12 +238,18 @@ After step 2, whose member names (`ETHUSDT 1h`, `simple`) and held values the la
 ### Changes — `ui/src/`
 
 - `charts/data.ts`: `labelAt(spec, line, index)` → `{ text, value }`, or `null` without a value there. A
-  line is its series key, or the key and a field (`open`, …) for a price drawn as lines.
+  line is its series key, or the key and a field (`open`, …) for a price drawn as lines. `lineValue`,
+  its value at a bar, is the legend's too.
 - `charts/Chart.tsx`:
   - `onHover` also gives the line under the pointer, from the library's `hoveredInfo`;
   - `highlighted`, a line, and `index`, the legend's bar, as props: the line is thickened and gets the
     label, a price line with a `title` and no stroke. Both follow the theme and a new spec, and go with
-    the series when it is hidden.
+    the series when it is hidden;
+  - the crosshair's price label is hidden while a line is highlighted: it would cover the value;
+  - reference lines are hovered on their stroke only (`hitTestTolerance` 0, the library's least): it
+    prefers them to a series, and by default they would cover 17 px of an 84 px pane each. A line on
+    top of one is pointed at just beside it, or in the legend;
+  - the axis is at least 96 px wide, so naming a value as long as `-0.0003374` does not widen it.
 - `views/data/Legend.tsx`: an entry highlights its line under the pointer or the keyboard focus.
 - `views/data/StreamView.tsx`: holds the highlighted line.
 

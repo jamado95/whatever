@@ -7,6 +7,7 @@ import {
   hasGaps,
   heldValue,
   initialRange,
+  labelAt,
   lineData,
   markerData,
   openRange,
@@ -15,7 +16,7 @@ import {
   viewOf,
   volumeData,
 } from "./data";
-import type { SeriesSpec } from "./spec";
+import type { CandlesSpec, ChartSpec, LineSpec, SeriesSpec } from "./spec";
 
 const MIN = 60_000;
 const T0 = 1704067200000; // 2024-01-01 00:00 UTC
@@ -116,6 +117,67 @@ describe("gaps in a series", () => {
     ["before the first value", 0, nan],
   ])("heldValue: %s", (_, i, want) => {
     expect(heldValue(Float64Array.from([nan, 5, nan, nan, 7]), i)).toBe(want);
+  });
+});
+
+describe("labelAt", () => {
+  const nan = Number.NaN;
+  const line = (key: string, label: string, values: number[], steps = false): LineSpec => ({
+    kind: "line",
+    key,
+    label,
+    palette: "line",
+    slot: 0,
+    steps,
+    data: [],
+    values: Float64Array.from(values),
+  });
+  const price = (draw: CandlesSpec["draw"]): CandlesSpec => ({
+    kind: "candles",
+    key: "candles",
+    label: "BTCUSDT 1h",
+    draw,
+    data: [],
+    open: Float64Array.of(1, 5),
+    high: Float64Array.of(2, 6),
+    low: Float64Array.of(3, 7),
+    close: Float64Array.of(4, 8),
+  });
+  const volume: SeriesSpec = {
+    kind: "histogram",
+    key: "volume",
+    label: "volume",
+    data: [],
+    values: Float64Array.of(9, 9),
+  };
+  const spec = (draw: CandlesSpec["draw"]): ChartSpec => ({
+    time: Float64Array.of(0, 1),
+    panes: [
+      [price(draw), line("ema_20", "ema_20", [nan, 10])],
+      [line("corr_1@X", "X 1h", [0.5, nan], true), line("rsi_14", "rsi_14", [30, nan])],
+      [volume],
+    ].map((series, i) => ({ id: String(i), stretch: 1, format: "value", lines: [], series })),
+  });
+
+  it.each([
+    ["a line", "ema_20", 1, { text: "ema_20", value: 10 }],
+    ["a line before its first value", "ema_20", 0, null],
+    ["a gap in a line", "rsi_14", 1, null],
+    ["past the last row", "rsi_14", 5, null],
+    ["a stepped partner's held value", "corr_1@X", 1, { text: "X 1h", value: 0.5 }],
+    ["an open", "candles.open", 1, { text: "O", value: 5 }],
+    ["a high", "candles.high", 1, { text: "H", value: 6 }],
+    ["a low", "candles.low", 1, { text: "L", value: 7 }],
+    ["a close", "candles.close", 1, { text: "C", value: 8 }],
+    ["the price as a whole", "candles", 1, null],
+    ["volume", "volume", 1, null],
+    ["an unknown line", "nope", 1, null],
+  ])("%s", (_, id, i, want) => {
+    expect(labelAt(spec("line"), id, i)).toEqual(want);
+  });
+
+  it("names no field of a price drawn as candles", () => {
+    expect(labelAt(spec("candles"), "candles.close", 1)).toBeNull();
   });
 });
 

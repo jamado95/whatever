@@ -12,6 +12,7 @@ import {
   LineSeries,
   LineStyle,
   LineType,
+  type LineWidth,
   type LogicalRange,
   type PriceFormat,
   type SeriesType,
@@ -22,7 +23,7 @@ import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useSt
 import { createPortal } from "react-dom";
 import type { Theme } from "@/app/theme";
 import { formatPrice, formatTime, formatValue } from "@/lib/format";
-import { initialRange, openRange, paneShown, type View } from "./data";
+import { initialRange, labelAt, openRange, paneShown, priceLineId, type View } from "./data";
 import type { CandlesSpec, ChartSpec, MarkersSpec, PaneSpec } from "./spec";
 import { CHART_THEMES, DOWN, lineColor, UP } from "./theme";
 
@@ -37,8 +38,10 @@ export interface ChartProps {
   start?: View | null; // the view to open on, when first built (openRange)
   hidden: ReadonlySet<string>; // series keys
   theme: Theme;
+  highlighted?: string | null; // a line (labelAt), drawn thicker and named at its axis
+  index?: number; // bar the highlighted line's value is read at
   paneLabel?: (pane: PaneSpec) => ReactNode; // drawn over the pane, at its top left
-  onHover?: (index: number | null) => void; // bar index in spec.time
+  onHover?: (index: number | null, line: string | null) => void; // bar index in spec.time, and line
   onRange?: (range: LogicalRange | null) => void;
   ref?: Ref<ChartHandle>;
 }
@@ -49,14 +52,18 @@ interface PaneLabel {
   el: HTMLElement;
 }
 
+interface BuiltSeries {
+  key: string;
+  color: ((theme: Theme) => string) | null; // null: the same in every theme
+  line: { id: string; width: LineWidth } | null; // null: not a line
+  api: ISeriesApi<SeriesType, Time>;
+}
+
 interface Built {
   chart: IChartApi;
   panes: { spec: PaneSpec; api: IPaneApi<Time> }[];
-  series: {
-    key: string;
-    color: ((theme: Theme) => string) | null; // null: the same in every theme
-    api: ISeriesApi<SeriesType, Time>;
-  }[];
+  series: BuiltSeries[];
+  highlight: { series: BuiltSeries; label: IPriceLine } | null;
   priceLines: IPriceLine[];
   markers: { specs: MarkersSpec[]; api: ISeriesMarkersPluginApi<Time> } | null;
 }
@@ -64,11 +71,16 @@ interface Built {
 // Room for a one-line label at the top of a feature or volume pane.
 const LABEL_MARGINS = { top: 0.28, bottom: 0.08 };
 
+// Fits a highlighted value as long as -0.0001234, so naming one does not widen the axis.
+const AXIS_WIDTH = 96;
+
 function priceFormat(pane: PaneSpec): PriceFormat {
   return pane.format === "price"
     ? { type: "custom", formatter: formatPrice, minMove: 0.01 }
     : { type: "custom", formatter: (v: number) => formatValue(v), minMove: 1e-8 };
 }
+
+const LINE_WIDTH = 2;
 
 const muted = (t: Theme) => CHART_THEMES[t].text;
 
@@ -94,6 +106,8 @@ export function Chart({
   start = null,
   hidden,
   theme,
+  highlighted = null,
+  index = 0,
   paneLabel,
   onHover,
   onRange,
@@ -128,12 +142,19 @@ export function Chart({
       },
       grid: { vertLines: { color: colors.grid }, horzLines: { color: colors.grid } },
       crosshair: { vertLine: { color: colors.crosshair }, horzLine: { color: colors.crosshair } },
-      rightPriceScale: { borderColor: colors.separator },
+      rightPriceScale: { borderColor: colors.separator, minimumWidth: AXIS_WIDTH },
       timeScale: { borderColor: colors.separator, timeVisible: true, secondsVisible: false },
       localization: { timeFormatter: (t: Time) => formatTime((t as UTCTimestamp) * 1000) },
     });
 
-    const b: Built = { chart, panes: [], series: [], priceLines: [], markers: null };
+    const b: Built = {
+      chart,
+      panes: [],
+      series: [],
+      highlight: null,
+      priceLines: [],
+      markers: null,
+    };
     spec.panes.forEach((pane, index) => {
       const format = priceFormat(pane);
       const autoscaleInfoProvider = pane.range
@@ -151,7 +172,8 @@ export function Chart({
               index,
             );
             price.setData(priceLine(s, field));
-            b.series.push({ key: s.key, color, api: price });
+            const line = { id: priceLineId(s.key, field), width };
+            b.series.push({ key: s.key, color, line, api: price });
           }
         } else if (s.kind === "candles") {
           price = chart.addSeries(
@@ -175,7 +197,7 @@ export function Chart({
             {
               ...common,
               color: color(theme),
-              lineWidth: 2,
+              lineWidth: LINE_WIDTH,
               lineType: s.steps ? LineType.WithSteps : LineType.Simple,
               ...(autoscaleInfoProvider && { autoscaleInfoProvider }),
             },
@@ -190,14 +212,16 @@ export function Chart({
                 lineWidth: 1,
                 lineStyle: LineStyle.Dashed,
                 axisLabelVisible: false,
+                // The library prefers it to a line under the pointer: keep its reach to its stroke.
+                hitTestTolerance: 0,
               }),
             );
           }
-          b.series.push({ key: s.key, color, api });
+          b.series.push({ key: s.key, color, line: { id: s.key, width: LINE_WIDTH }, api });
         } else if (s.kind === "histogram") {
           const api = chart.addSeries(HistogramSeries, common, index);
           api.setData(s.data);
-          b.series.push({ key: s.key, color: null, api });
+          b.series.push({ key: s.key, color: null, line: null, api });
         } else {
           markerSpecs.push(s);
         }
@@ -232,7 +256,11 @@ export function Chart({
 
     chart.subscribeCrosshairMove((p) => {
       const i = p.logical;
-      latest.current.onHover?.(i !== undefined && i >= 0 && i < n ? Math.round(i) : null);
+      const over = p.hoveredInfo?.objectKind === "series" ? p.hoveredInfo.series : undefined;
+      latest.current.onHover?.(
+        i !== undefined && i >= 0 && i < n ? Math.round(i) : null,
+        b.series.find((s) => s.api === over)?.line?.id ?? null,
+      );
     });
     const onLogical = (r: LogicalRange | null) => latest.current.onRange?.(r);
     chart.timeScale().subscribeVisibleLogicalRangeChange(onLogical);
@@ -291,6 +319,11 @@ export function Chart({
     for (const line of b.priceLines) line.applyOptions({ color: colors.reference });
   }, [theme]);
 
+  useEffect(() => {
+    const b = built.current;
+    if (b) applyHighlight(b, spec, highlighted, index, theme);
+  }, [spec, highlighted, index, theme]);
+
   return (
     <>
       <div ref={el} className="size-full min-h-0" />
@@ -333,4 +366,47 @@ function applyHidden(b: Built, hidden: ReadonlySet<string>): void {
     const shown = paneShown(spec, hidden);
     if (api.visible() !== shown) api.setVisible(shown);
   }
+}
+
+/**
+ * applyHighlight thickens a line and names it at its pane's axis with its value at bar i, undoing the
+ * line highlighted before it. The label is a price line without its stroke, hidden with its series.
+ * The crosshair's price label, which would cover it, is hidden meanwhile.
+ */
+function applyHighlight(
+  b: Built,
+  spec: ChartSpec,
+  id: string | null,
+  i: number,
+  theme: Theme,
+): void {
+  const series = id === null ? undefined : b.series.find((s) => s.line?.id === id);
+  if (b.highlight && b.highlight.series !== series) {
+    const { series: was, label } = b.highlight;
+    was.api.applyOptions({ lineWidth: was.line?.width });
+    was.api.removePriceLine(label);
+    b.highlight = null;
+    if (!series) setCrosshairLabel(b, true);
+  }
+  if (id === null || !series?.line) return;
+  const at = labelAt(spec, id, i);
+  const options = {
+    price: at?.value ?? 0,
+    title: at?.text ?? "",
+    color: series.color?.(theme) ?? "",
+    axisLabelVisible: at !== null,
+    lineVisible: false,
+  };
+  if (b.highlight) {
+    b.highlight.label.applyOptions(options);
+  } else {
+    series.api.applyOptions({ lineWidth: (series.line.width + 2) as LineWidth });
+    b.highlight = { series, label: series.api.createPriceLine(options) };
+    setCrosshairLabel(b, false);
+  }
+}
+
+/** setCrosshairLabel shows or hides the crosshair's price label. */
+function setCrosshairLabel(b: Built, visible: boolean): void {
+  b.chart.applyOptions({ crosshair: { horzLine: { labelVisible: visible } } });
 }

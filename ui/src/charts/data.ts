@@ -8,7 +8,7 @@ import type {
   WhitespaceData,
 } from "lightweight-charts";
 import type { StreamSeries } from "@/model/run";
-import type { PaneSpec } from "./spec";
+import type { ChartSpec, LineSpec, PaneSpec } from "./spec";
 import { barEnd, barTime } from "./time";
 
 /** lowerBound returns the first index in [0, n) for which pred holds, pred being monotone. */
@@ -110,6 +110,39 @@ export function heldValue(values: Float64Array, i: number): number {
     if (!Number.isNaN(v)) return v;
   }
   return Number.NaN;
+}
+
+/** lineValue is what a line shows at row i: the value held when it steps, else the row's own. */
+export function lineValue(s: Pick<LineSpec, "values" | "steps">, i: number): number {
+  return s.steps ? heldValue(s.values, i) : (s.values[i] ?? Number.NaN);
+}
+
+const PRICE_NAMES = { open: "O", high: "H", low: "L", close: "C" } as const;
+
+export type PriceField = keyof typeof PRICE_NAMES;
+
+/** priceLineId identifies one line of a price drawn as lines; any other line's ID is its series key. */
+export function priceLineId(key: string, field: PriceField): string {
+  return `${key}.${field}`;
+}
+
+/** labelAt is a line's name and value at row i; null without a value, or when no such line is drawn. */
+export function labelAt(
+  spec: ChartSpec,
+  line: string,
+  i: number,
+): { text: string; value: number } | null {
+  const named = (text: string, value: number) => (Number.isNaN(value) ? null : { text, value });
+  for (const s of spec.panes.flatMap((p) => p.series)) {
+    if (s.kind === "line" && s.key === line) return named(s.label, lineValue(s, i));
+    if (s.kind !== "candles" || s.draw !== "line") continue;
+    for (const field of Object.keys(PRICE_NAMES) as PriceField[]) {
+      if (priceLineId(s.key, field) === line) {
+        return named(PRICE_NAMES[field], s[field][i] ?? Number.NaN);
+      }
+    }
+  }
+  return null;
 }
 
 /**
