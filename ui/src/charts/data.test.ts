@@ -8,6 +8,7 @@ import {
   heldValue,
   initialRange,
   labelAt,
+  labelMargin,
   lineData,
   markerData,
   openRange,
@@ -290,5 +291,20 @@ describe("paneShown", () => {
 
   it("collapses a pane once all of them are hidden", () => {
     expect(paneShown(pane, new Set(["rsi_14", "rsi_21"]))).toBe(false);
+  });
+});
+
+describe("labelMargin", () => {
+  it("keeps a one-row legend's 28%", () => {
+    expect(labelMargin(16, 84)).toBe(0.28);
+  });
+
+  it("clears a two-row legend", () => {
+    expect(labelMargin(34, 84)).toBeCloseTo(40 / 84);
+  });
+
+  it("stops at 60% of a short pane, and at 28% of one not yet drawn", () => {
+    expect(labelMargin(34, 40)).toBe(0.6);
+    expect(labelMargin(34, 0)).toBe(0.28);
   });
 });

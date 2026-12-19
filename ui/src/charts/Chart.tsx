@@ -23,7 +23,15 @@ import { type ReactNode, type Ref, useEffect, useImperativeHandle, useRef, useSt
 import { createPortal } from "react-dom";
 import type { Theme } from "@/app/theme";
 import { formatPrice, formatTime, formatValue } from "@/lib/format";
-import { initialRange, labelAt, openRange, paneShown, priceLineId, type View } from "./data";
+import {
+  initialRange,
+  labelAt,
+  labelMargin,
+  openRange,
+  paneShown,
+  priceLineId,
+  type View,
+} from "./data";
 import type { CandlesSpec, ChartSpec, MarkersSpec, PaneSpec } from "./spec";
 import { CHART_THEMES, DOWN, type LineDash, lineColor, lineDash, UP } from "./theme";
 
@@ -69,7 +77,7 @@ interface Built {
 }
 
 // Room for a one-line label at the top of a feature or volume pane.
-const LABEL_MARGINS = { top: 0.28, bottom: 0.08 };
+const LABEL_MARGINS = { top: labelMargin(0, 0), bottom: 0.08 };
 
 // Fits a highlighted value as long as -0.0001234, so naming one does not widen the axis.
 const AXIS_WIDTH = 96;
@@ -280,16 +288,23 @@ export function Chart({
     // a frame of its own. Until then the chart's range is the library's default, not one to keep.
     let frame = 0;
     let drawn = false;
+    let fit: ResizeObserver | null = null;
     const mountLabels = () => {
       const next = labelElements(b);
       drawn = next !== null;
-      if (next) setLabels(next);
-      else frame = requestAnimationFrame(mountLabels);
+      if (next) {
+        setLabels(next);
+        // A pane's lines stay below its legend, however many rows it takes.
+        fit = new ResizeObserver(() => fitMargins(b, next));
+        fit.observe(container);
+        for (const { el } of next) fit.observe(el);
+      } else frame = requestAnimationFrame(mountLabels);
     };
     mountLabels();
 
     return () => {
       cancelAnimationFrame(frame);
+      fit?.disconnect();
       const r = drawn ? chart.timeScale().getVisibleRange() : null;
       if (r) kept.current = { from: r.from as number, to: r.to as number };
       built.current = null;
@@ -358,6 +373,18 @@ function labelElements(b: Built): PaneLabel[] | null {
     el.className = "pointer-events-none absolute inset-x-2 top-1 z-3";
     cell.append(el);
     return { pane: (b.panes[i] as Built["panes"][number]).spec, el };
+  });
+}
+
+/** fitMargins gives each pane below the first the top margin its legend needs. */
+function fitMargins(b: Built, labels: PaneLabel[]): void {
+  labels.forEach(({ el }, i) => {
+    const api = b.panes[i]?.api;
+    if (i === 0 || !api) return;
+    const scale = api.priceScale("right");
+    const top = labelMargin(el.offsetHeight, api.getHeight());
+    if (Math.abs(scale.options().scaleMargins.top - top) < 0.005) return;
+    scale.applyOptions({ scaleMargins: { ...LABEL_MARGINS, top } });
   });
 }
 

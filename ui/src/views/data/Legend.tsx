@@ -1,5 +1,6 @@
 import { cn } from "cn";
 import { ArrowRight } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import type { Theme } from "@/app/theme";
 import { lineValue, paneShown } from "@/charts/data";
@@ -23,13 +24,35 @@ interface LegendProps {
 /**
  * PaneLegend names a pane's series, each with its colour and its value at bar `index`; it is drawn
  * over the pane. A struct or a pair is named once, before its fields or partners. Clicking a series
- * hides or shows it, the arrow after a partner opens it; the candles cannot be hidden.
+ * hides or shows it, the arrow after a partner opens it; the candles cannot be hidden. It is two rows
+ * at most, scrolling past them.
  */
 export function PaneLegend({ pane, ...props }: LegendProps & { pane: PaneSpec }) {
   const time = props.spec.time[props.index];
   const candles = pane.series.some((s) => s.kind === "candles");
+  const ref = useRef<HTMLDivElement>(null);
+  const [scrolls, setScrolls] = useState(false);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (el) setScrolls(el.scrollHeight > el.clientHeight);
+  });
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || !scrolls) return;
+    // The chart, around the legend, would take the wheel for a zoom.
+    const keep = (e: WheelEvent) => e.stopPropagation();
+    el.addEventListener("wheel", keep, { passive: true });
+    return () => el.removeEventListener("wheel", keep);
+  }, [scrolls]);
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs leading-4 text-foreground">
+    // Two rows at most, the rest scrolled to; only a legend that scrolls takes the pointer.
+    <div
+      ref={ref}
+      className={cn(
+        "flex max-h-[34px] flex-wrap items-center gap-x-3 gap-y-0.5 overflow-y-auto overscroll-contain text-xs leading-4 text-foreground [scrollbar-color:var(--muted-foreground)_transparent] [scrollbar-width:thin]",
+        scrolls && "pointer-events-auto",
+      )}
+    >
       {candles && time !== undefined && (
         <span className={cn(CHIP, "text-muted-foreground tabular-nums")}>
           {formatClose(time)} UTC

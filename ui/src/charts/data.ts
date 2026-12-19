@@ -218,3 +218,9 @@ export function openRange(time: Float64Array, view: View | null, bars: number): 
 export function paneShown(pane: Pick<PaneSpec, "series">, hidden: ReadonlySet<string>): boolean {
   return pane.series.some((s) => !hidden.has(s.key));
 }
+
+/** labelMargin is a pane's top margin, a fraction of its height, clearing its legend's px height. */
+export function labelMargin(legend: number, pane: number): number {
+  if (pane <= 0) return 0.28;
+  return Math.min(0.6, Math.max(0.28, (legend + 6) / pane));
+}

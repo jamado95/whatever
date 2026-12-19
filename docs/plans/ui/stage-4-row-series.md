@@ -2,7 +2,8 @@
 
 *Approved 2026-12-16. Amended the same day after step 1's review: the open is drawn too (step 1), the
 axis label is a new step 3, and many partners became step 4. Amended 2026-12-18 in step 4's review:
-a pane's title in the features menu turns all its features off or on.*
+a pane's title in the features menu turns all its features off or on. Amended 2026-12-18 after
+stage 4's commit: a scrollable legend, step 5.*
 
 ## Context
 
@@ -326,6 +327,30 @@ export:
 - a stream with one partner has no submenu;
 - `rsi`'s title leaves out `rsi_14` and `rsi_21` and drops the pane, showing a stop sign, and draws
   both again; with one left out it shows a dash; `price`'s leaves the candles alone.
+
+## Step 5 — a scrollable legend
+
+Found checking step 4: BTCUSDT's 49 partners make a nine-row legend over the volume pane, and at 8 a
+second row covers the corr lines near +1, the pane's room being one row (`LABEL_MARGINS`, 28%).
+
+### Changes — `ui/src/`
+
+- `views/data/Legend.tsx`: a pane's legend is at most two rows; the rest scroll. Only a legend that
+  overflows takes the pointer (the wheel scrolls it), the others still let it through to the chart.
+- `charts/data.ts`: `labelMargin(legend, pane)`, a pane's top margin in px of its legend's height:
+  the legend and a gap, at least 28%, at most 60%.
+- `charts/Chart.tsx`: each pane below the first keeps that margin as its legend or its height changes
+  (`ResizeObserver`); a pane with a one-row legend keeps its 28%.
+
+### Tests
+
+- `data`, `labelMargin`: one row, two rows, a short pane (capped), a pane not yet drawn.
+
+### Acceptance
+
+`make ui-check`, `make ui-test` and `make ui-build` clean. By hand, on `configs/all_features_1h.json`'s
+export: BTCUSDT 1h's corr legend is two rows over its lines at 8 partners, and at 49 scrolls without
+covering volume; the chart pans and zooms under one-row legends as before; both themes.
 
 ## Out of scope
 
