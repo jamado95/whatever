@@ -336,24 +336,24 @@ func TestPairsUnmarshal(t *testing.T) {
 
 // readme labels the streams of configs/README.md § Universes by the guide's letters.
 var readme = map[string]string{
-	"A": "BTCUSDT:5m:btc_5m",
-	"B": "BTCUSDT:1h:derived_BTCUSDT:5m:btc_5m",
-	"C": "BTCUSDT:1h:btc_1h",
-	"D": "ETHUSDT:5m:eth_5m",
-	"E": "ETHUSDT:1h:derived_ETHUSDT:5m:eth_5m",
-	"F": "SOLUSDT:1h:sol_1h",
-	"G": "ETHBTC:1h:ethbtc_1h",
+	"A": "BTCUSDT:5m:intraday",
+	"B": "BTCUSDT:1h:derived_BTCUSDT:5m:intraday",
+	"C": "BTCUSDT:1h:hourly",
+	"D": "ETHUSDT:5m:intraday",
+	"E": "ETHUSDT:1h:derived_ETHUSDT:5m:intraday",
+	"F": "SOLUSDT:1h:hourly",
+	"G": "ETHBTC:1h:hourly",
 }
 
-// readmeStreams is the table of the guide's five example subscriptions.
+// readmeStreams is the table of the guide's two example data entries, five direct streams.
 func readmeStreams() *proto.Streams {
 	derive1h := proto.NewTimeframeDerivationSet(proto.Timeframe1h)
 	return proto.NewStreams([]proto.Subscription{
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m", Derive: derive1h},
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"},
-		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "eth_5m", Derive: derive1h},
-		{Symbol: "SOLUSDT", Timeframe: proto.Timeframe1h, Provider: "sol_1h"},
-		{Symbol: "ETHBTC", Timeframe: proto.Timeframe1h, Provider: "ethbtc_1h"},
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "intraday", Derive: derive1h},
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "hourly"},
+		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "intraday", Derive: derive1h},
+		{Symbol: "SOLUSDT", Timeframe: proto.Timeframe1h, Provider: "hourly"},
+		{Symbol: "ETHBTC", Timeframe: proto.Timeframe1h, Provider: "hourly"},
 	})
 }
 
@@ -375,18 +375,18 @@ func TestResolveExamples(t *testing.T) {
 		{[]string{`{"timeframe": ["1h"]}`}, "B C E F G", ""},
 		{[]string{`{"timeframe": ["1h"], "kind": ["direct"]}`}, "C F G", ""},
 		{[]string{`{"symbol": ["BTCUSDT", "ETHUSDT"], "timeframe": ["1h"]}`}, "B C E", ""},
-		{[]string{`{"data": ["*_5m"]}`}, "A B D E", ""},
-		{[]string{`{"references": ["BTCUSDT:1h:btc_1h"], "timeframe": ["1h"]}`}, "B C E F G", "CB CE CF CG"},
-		{[]string{`{"references": ["BTCUSDT:5m:btc_5m"], "symbol": ["*USDT"], "timeframe": ["1h"]}`}, "A B C E F", "AB AC AE AF"},
-		{[]string{`{"references": ["BTCUSDT:1h:btc_1h", "SOLUSDT:1h:sol_1h"], "symbol": ["ETH*"], "timeframe": ["1h"]}`}, "C E F G", "CE CG FE FG"},
-		{[]string{`{"references": ["BTCUSDT:1h:derived_BTCUSDT:5m:btc_5m"], "timeframe": ["1h"], "kind": ["direct"]}`}, "B C F G", "BC BF BG"},
-		{[]string{`{"pairs": [["BTCUSDT:1h:btc_1h", "ETHUSDT:1h:derived_ETHUSDT:5m:eth_5m"], ["SOLUSDT:1h:sol_1h", "ETHBTC:1h:ethbtc_1h"]]}`}, "C E F G", "CE FG"},
+		{[]string{`{"data": ["intraday"]}`}, "A B D E", ""},
+		{[]string{`{"references": ["BTCUSDT:1h:hourly"], "timeframe": ["1h"]}`}, "B C E F G", "CB CE CF CG"},
+		{[]string{`{"references": ["BTCUSDT:5m:intraday"], "symbol": ["*USDT"], "timeframe": ["1h"]}`}, "A B C E F", "AB AC AE AF"},
+		{[]string{`{"references": ["BTCUSDT:1h:hourly", "SOLUSDT:1h:hourly"], "symbol": ["ETH*"], "timeframe": ["1h"]}`}, "C E F G", "CE CG FE FG"},
+		{[]string{`{"references": ["BTCUSDT:1h:derived_BTCUSDT:5m:intraday"], "timeframe": ["1h"], "kind": ["direct"]}`}, "B C F G", "BC BF BG"},
+		{[]string{`{"pairs": [["BTCUSDT:1h:hourly", "ETHUSDT:1h:derived_ETHUSDT:5m:intraday"], ["SOLUSDT:1h:hourly", "ETHBTC:1h:hourly"]]}`}, "C E F G", "CE FG"},
 		{[]string{`{"pairs": "*", "symbol": ["*USDT"], "timeframe": ["1h"]}`}, "B C E F", "BC BE BF CE CF EF"},
 		{[]string{`{"pairs": "*", "symbol": ["*USDT"], "timeframe": ["1h"], "kind": ["direct"]}`}, "C F", "CF"},
 		{[]string{`{"pairs": "*", "symbol": ["BTCUSDT"]}`}, "A B C", "AB AC BC"},
 		{[]string{
 			`{ "pairs": "*", "symbol": ["*USDT"], "timeframe": ["1h"], "kind": ["direct"] }`,
-			`{ "pairs": [["SOLUSDT:1h:sol_1h", "BTCUSDT:1h:btc_1h"]] }`,
+			`{ "pairs": [["SOLUSDT:1h:hourly", "BTCUSDT:1h:hourly"]] }`,
 			`{ "symbol": ["ETHBTC"] }`,
 		}, "C F G", "CF"},
 		{[]string{`{ "symbol": ["*USDT"] }`}, "A B C D E F", ""}, // the usdt universe rsi_14 binds to
@@ -405,8 +405,8 @@ func TestResolveExamples(t *testing.T) {
 	runResolve(t, st, cases)
 
 	errExamples := []struct{ rule, want string }{
-		{`{"references": ["BTCUSDT:1h:btc_5m"]}`, `no stream has ID "BTCUSDT:1h:btc_5m"`},
-		{`{"pairs": [["BTCUSDT:1h:btc_1h", "SOLUSDT:1h:sol_1h"]], "kind": ["direct"]}`, "explicit pairs take no filter"},
+		{`{"references": ["BTCUSDT:1h:intraday"]}`, `no stream has ID "BTCUSDT:1h:intraday"`},
+		{`{"pairs": [["BTCUSDT:1h:hourly", "SOLUSDT:1h:hourly"]], "kind": ["direct"]}`, "explicit pairs take no filter"},
 	}
 	for _, ex := range errExamples {
 		t.Run(ex.rule, func(t *testing.T) {

@@ -35,10 +35,10 @@ register. The core imports `config` only for the factory helpers — `Decode`, `
 
 ### Config-decoded types
 
-Subscriptions and universes are decoded from the file and consumed by the core. Subscriptions are
-decoded into `config.SubscriptionConfig` and built by the composition root with
-`proto.NewSubscription`, duplicates checked as they are built; `Subscription.Validate` checks a
-subscription's fields, timeframe and derived windows. Universes are components:
+Subscriptions and universes are decoded from the file and consumed by the core. Data entries are
+decoded into `config.DataConfig` ([[sources]]), and the composition root builds each entry's
+subscriptions with `proto.NewSubscription`; `Subscription.Validate` checks a subscription's fields,
+timeframe and derived windows. Universes are components:
 `config.UniverseConfig` holds a name, a type and the type's options, and the composition root builds
 each from `reg.Universes` over the stream table and injects them; `Expand` consumes `proto.Universe`,
 each holding the stream table it indexes, after running `Universe.Validate` on each. The `rules`

@@ -15,6 +15,8 @@ Opened 2026-12-21 from a review of `configs/all_features_1h.json` at commit `4e2
 
 ### Config
 
+Stage 1 replaced `providers` and `subscriptions` with `data`; the table records the starting point.
+
 | Block | Holds | In `all_features_1h.json` |
 |---|---|---|
 | `providers` | One provider instance per entry, by `name` (default `type`), with its options | 50 `binance_csv` entries, each differing only in a `file` built from symbol and timeframe |
@@ -49,7 +51,8 @@ carries it.
 Agreed 2026-12-21 to 2026-12-22.
 
 - **A `data` block replaces `providers` and `subscriptions`.** A data entry is a `name`, a provider
-  block, `symbol` and `timeframe` filters, and `derive`. A config may hold several entries.
+  block, `symbol` and `timeframe` filters, and `derive`, a map keyed by the entry's direct timeframes
+  whose windows every symbol derives. A config may hold several entries.
 - **A data entry's `name` is required and unique, and names its streams**: a direct stream's ID is
   `symbol:timeframe:name` (`BTCUSDT:1h:binance`). The rules' `provider` filter becomes `data`,
   matching names with globs.
@@ -93,7 +96,13 @@ Agreed 2026-12-21 to 2026-12-22.
 
 ## Solution
 
-No plan yet. Proposed shapes.
+Plan: [`docs/plans/sources/main.md`](../plans/sources/main.md). Executed:
+
+- [`stage-1-data.md`](../plans/sources/stage-1-data.md) — the `data` block in place of `providers`
+  and `subscriptions`, one provider instance per stream, `binance_csv`'s file template, the rules'
+  `data` filter. Executed 2026-12-22.
+
+Shapes for the stages to come:
 
 ```json
 "data": [{
@@ -135,8 +144,6 @@ direct stream ──factory, inert──▶ provider instance ──Open, by its
 
 ## Open Questions
 
-- **`derive`'s shape.** A map keyed by direct timeframe (`{"5m": ["1h"], "1h": ["1d"]}`), or a plain
-  list applied to every timeframe of its entry, different derivations going in different entries.
 - **Derived stream IDs.** Keep `BTCUSDT:1h:derived_BTCUSDT:5m:binance`, or shorten them now that no
   synthetic subscription constrains them; data entry names stay barred from the `derived_` prefix
   while derived IDs use it.
@@ -164,16 +171,14 @@ direct stream ──factory, inert──▶ provider instance ──Open, by its
 
 - Design agreed 2026-12-21 to 2026-12-22. Main plan locked 2026-12-22, tiered:
   [`docs/plans/sources/main.md`](../plans/sources/main.md). Stage 1,
-  [`stage-1-data.md`](../plans/sources/stage-1-data.md), approved 2026-12-22, in progress: step 1
-  (`binance_csv`'s template) and step 2 (the rules' `data` filter) done; step 3 (the `data` block)
-  awaiting review.
-- The plan updates what describes the replaced shapes: [[config]] (the blocks, universes as
-  components, § Dry run), [[features]] (§ Universes, § Feature layer), [[protocol]]
-  (`Subscription`, `Universe`), [[data-layer]] § Contract (`DataProvider`), [[data-layer-v2]]
-  (§ Subscriptions and the grid, the lifecycle), [[multi-subscription]] §3 (the blocks, the
+  [`stage-1-data.md`](../plans/sources/stage-1-data.md), implemented 2026-12-22. Next: the stage-2
+  doc (stream identity and the provider lifecycle).
+- Later stages still update: [[config]] (§ Dry run, universes as components), [[features]]
+  (§ Universes, § Feature layer), [[protocol]] (`Subscription`, `Universe`), [[data-layer]]
+  § Contract (`DataProvider`), [[data-layer-v2]] (the lifecycle), [[multi-subscription]] §3 (the
   validation split), [[ui]] (the Config view's universes), `docs/Architecture.md` (§ Design Rules:
   the dry run; `internal/domains/universe` and the registry's `Universes`), `configs/README.md` (the
-  mistakes validation misses today), `docs/Commands.md` (validation), and the UI's manifest parser
+  mistake validation misses today), `docs/Commands.md` (validation), and the UI's manifest parser
   (`ui/src/parsers/manifest.ts`, `ui/src/model/manifest.ts`), which reads `engine.universes`.
 
 ## Resources

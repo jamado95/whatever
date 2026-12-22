@@ -187,13 +187,14 @@ construction, one provider stream.
 
 - **The grid is the finest direct timeframe**, computed when the stream table is built. Every
   direct timeframe is a multiple of it by the closed timeframe enum.
-- **Derivations are declared on the direct subscription** — `"derive": ["1h", "1d"]`, held in
+- **Derivations are declared per data entry, keyed by direct timeframe** —
+  `"derive": {"5m": ["1h", "1d"]}` ([[sources]]), held in each direct subscription's
   `proto.Subscription.Derive` as a `TimeframeDerivationSet` (a `uint8` bitmap, so `Subscription`
   stays small and comparable). Rolling windows only; a coarse direct stream is a source like any
   other.
-- **Config parsing validates subscriptions:** stream IDs are unique — a symbol may have several
-  direct timeframes on one provider; each derived window is coarser than its source and a multiple of
-  it; provider names may not start with `derived_`.
+- **Config parsing validates data entries:** names are unique, so stream IDs are — a symbol may have
+  several direct timeframes in one entry; each derived window is coarser than its timeframe and a
+  multiple of it; entry names may not start with `derived_`.
 - **The stream table is its own protocol domain** (`proto.NewStreams`, `internal/protocol`), built
   once by the composition root from the validated subscriptions and injected into `data.New`: one
   stream per direct subscription and per derived window, direct streams first, then derived, each

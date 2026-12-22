@@ -77,7 +77,8 @@ Design Rules
   in protocol values rather than embed protocol types
 - A value type is built by its constructor, `NewX`, returning the value with its `Validate` errors.
   Config parses the file; the composition root builds every block from it: value types
-  (subscriptions) by their constructors, components by registry factories, validating the protocol
+  (each data entry's subscriptions) by their constructors, components by registry factories (one
+  provider instance per subscription, from its entry's provider block), validating the protocol
   value a factory returns (`feature.Feature`, `Universe`). It injects resolved instances as `_`
   options (`config.DepPrefix`): the stream table into universe factories as `_streams`, and a feature
   entry's resolved universe into its factory as `_universe`

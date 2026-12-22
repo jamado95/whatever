@@ -284,12 +284,12 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
 
   Named streams are taken as named; filters, `kind` included, choose their partners. An
   explicit-pairs rule takes no filter.
-- **Filters:** symbol and provider (instance names), both with globs (`*USDT`, `btc_*`); timeframe;
+- **Filters:** symbol and data (data entry names), both with globs (`*USDT`, `binance*`); timeframe;
   kind (direct / derived). A list is OR, fields are AND, an absent field does not constrain.
 - **A named stream is its stream ID** — a direct stream's subscription ID (`BTCUSDT:1h:binance`), a
   derived stream's `symbol:timeframe:derived_<source ID>` (`BTCUSDT:1h:derived_BTCUSDT:5m:binance`)
   — so a name matches at most one stream, and one that matches none is an error. Filters match a
-  derived stream by its own timeframe and its source's provider. Stream IDs are unique by
+  derived stream by its own timeframe and its source's data entry. Stream IDs are unique by
   construction, so no rule on derivations is needed.
 - **No rules over both ends of a pair.** Same-timeframe pairs come from one `*` rule per timeframe.
 
@@ -470,7 +470,7 @@ Settled syntax (`stage-2-universes.md`): built by the composition root from the 
   { "name": "usdt", "type": "rules", "rules": [ { "symbol": ["*USDT"] } ] },
   { "name": "btc_lead", "type": "rules",
     "rules": [
-      { "references": ["BTCUSDT:1h:binance"], "timeframe": ["1h"], "provider": ["binance"] },
+      { "references": ["BTCUSDT:1h:binance"], "timeframe": ["1h"], "data": ["binance"] },
       { "pairs": [["ETHUSDT:1h:binance", "SOLUSDT:1h:binance"]] }
     ] },
   { "name": "majors_1h", "type": "rules",

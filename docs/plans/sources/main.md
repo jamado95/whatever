@@ -74,7 +74,7 @@ From [sources.md](../../discussions/sources.md) § Decisions:
 
 Tiered; this doc locked 2026-12-22. Stage docs live beside this one, produced iteratively:
 
-- [`stage-1-data.md`](stage-1-data.md) — *approved 2026-12-22; in progress.*
+- [`stage-1-data.md`](stage-1-data.md) — *implemented 2026-12-22.*
 - `stage-2-identity.md` — *to plan.*
 - `stage-3-assets.md` — *to plan.*
 - `stage-4-rules.md` — *to plan.*
@@ -99,7 +99,7 @@ engine: data.New(streams, providers by stream index) ─▶ lane: Open(asset) �
 **Goal.** Configs declare data entries; stream identity and the provider lifecycle take their final
 shape.
 
-### Stage 1 — the `data` block
+### Stage 1 — the `data` block ✅ implemented
 
 - **Goal:** `data` replaces `providers` and `subscriptions`; protocol unchanged.
 - **Touches:**
@@ -246,7 +246,8 @@ shape.
 
 ## Open items to resolve within stages
 
-- `derive`'s shape: a map keyed by direct timeframe, or a list per entry (stage 1).
+- ~~`derive`'s shape: a map keyed by direct timeframe, or a list per entry (stage 1).~~ A map keyed
+  by direct timeframe (stage 1).
 - Derived stream IDs: kept, or shortened (stage 2).
 - The manifest stream's `provider` field, holding its data entry's name: renamed `data`, or kept
   (stage 2).
