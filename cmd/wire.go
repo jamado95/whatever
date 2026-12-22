@@ -6,7 +6,6 @@ import (
 
 	"whatever/internal/config"
 	"whatever/internal/logger"
-	proto "whatever/internal/protocol"
 	reg "whatever/internal/registry"
 )
 
@@ -20,48 +19,28 @@ func wire(cfg *config.Config, c *components, log *logger.Logger) (reg.Runnable, 
 		errs = append(errs, fmt.Errorf("engine %q not registered", cfg.Engine.Type))
 	}
 
-	// 1. Validate subscription references. These checks run for every subscription
-	// regardless of count, and not at all when one failed to build: that error is
-	// already reported. c.subscriptions is then as configured, so its indices are
-	// the config's.
-	for i, sub := range c.subscriptions {
-		if _, exists := c.providers[sub.Provider]; !exists {
-			errs = append(errs, fmt.Errorf(
-				"subscriptions[%d] (%s) references provider %q, which was not instantiated (disabled or missing)",
-				i, sub.ID(), sub.Provider))
-		}
-	}
-
-	// 2. Resolve engine dependencies. The engine block's own keys stay untouched
+	// 1. Resolve engine dependencies. The engine block's own keys stay untouched
 	// under "options"; only resolved instances are injected here.
 	engineOpts := cfg.Engine.Opts()
 	engineOpts["_config"] = json.RawMessage(cfg.Raw) // for the engine's manifest
 	engineOpts["_features"] = c.features
 	engineOpts["_universes"] = c.universes
 
-	depsOK := true
-
-	// one provider instance per subscription
-	subProviders := make(map[proto.Subscription]proto.DataProvider, len(c.subscriptions))
+	// none, one failed to build, or one without its provider: each already reported
+	depsOK := len(c.subscriptions) > 0
 	for _, sub := range c.subscriptions {
-		if prov, exists := c.providers[sub.Provider]; exists {
-			subProviders[sub] = prov
-		} else {
-			depsOK = false // reference error already recorded above
+		if _, exists := c.providers[sub]; !exists {
+			depsOK = false
 		}
 	}
-
-	if len(c.subscriptions) == 0 {
-		depsOK = false // none, or one failed to build: already reported
-	}
 	engineOpts["_streams"] = c.streams
-	engineOpts["_providers"] = subProviders
+	engineOpts["_providers"] = c.providers
 
 	if c.exporter != nil {
 		engineOpts["_exporter"] = c.exporter
 	}
 
-	// 3. Create engine. With a dependency unresolved this is a guaranteed
+	// 2. Create engine. With a dependency unresolved this is a guaranteed
 	// failure, so it is skipped rather than attempted — the resulting "missing
 	// _provider" would restate an error already reported. The skip is reported
 	// as a consequence, not counted as a config error of its own.

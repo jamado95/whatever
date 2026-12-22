@@ -6,29 +6,102 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	proto "whatever/internal/protocol"
 )
 
 type Config struct {
-	Providers     []ComponentConfig    `json:"providers"`
-	Features      []FeatureConfig      `json:"features"`
-	Universes     []UniverseConfig     `json:"universes"`
-	Subscriptions []SubscriptionConfig `json:"subscriptions"`
-	Engine        EngineConfig         `json:"engine"`
+	Data      []DataConfig     `json:"data"`
+	Features  []FeatureConfig  `json:"features"`
+	Universes []UniverseConfig `json:"universes"`
+	Engine    EngineConfig     `json:"engine"`
 
 	Raw []byte `json:"-"` // the file's bytes, as Load read them
 }
 
-// SubscriptionConfig is a subscriptions entry, built by the composition root with
-// proto.NewSubscription.
-type SubscriptionConfig struct {
-	Symbol    string                       `json:"symbol"`
-	Timeframe proto.Timeframe              `json:"timeframe"`
-	Provider  string                       `json:"provider"`
-	Derive    proto.TimeframeDerivationSet `json:"derive"`
+/*
+DataConfig is a data entry: a provider block and one direct stream per symbol × timeframe, each ID
+symbol:timeframe:name. The composition root builds each stream's subscription with
+proto.NewSubscription, and one provider instance per stream from the block.
+*/
+type DataConfig struct {
+	Name      string                                           `json:"name"`
+	Provider  ComponentConfig                                  `json:"provider"`
+	Symbol    []string                                         `json:"symbol"`
+	Timeframe []proto.Timeframe                                `json:"timeframe"`
+	Derive    map[proto.Timeframe]proto.TimeframeDerivationSet `json:"derive"` // windows per direct timeframe
+}
+
+/*
+check returns d's shape errors, each prefixed at: its name, its provider's type, its lists, and each
+derive key and window. A key outside the entry's timeframes covers an unknown one, since map keys
+decode without Timeframe's checks.
+*/
+func (d DataConfig) check(at string) []error {
+	var errs []error
+	fail := func(format string, args ...any) {
+		errs = append(errs, fmt.Errorf(format, args...))
+	}
+
+	if d.Name == "" {
+		fail("%s: missing required 'name' field", at)
+	} else if strings.HasPrefix(d.Name, proto.DerivedProviderPrefix) {
+		// reserved for derived streams, so their IDs never collide with direct ones
+		fail("%s: name must not start with %q", at, proto.DerivedProviderPrefix)
+	}
+	if d.Provider.Type == "" {
+		fail("%s.provider: missing required 'type' field", at)
+	}
+
+	errs = append(errs, checkList(at+".symbol", d.Symbol)...)
+	for i, sym := range d.Symbol {
+		if strings.ContainsAny(sym, `*?[\`) {
+			fail("%s.symbol[%d]: %q: globs are not supported yet", at, i, sym)
+		}
+	}
+	errs = append(errs, checkList(at+".timeframe", d.Timeframe)...)
+
+	for _, tf := range slices.Sorted(maps.Keys(d.Derive)) {
+		if !slices.Contains(d.Timeframe, tf) {
+			fail("%s.derive: %q is not one of the entry's timeframes", at, tf)
+		}
+	}
+	for _, tf := range d.Timeframe {
+		for _, w := range d.Derive[tf].List() {
+			if w.TimeframeMs() <= tf.TimeframeMs() {
+				fail("%s.derive.%s: %q must be coarser than %q", at, tf, w, tf)
+			} else if w.TimeframeMs()%tf.TimeframeMs() != 0 {
+				fail("%s.derive.%s: %q must be a multiple of %q", at, tf, w, tf)
+			}
+		}
+	}
+
+	return errs
+}
+
+// checkList returns an error for a list absent or empty, or one per empty or repeated value, each
+// prefixed at.
+func checkList[T ~string](at string, l []T) []error {
+	if len(l) == 0 {
+		return []error{fmt.Errorf("%s: at least one value is required", at)}
+	}
+
+	var errs []error
+	seen := make(map[T]bool, len(l))
+	for i, v := range l {
+		switch {
+		case v == "":
+			errs = append(errs, fmt.Errorf("%s[%d]: empty value", at, i))
+		case seen[v]:
+			errs = append(errs, fmt.Errorf("%s[%d]: repeated value %q", at, i, v))
+		}
+		seen[v] = true
+	}
+	return errs
 }
 
 type FeatureConfig struct {
@@ -73,22 +146,18 @@ func (u *UniverseConfig) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// ComponentConfig is a component block whose non-reserved keys are the
-// component's own options, validated by its factory rather than here.
+// ComponentConfig is a component block: its type, and every other key as the component's own
+// options, validated by its factory rather than here.
 type ComponentConfig struct {
-	Type     string `json:"type"`
-	Disabled bool   `json:"disabled"`
-	// Name is a provider's instance identity, referenced by a subscription's
-	// provider field; it defaults to Type.
-	Name string         `json:"-"`
+	Type string         `json:"type"`
 	Opts map[string]any `json:"-"`
 }
 
 // EngineConfig separates the key the composition root resolves into an instance
 // (Exporter) from the engine's own tuning, which stays raw under Options for the
 // engine factory to decode. Keeping the two key sets disjoint is what lets each be
-// validated strictly by exactly one reader. The provider is no longer named here —
-// subscriptions carry it.
+// validated strictly by exactly one reader. The provider is not named here: data
+// entries carry it.
 type EngineConfig struct {
 	Type     string         `json:"type"`
 	Exporter map[string]any `json:"exporter"`
@@ -107,10 +176,10 @@ func (e EngineConfig) Opts() map[string]any {
 	return opts
 }
 
-// UnmarshalJSON collects every key that is not reserved into Opts. This is the
-// one block type that cannot reject unknown keys here — the remainder is by
-// definition the component's own config, and is checked when its factory
-// decodes it.
+// UnmarshalJSON takes type, if a string, and collects every other key into Opts.
+// This is the one block type that cannot reject unknown keys here — the
+// remainder is by definition the component's own config, and is checked when
+// its factory decodes it. A missing type is reported by validate, path-named.
 func (c *ComponentConfig) UnmarshalJSON(data []byte) error {
 	var raw map[string]any
 	if err := json.Unmarshal(data, &raw); err != nil {
@@ -120,23 +189,7 @@ func (c *ComponentConfig) UnmarshalJSON(data []byte) error {
 	if t, ok := raw["type"].(string); ok {
 		c.Type = t
 	}
-	if c.Type == "" {
-		return fmt.Errorf("component config missing required 'type' field")
-	}
-	if d, ok := raw["disabled"].(bool); ok {
-		c.Disabled = d
-	}
-
-	// name defaults to type; a provider uses it as the instance identity a
-	// subscription references.
-	c.Name = c.Type
-	if n, ok := raw["name"].(string); ok && n != "" {
-		c.Name = n
-	}
-
 	delete(raw, "type")
-	delete(raw, "disabled")
-	delete(raw, "name")
 	c.Opts = raw
 
 	return nil
@@ -167,8 +220,8 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// validate returns every shape error in the file: features, subscriptions, providers, universes and
-// the engine, each path-named. Subscriptions are checked when built.
+// validate returns every shape error in the file: features, data entries, universes and the engine,
+// each path-named.
 func (c *Config) validate() []error {
 	var errs []error
 	fail := func(format string, args ...any) {
@@ -189,25 +242,19 @@ func (c *Config) validate() []error {
 		}
 	}
 
-	if len(c.Subscriptions) == 0 {
-		fail("subscriptions: at least one subscription is required")
+	if len(c.Data) == 0 {
+		fail("data: at least one entry is required")
 	}
 
-	// Provider instance names must be unique so a subscription's provider
-	// reference is unambiguous.
-	names := make(map[string]bool, len(c.Providers))
-	for i, p := range c.Providers {
-		if p.Disabled {
-			continue
+	// names are unique, so stream IDs are unique across entries
+	names := make(map[string]bool, len(c.Data))
+	for i, d := range c.Data {
+		at := DataPath(i, d.Name)
+		errs = append(errs, d.check(at)...)
+		if d.Name != "" && names[d.Name] {
+			fail("%s: duplicate name %q", at, d.Name)
 		}
-		if names[p.Name] {
-			fail("providers[%d]: duplicate provider name %q", i, p.Name)
-		}
-		// Reserved for derived streams, so their IDs never collide with direct ones.
-		if strings.HasPrefix(p.Name, proto.DerivedProviderPrefix) {
-			fail("providers[%d]: name %q must not start with %q", i, p.Name, proto.DerivedProviderPrefix)
-		}
-		names[p.Name] = true
+		names[d.Name] = true
 	}
 
 	named := make(map[string]bool, len(c.Universes))
@@ -229,6 +276,14 @@ func (c *Config) validate() []error {
 	}
 
 	return errs
+}
+
+// DataPath is data entry i's error prefix, data[i] (name).
+func DataPath(i int, name string) string {
+	if name == "" {
+		return fmt.Sprintf("data[%d]", i)
+	}
+	return fmt.Sprintf("data[%d] (%s)", i, name)
 }
 
 // universePath is universe i's error prefix, universes[i] (name).

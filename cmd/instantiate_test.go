@@ -14,15 +14,16 @@ import (
 
 func TestInstantiateAccumulatesErrors(t *testing.T) {
 	cfg := &config.Config{
-		Providers: []config.ComponentConfig{{Type: "ghost_provider", Name: "p"}},
-		Features:  []config.FeatureConfig{{Type: "ghost_feature"}},
+		Data: []config.DataConfig{{Name: "p", Provider: config.ComponentConfig{Type: "ghost_provider"},
+			Symbol: btc, Timeframe: []proto.Timeframe{proto.Timeframe1h}}},
+		Features: []config.FeatureConfig{{Type: "ghost_feature"}},
 	}
 	c, errs := instantiate(cfg, testLogger())
 	if c == nil {
 		t.Fatal("expected non-nil components")
 	}
 	for _, want := range []string{
-		`provider "ghost_provider" not registered`,
+		`data[0] (p).provider: type "ghost_provider" not registered`,
 		`feature "ghost_feature" not registered`,
 	} {
 		if !hasError(errs, want) {
@@ -33,14 +34,13 @@ func TestInstantiateAccumulatesErrors(t *testing.T) {
 
 func TestInstantiateSkipsDisabled(t *testing.T) {
 	cfg := &config.Config{
-		Providers: []config.ComponentConfig{{Type: "ghost_provider", Name: "p", Disabled: true}},
-		Features:  []config.FeatureConfig{{Type: "ghost_feature", Disabled: true}},
+		Features: []config.FeatureConfig{{Type: "ghost_feature", Disabled: true}},
 	}
 	c, errs := instantiate(cfg, testLogger())
 	if len(errs) != 0 {
 		t.Fatalf("expected disabled components to be skipped, got: %v", errs)
 	}
-	if len(c.providers)+len(c.features) != 0 {
+	if len(c.features) != 0 {
 		t.Fatal("expected no instantiated components")
 	}
 }
@@ -104,7 +104,7 @@ func TestInstantiateSpecs(t *testing.T) {
 	})
 
 	cfg := &config.Config{
-		Subscriptions: []config.SubscriptionConfig{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"}},
+		Data: []config.DataConfig{dataEntry("p", btc, proto.Timeframe1h)},
 		Universes: []config.UniverseConfig{
 			rulesUniverse("btc", map[string]any{"symbol": []string{"BTC*"}}),
 			rulesUniverse("typo", map[string]any{"references": []string{"BTCUSDT:1h:ghost"}}),
@@ -168,10 +168,9 @@ func TestInstantiateUniverseDep(t *testing.T) {
 	})
 
 	cfg := &config.Config{
-		Subscriptions: []config.SubscriptionConfig{
-			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p"},
-			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
-			{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
+		Data: []config.DataConfig{
+			dataEntry("p", btc, proto.Timeframe5m, proto.Timeframe1h),
+			dataEntry("q", []string{"ETHUSDT"}, proto.Timeframe1h),
 		},
 		Universes: []config.UniverseConfig{
 			rulesUniverse("all", map[string]any{"symbol": []string{"*"}, "pairs": "*"}),
@@ -288,75 +287,103 @@ func TestInstantiateUniverses(t *testing.T) {
 }
 
 /*
-TestInstantiateSubscriptions covers building the subscriptions: valid ones are built in order, with the
-stream table and the universes over it. An invalid entry and a duplicate are errors, an invalid entry
-not checked for duplicates but a later valid copy of it is; any of them leaves no subscriptions, table
-or universes.
+TestInstantiateData covers building data entries: subscriptions in order, symbol by symbol across the
+timeframes, named by their entry, with derive per timeframe, one provider instance each, and the
+stream table and universes over them. A subscription failing leaves no subscriptions, table or
+universes; a provider failing is reported once per entry, which then has none.
 */
-func TestInstantiateSubscriptions(t *testing.T) {
+func TestInstantiateData(t *testing.T) {
 	btcUniverse := []config.UniverseConfig{rulesUniverse("btc", map[string]any{"symbol": []string{"BTC*"}})}
+	derive1h := proto.NewTimeframeDerivationSet(proto.Timeframe1h)
 
 	t.Run("built", func(t *testing.T) {
+		a := dataEntry("a", []string{"BTCUSDT", "ETHUSDT"}, proto.Timeframe5m, proto.Timeframe1h)
+		a.Derive = map[proto.Timeframe]proto.TimeframeDerivationSet{proto.Timeframe5m: derive1h}
 		cfg := &config.Config{
-			Subscriptions: []config.SubscriptionConfig{
-				{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p", Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
-				{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
-			},
+			Data:      []config.DataConfig{a, dataEntry("b", btc, proto.Timeframe1d)},
 			Universes: btcUniverse,
 		}
 		c, errs := instantiate(cfg, testLogger())
 		if len(errs) != 0 {
 			t.Fatalf("errors: %v", errs)
 		}
+
 		ids := make([]string, len(c.subscriptions))
+		instances := make(map[proto.DataProvider]bool)
 		for i, s := range c.subscriptions {
 			ids[i] = s.ID()
+			if want := map[proto.Timeframe]proto.TimeframeDerivationSet{proto.Timeframe5m: derive1h}[s.Timeframe]; s.Derive != want {
+				t.Errorf("%s: derive %v, want %v", s.ID(), s.Derive.List(), want.List())
+			}
+			instances[c.providers[s]] = true
 		}
-		if want := []string{"BTCUSDT:5m:p", "BTCUSDT:1h:p"}; !slices.Equal(ids, want) {
+		want := []string{"BTCUSDT:5m:a", "BTCUSDT:1h:a", "ETHUSDT:5m:a", "ETHUSDT:1h:a", "BTCUSDT:1d:b"}
+		if !slices.Equal(ids, want) {
 			t.Errorf("subscriptions %v, want %v", ids, want)
 		}
-		if c.streams == nil || len(c.streams.All) != 3 {
-			t.Errorf("stream table %+v, want 3 streams", c.streams)
+		if delete(instances, nil); len(instances) != len(want) {
+			t.Errorf("%d provider instances, want one per subscription", len(instances))
+		}
+		if c.streams == nil || len(c.streams.All) != 7 {
+			t.Errorf("stream table %+v, want 7 streams", c.streams)
 		}
 		if _, ok := c.universes["btc"]; !ok {
 			t.Error("universe btc not resolved")
 		}
 	})
 
-	for _, tc := range []struct {
-		name string
-		subs []config.SubscriptionConfig
-		want []string
-	}{
-		{"invalid entries and duplicates", []config.SubscriptionConfig{
-			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p", Derive: proto.NewTimeframeDerivationSet(proto.Timeframe5m)},
-			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p", Derive: proto.NewTimeframeDerivationSet(proto.Timeframe5m)},
-			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
-			{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h},
-			{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h},
-		}, []string{
-			`subscriptions[0]: derive "5m" of BTCUSDT:1h:p must be coarser than "1h"`,
-			`subscriptions[1]: derive "5m" of BTCUSDT:1h:p must be coarser than "1h"`,
-			`subscriptions[2]: duplicate subscription "BTCUSDT:1h:p"`,
-			"subscriptions[3]: missing required 'provider' field",
-			"subscriptions[4]: missing required 'provider' field",
-		}},
-		{"a missing timeframe, derivations unchecked", []config.SubscriptionConfig{
-			{Symbol: "BTCUSDT", Provider: "p", Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
-		}, []string{"subscriptions[0]: missing required 'timeframe' field"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c, errs := instantiate(&config.Config{Subscriptions: tc.subs, Universes: btcUniverse}, testLogger())
-			got := make([]string, len(errs))
-			for i, err := range errs {
-				got[i] = err.Error()
-			}
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("errors %q, want %q", got, tc.want)
-			}
-			if c.subscriptions != nil || c.streams != nil || len(c.universes) != 0 {
-				t.Errorf("subscriptions %v, table %v, universes %v; want none", c.subscriptions, c.streams, c.universes)
-			}
-		})
+	t.Run("a subscription failing", func(t *testing.T) {
+		bad := dataEntry("a", btc, proto.Timeframe1h)
+		bad.Derive = map[proto.Timeframe]proto.TimeframeDerivationSet{proto.Timeframe1h: proto.NewTimeframeDerivationSet(proto.Timeframe5m)}
+		c, errs := instantiate(&config.Config{
+			Data:      []config.DataConfig{bad, dataEntry("", btc, proto.Timeframe1h)},
+			Universes: btcUniverse,
+		}, testLogger())
+
+		wantErrs(t, errs,
+			`data[0] (a): derive "5m" of BTCUSDT:1h:a must be coarser than "1h"`,
+			"data[1]: missing required 'provider' field")
+		if c.subscriptions != nil || c.streams != nil || len(c.universes) != 0 {
+			t.Errorf("subscriptions %v, table %v, universes %v; want none", c.subscriptions, c.streams, c.universes)
+		}
+	})
+
+	t.Run("providers failing", func(t *testing.T) {
+		ghost := dataEntry("a", btc, proto.Timeframe1h, proto.Timeframe1d)
+		ghost.Provider.Type = "ghost"
+		noFile := dataEntry("b", btc, proto.Timeframe1h, proto.Timeframe1d)
+		noFile.Provider.Opts = nil
+		c, errs := instantiate(&config.Config{Data: []config.DataConfig{ghost, noFile}}, testLogger())
+
+		wantErrs(t, errs,
+			`data[0] (a).provider: type "ghost" not registered`,
+			`data[1] (b).provider: 'file' is required`)
+		if len(c.subscriptions) != 4 || len(c.providers) != 0 {
+			t.Errorf("%d subscriptions, %d providers; want 4 and none", len(c.subscriptions), len(c.providers))
+		}
+	})
+
+	t.Run("a provider declared twice", func(t *testing.T) {
+		other := dataEntry("c", btc, proto.Timeframe1h)
+		other.Provider.Opts = map[string]any{"file": "y.csv"}
+		_, errs := instantiate(&config.Config{Data: []config.DataConfig{
+			dataEntry("a", btc, proto.Timeframe5m, proto.Timeframe1h),
+			dataEntry("b", []string{"BTCUSDT", "ETHUSDT"}, proto.Timeframe1h),
+			other,
+		}}, testLogger())
+
+		wantErrs(t, errs, "data[1] (b): BTCUSDT 1h is declared by data[0] (a) too")
+	})
+}
+
+// wantErrs fails unless errs are exactly want, in order.
+func wantErrs(t *testing.T, errs []error, want ...string) {
+	t.Helper()
+	got := make([]string, len(errs))
+	for i, err := range errs {
+		got[i] = err.Error()
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("errors %q, want %q", got, want)
 	}
 }

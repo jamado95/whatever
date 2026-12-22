@@ -165,7 +165,8 @@ direct stream ──factory, inert──▶ provider instance ──Open, by its
 - Design agreed 2026-12-21 to 2026-12-22. Main plan locked 2026-12-22, tiered:
   [`docs/plans/sources/main.md`](../plans/sources/main.md). Stage 1,
   [`stage-1-data.md`](../plans/sources/stage-1-data.md), approved 2026-12-22, in progress: step 1
-  (`binance_csv`'s template) done; step 2 (the rules' `data` filter) awaiting review.
+  (`binance_csv`'s template) and step 2 (the rules' `data` filter) done; step 3 (the `data` block)
+  awaiting review.
 - The plan updates what describes the replaced shapes: [[config]] (the blocks, universes as
   components, § Dry run), [[features]] (§ Universes, § Feature layer), [[protocol]]
   (`Subscription`, `Universe`), [[data-layer]] § Contract (`DataProvider`), [[data-layer-v2]]

@@ -26,7 +26,7 @@ func stubComponents() *components {
 	return &components{
 		subscriptions: subs,
 		streams:       proto.NewStreams(subs),
-		providers:     map[string]proto.DataProvider{"p": stubProvider{}},
+		providers:     map[proto.Subscription]proto.DataProvider{subs[0]: stubProvider{}},
 	}
 }
 
@@ -46,13 +46,14 @@ func TestWireResolved(t *testing.T) {
 	}
 }
 
-func TestWireUnresolvedSubscriptionProvider(t *testing.T) {
+// A subscription without its provider skips the engine: the provider's error is already reported.
+func TestWireSubscriptionWithoutProvider(t *testing.T) {
 	c := stubComponents()
-	c.subscriptions[0].Provider = "ghost"
+	clear(c.providers)
 
 	eng, errs := wire(wireConfig(), c, testLogger())
-	if !hasError(errs, `references provider "ghost"`) {
-		t.Fatalf("expected an unresolved-provider error, got: %v", errs)
+	if len(errs) != 0 {
+		t.Errorf("errors %v, want none", errs)
 	}
 	if eng != nil {
 		t.Fatal("expected no engine")
@@ -141,8 +142,7 @@ func TestWireInjectsExporter(t *testing.T) {
 	}
 }
 
-// A subscription that failed to build skips the reference checks and the engine: its error is already
-// reported.
+// A subscription that failed to build skips the engine: its error is already reported.
 func TestWireWithoutSubscriptions(t *testing.T) {
 	c := stubComponents()
 	c.subscriptions = nil

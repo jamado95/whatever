@@ -20,13 +20,17 @@ func testLogger() *logger.Logger {
 	return logger.NewLogger(logger.DefaultLoggerConfig())
 }
 
-func csvProvider(name string) config.ComponentConfig {
-	return config.ComponentConfig{
-		Type: "binance_csv",
-		Name: name,
-		Opts: map[string]any{"file": "x.csv"},
+// dataEntry is a data entry named name on binance_csv, one stream per symbol × timeframe.
+func dataEntry(name string, symbols []string, tfs ...proto.Timeframe) config.DataConfig {
+	return config.DataConfig{
+		Name:      name,
+		Provider:  config.ComponentConfig{Type: "binance_csv", Opts: map[string]any{"file": "x.csv"}},
+		Symbol:    symbols,
+		Timeframe: tfs,
 	}
 }
+
+var btc = []string{"BTCUSDT"}
 
 func hasError(errs []error, substr string) bool {
 	for _, e := range errs {
@@ -39,9 +43,8 @@ func hasError(errs []error, substr string) bool {
 
 func TestBuildSingleSubscription(t *testing.T) {
 	cfg := &config.Config{
-		Providers:     []config.ComponentConfig{csvProvider("binance_csv")},
-		Subscriptions: []config.SubscriptionConfig{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "binance_csv"}},
-		Engine:        config.EngineConfig{Type: "data_logger"},
+		Data:   []config.DataConfig{dataEntry("binance", btc, proto.Timeframe1h)},
+		Engine: config.EngineConfig{Type: "data_logger"},
 	}
 	eng, errs := build(cfg, testLogger())
 	if len(errs) != 0 {
@@ -54,11 +57,7 @@ func TestBuildSingleSubscription(t *testing.T) {
 
 func TestBuildMultiSubscription(t *testing.T) {
 	cfg := &config.Config{
-		Providers: []config.ComponentConfig{csvProvider("btcusdt_1m"), csvProvider("btcusdt_1h")},
-		Subscriptions: []config.SubscriptionConfig{
-			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1m, Provider: "btcusdt_1m"},
-			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btcusdt_1h"},
-		},
+		Data:   []config.DataConfig{dataEntry("binance", btc, proto.Timeframe1m, proto.Timeframe1h)},
 		Engine: config.EngineConfig{Type: "data_logger"},
 	}
 	eng, errs := build(cfg, testLogger())
@@ -70,23 +69,32 @@ func TestBuildMultiSubscription(t *testing.T) {
 	}
 }
 
-func TestBuildUnresolvedSubscriptionProvider(t *testing.T) {
+// TestBuildUnregisteredProvider covers a data entry whose providers fail: one error, and no engine.
+func TestBuildUnregisteredProvider(t *testing.T) {
+	entry := dataEntry("binance", btc, proto.Timeframe1h, proto.Timeframe1d)
+	entry.Provider.Type = "ghost"
 	cfg := &config.Config{
-		Providers:     []config.ComponentConfig{csvProvider("binance_csv")},
-		Subscriptions: []config.SubscriptionConfig{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "ghost"}},
-		Engine:        config.EngineConfig{Type: "data_logger"},
+		Data:   []config.DataConfig{entry},
+		Engine: config.EngineConfig{Type: "data_logger"},
 	}
-	_, errs := build(cfg, testLogger())
-	if !hasError(errs, `references provider "ghost"`) {
-		t.Fatalf("expected an unresolved-provider error, got: %v", errs)
+	eng, errs := build(cfg, testLogger())
+	if want := `data[0] (binance).provider: type "ghost" not registered`; len(errs) != 1 || !hasError(errs, want) {
+		t.Fatalf("errors %v, want only %q", errs, want)
+	}
+	if eng != nil {
+		t.Fatal("expected no engine")
 	}
 }
 
 func TestBuildDataLoggerAcceptsDerivations(t *testing.T) {
 	cfg := &config.Config{
-		Providers: []config.ComponentConfig{csvProvider("binance_csv")},
-		Subscriptions: []config.SubscriptionConfig{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "binance_csv",
-			Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h)}},
+		Data: []config.DataConfig{{
+			Name:      "binance",
+			Provider:  config.ComponentConfig{Type: "binance_csv", Opts: map[string]any{"file": "x.csv"}},
+			Symbol:    btc,
+			Timeframe: []proto.Timeframe{proto.Timeframe5m},
+			Derive:    map[proto.Timeframe]proto.TimeframeDerivationSet{proto.Timeframe5m: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
+		}},
 		Engine: config.EngineConfig{Type: "data_logger"},
 	}
 	eng, errs := build(cfg, testLogger())
@@ -100,8 +108,7 @@ func TestBuildDataLoggerAcceptsDerivations(t *testing.T) {
 func TestBuildReportsExpandErrors(t *testing.T) {
 	period := func(p int) map[string]any { return map[string]any{"period": p} }
 	cfg := &config.Config{
-		Providers:     []config.ComponentConfig{csvProvider("binance_csv")},
-		Subscriptions: []config.SubscriptionConfig{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "binance_csv"}},
+		Data: []config.DataConfig{dataEntry("binance", btc, proto.Timeframe1h)},
 		Features: []config.FeatureConfig{
 			{Type: "rsi", Variants: []map[string]any{period(14)}},
 			{Type: "rsi", Variants: []map[string]any{period(14)}},
@@ -131,8 +138,7 @@ func TestBuildReportsExpandErrors(t *testing.T) {
 // without it, so its own option errors are reported in the same pass.
 func TestBuildReportsExporterAndEngineErrors(t *testing.T) {
 	cfg := &config.Config{
-		Providers:     []config.ComponentConfig{csvProvider("binance_csv")},
-		Subscriptions: []config.SubscriptionConfig{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "binance_csv"}},
+		Data: []config.DataConfig{dataEntry("binance", btc, proto.Timeframe1h)},
 		Engine: config.EngineConfig{
 			Type:     "data_logger",
 			Exporter: map[string]any{"type": "ghost_exporter"},
@@ -182,13 +188,12 @@ func TestParts(t *testing.T) {
 
 func TestBuildReportsUniverseErrors(t *testing.T) {
 	cfg := &config.Config{
-		Providers: []config.ComponentConfig{csvProvider("binance_csv")},
-		Features:  []config.FeatureConfig{{Type: "ghost_feature", Universe: "btc"}},
+		Data:     []config.DataConfig{dataEntry("binance", btc, proto.Timeframe1h)},
+		Features: []config.FeatureConfig{{Type: "ghost_feature", Universe: "btc"}},
 		Universes: []config.UniverseConfig{
 			rulesUniverse("btc", map[string]any{"references": []string{"BTCUSDT:1h:ghost"}}),
 		},
-		Subscriptions: []config.SubscriptionConfig{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "binance_csv"}},
-		Engine:        config.EngineConfig{Type: "data_logger"},
+		Engine: config.EngineConfig{Type: "data_logger"},
 	}
 	_, errs := build(cfg, testLogger())
 	for _, want := range []string{
@@ -259,8 +264,7 @@ func TestDescribeInvalidConfig(t *testing.T) {
 	dir := t.TempDir()
 	cfg := filepath.Join(dir, "config.json")
 	body := `{
-  "providers": [{ "type": "binance_csv", "file": "x.csv" }],
-  "subscriptions": [{ "symbol": "BTCUSDT", "timeframe": "1h", "provider": "ghost" }],
+  "data": [{ "name": "binance", "provider": { "type": "ghost" }, "symbol": ["BTCUSDT"], "timeframe": ["1h"] }],
   "engine": { "type": "data_logger" }
 }`
 	if err := os.WriteFile(cfg, []byte(body), 0o600); err != nil {
@@ -278,7 +282,7 @@ func TestDescribeInvalidConfig(t *testing.T) {
 		logs[flags[0]] = errorLines(t, &out)
 	}
 
-	if d, v := logs["--describe"], logs["--validate-only"]; !slices.Equal(d, v) || !hasLine(d, `references provider "ghost"`) {
+	if d, v := logs["--describe"], logs["--validate-only"]; !slices.Equal(d, v) || !hasLine(d, `provider: type "ghost" not registered`) {
 		t.Errorf("--describe errors %q, want --validate-only's %q, naming the ghost provider", d, v)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {

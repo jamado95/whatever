@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 
@@ -13,12 +14,12 @@ import (
 
 // components holds every instantiated component, keyed the way wiring resolves them.
 type components struct {
-	subscriptions []proto.Subscription          // built and unique, as configured; nil when one failed
-	streams       *proto.Streams                // built once from the subscriptions; nil without them
-	providers     map[string]proto.DataProvider // by config name
-	features      []feature.Spec                // the feature engine's variants, from reg.Features
-	universes     map[string]proto.Universe     // the universes built without error, by name
-	exporter      proto.Exporter                // nil when absent or disabled
+	subscriptions []proto.Subscription                      // every data entry's, in order; nil when one failed
+	streams       *proto.Streams                            // built once from the subscriptions; nil without them
+	providers     map[proto.Subscription]proto.DataProvider // one instance per subscription
+	features      []feature.Spec                            // the feature engine's variants, from reg.Features
+	universes     map[string]proto.Universe                 // the universes built without error, by name
+	exporter      proto.Exporter                            // nil when absent or disabled
 }
 
 // instantiate constructs every enabled component from the registries,
@@ -29,13 +30,13 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 	var errs []error
 	c := &components{
 		universes: make(map[string]proto.Universe),
-		providers: make(map[string]proto.DataProvider),
+		providers: make(map[proto.Subscription]proto.DataProvider),
 	}
 
-	// 0. Subscriptions, then the stream table and the universes built from the registry over it;
-	// feature specs use only those built. A subscription failing to build leaves neither: they would
-	// only restate its error.
-	errs = append(errs, c.addSubscriptions(cfg.Subscriptions)...)
+	// 0. Data entries: subscriptions and their providers, then the stream table and the universes
+	// built from the registry over it; feature specs use only those built. A subscription failing to
+	// build leaves neither: they would only restate its error.
+	errs = append(errs, c.addData(cfg.Data, log)...)
 	if c.subscriptions != nil {
 		c.streams = proto.NewStreams(c.subscriptions)
 		for _, uc := range cfg.Universes {
@@ -43,21 +44,14 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 		}
 	}
 
-	// 1. Providers
-	for _, pc := range cfg.Providers {
-		if err := c.addProvider(pc, log); err != nil {
-			errs = append(errs, err)
-		}
-	}
-
-	// 2. Feature specs: the feature engine's variants
+	// 1. Feature specs: the feature engine's variants
 	for _, fc := range cfg.Features {
 		if ferrs := c.addFeature(fc, log); len(ferrs) != 0 {
 			errs = append(errs, ferrs...)
 		}
 	}
 
-	// 3. Exporter (optional)
+	// 2. Exporter (optional)
 	if err := c.addExporter(cfg.Engine, log); err != nil {
 		errs = append(errs, err)
 	}
@@ -66,37 +60,80 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 }
 
 /*
-addSubscriptions builds each entry of cfg with proto.NewSubscription into c.subscriptions, in order.
-An invalid entry and a duplicate of an earlier one are errors, prefixed subscriptions[i]; an invalid
-entry is not checked for duplicates, but a later valid copy of it is. Any error leaves
-c.subscriptions nil.
+addData builds each data entry of cfg, in order, prefixing its errors data[i] (name). Its
+subscriptions, symbol by symbol across its timeframes, are built with proto.NewSubscription, the
+entry's name as provider, into c.subscriptions; any of them failing leaves c.subscriptions nil. Then
+addProviders builds one provider per subscription. A provider declared twice, equal in type, options,
+symbol and timeframe to one of an earlier entry, is an error naming both.
 */
-func (c *components) addSubscriptions(cfg []config.SubscriptionConfig) []error {
+func (c *components) addData(cfg []config.DataConfig, log *logger.Logger) []error {
 	var errs []error
-	subs := make([]proto.Subscription, 0, len(cfg))
-	seen := make(map[string]bool, len(cfg))
+	var subs []proto.Subscription
+	failed := false
+	declared := make(map[string]string) // provider type, options, symbol and timeframe → the entry declaring them
 
-	for i, sc := range cfg {
-		s, verrs := proto.NewSubscription(sc.Symbol, sc.Timeframe, sc.Provider, sc.Derive)
-		at := fmt.Sprintf("subscriptions[%d]", i)
-		for _, err := range verrs {
-			errs = append(errs, fmt.Errorf("%s: %w", at, err))
+	for i, dc := range cfg {
+		at := config.DataPath(i, dc.Name)
+		// map keys marshal sorted, so equal options encode equally
+		opts, err := json.Marshal(dc.Provider.Opts)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s.provider: %w", at, err))
+			continue
 		}
 
-		switch {
-		case len(verrs) > 0:
-		case seen[s.ID()]:
-			errs = append(errs, fmt.Errorf("%s: duplicate subscription %q", at, s.ID()))
-		default:
-			subs = append(subs, s)
+		var entry []proto.Subscription
+		for _, sym := range dc.Symbol {
+			for _, tf := range dc.Timeframe {
+				s, verrs := proto.NewSubscription(sym, tf, dc.Name, dc.Derive[tf])
+				for _, err := range verrs {
+					errs = append(errs, fmt.Errorf("%s: %w", at, err))
+				}
+				if len(verrs) > 0 {
+					failed = true
+					continue
+				}
+
+				key := fmt.Sprintf("%s %s %s %s", dc.Provider.Type, opts, sym, tf)
+				if prev, ok := declared[key]; ok {
+					errs = append(errs, fmt.Errorf("%s: %s %s is declared by %s too", at, sym, tf, prev))
+				} else {
+					declared[key] = at
+				}
+				entry = append(entry, s)
+			}
 		}
-		seen[s.ID()] = true
+
+		subs = append(subs, entry...)
+		if err := c.addProviders(at, dc.Provider, entry, log); err != nil {
+			errs = append(errs, err)
+		}
 	}
 
-	if len(errs) == 0 {
+	if !failed {
 		c.subscriptions = subs
 	}
 	return errs
+}
+
+/*
+addProviders builds one provider of cfg per subscription of subs into c.providers, each from a copy
+of its options. An unregistered type or a factory error is reported once, prefixed at.provider, and
+leaves the rest unbuilt.
+*/
+func (c *components) addProviders(at string, cfg config.ComponentConfig, subs []proto.Subscription, log *logger.Logger) error {
+	if !reg.Providers.Has(cfg.Type) {
+		return fmt.Errorf("%s.provider: type %q not registered", at, cfg.Type)
+	}
+
+	for _, s := range subs {
+		prov, err := reg.Providers.Create(cfg.Type, maps.Clone(cfg.Opts))
+		if err != nil {
+			return fmt.Errorf("%s.provider: %w", at, err)
+		}
+		c.providers[s] = prov
+		log.Info(fmt.Sprintf("created provider: %s for %s", cfg.Type, s.ID()))
+	}
+	return nil
 }
 
 /*
@@ -155,26 +192,6 @@ func (c *components) withUniverse(name string, opts map[string]any) map[string]a
 	maps.Copy(out, opts)
 	out["_universe"] = u
 	return out
-}
-
-// addProvider builds an enabled provider, keyed by its instance name.
-func (c *components) addProvider(cfg config.ComponentConfig, log *logger.Logger) error {
-	if cfg.Disabled {
-		log.Info(fmt.Sprintf("skipping disabled provider: %s", cfg.Type))
-		return nil
-	}
-	if !reg.Providers.Has(cfg.Type) {
-		return fmt.Errorf("provider %q not registered", cfg.Type)
-	}
-
-	prov, err := reg.Providers.Create(cfg.Type, cfg.Opts)
-	if err != nil {
-		return fmt.Errorf("provider %q: %w", cfg.Type, err)
-	}
-
-	c.providers[cfg.Name] = prov
-	log.Info(fmt.Sprintf("created provider: %s", cfg.Name))
-	return nil
 }
 
 /*
