@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"sync"
 
 	"whatever/internal/config"
@@ -41,7 +42,7 @@ func init() {
 }
 
 type BinanceCSVConfig struct {
-	File string `json:"file"`
+	File string `json:"file"` // a path; {symbol} and {timeframe} are filled from the subscription at Init
 }
 
 func (c *BinanceCSVConfig) Validate() error {
@@ -53,7 +54,8 @@ func (c *BinanceCSVConfig) Validate() error {
 
 type BinanceCSVProvider struct {
 	baseProvider
-	file    string
+	file    string // the configured template
+	path    string // file, filled at Init
 	started bool
 	done    chan struct{}
 	mu      sync.Mutex
@@ -65,12 +67,13 @@ func (p *BinanceCSVProvider) Init(sub proto.Subscription) error {
 	if p.file == "" {
 		return fmt.Errorf("no file configured")
 	}
-	if _, err := os.Stat(p.file); os.IsNotExist(err) {
-		return fmt.Errorf("file does not exist: %s", p.file)
+	p.path = strings.NewReplacer("{symbol}", sub.Symbol, "{timeframe}", string(sub.Timeframe)).Replace(p.file)
+	if _, err := os.Stat(p.path); os.IsNotExist(err) {
+		return fmt.Errorf("file does not exist: %s", p.path)
 	}
 
-	p.data = make(chan proto.MarketData, 100)
-	p.errs = make(chan error, 10)
+	p.data = make(chan proto.MarketData, 1000)
+	p.errs = make(chan error, 1000)
 	p.done = make(chan struct{})
 
 	return nil
@@ -110,9 +113,9 @@ func (p *BinanceCSVProvider) run() {
 	defer close(p.data)
 	defer close(p.errs)
 
-	file, err := os.Open(p.file)
+	file, err := os.Open(p.path)
 	if err != nil {
-		p.errs <- fmt.Errorf("failed to open file %s: %w", p.file, err)
+		p.errs <- fmt.Errorf("failed to open file %s: %w", p.path, err)
 		return
 	}
 	defer func() {

@@ -1,0 +1,255 @@
+# Sources — main plan
+
+## Context
+
+[sources.md](../../discussions/sources.md) replaces the config's `providers`, `subscriptions` and
+`universes` with `data` entries and per-consumer `rules`, and cuts the types behind them. Today
+`configs/all_features_1h.json` spends 100 lines on one-to-one providers and subscriptions, stream
+IDs carry generated provider names, `proto.Subscription` doubles as stream identity with a
+synthetic one per derived stream, a provider's lifecycle spreads over `Init`, `Streams()` and
+`Start`, and validation never touches the data a run reads.
+
+Iteration 1 brings in the `data` block and cuts stream identity and the provider lifecycle to their
+final shape. Iteration 2 has providers declare their assets and builds each data entry's streams by
+filtering them, globs included. Iteration 3 replaces named universes with rules on each feature
+entry.
+
+This is the **main** doc of a tiered plan: it fixes the iterations and their stages. Each stage's
+fine-grained plan is its own doc, approved before that stage is implemented. Do not implement from
+this doc.
+
+## Decisions carried in
+
+From [sources.md](../../discussions/sources.md) § Decisions:
+
+- **A `data` block replaces `providers` and `subscriptions`**: each entry a required, unique `name`,
+  a provider block, `symbol` and `timeframe` filters, `derive`; several entries per config. A
+  direct stream's ID is `symbol:timeframe:name`. The rules' `provider` filter becomes `data`.
+- **Providers declare their assets** through `Assets() ([]Asset, error)`, outside the lifecycle and
+  free to do I/O, asked once per data entry.
+- **A data entry's direct streams are its provider's assets its filters match**, glob patterns as in
+  the rules; a pattern matching no asset is an error. Resolved in `internal/config`.
+- **One provider instance per direct stream**, built from its entry's provider options as written.
+  Templates are the provider's own: `binance_csv` fills `{symbol}` and `{timeframe}` in `file`.
+- **A provider declared twice is an error**: equal provider type, options, symbol and timeframe.
+- **`Stream` holds its own identity; `proto.Subscription` becomes `proto.Asset{Symbol,
+  Timeframe}`.** Derived streams carry no synthetic asset.
+- **`DataProvider` is `ID`, `Assets()`, `Open` and `Close`.** `Open(a Asset) (<-chan MarketData,
+  <-chan error, error)` replaces `Init`, `Streams()` and `Start`; the lane calls it, so the data
+  layer owns the lifecycle. `MarketData` carries no identity.
+- **Validation checks the setup is ready to operate, I/O included**, in the composition root:
+  building the stream table asks every provider for its assets, so `--validate-only` and every run
+  go through it.
+- **Each consumer entry carries its own `rules`; named universes are removed.** Rules are parsed and
+  resolved in `internal/config` into stream and pair indices; pairs are read through
+  `feature.PairTable`.
+
+## Decisions taken by this plan
+
+- **Protocol changes, planned here** (`docs/Architecture.md`: protocol changes only when planned):
+  `Subscription` to `Asset`, `Stream` and `NewStreams`, `DataProvider`, `MarketData`, the exporter's
+  `Row` and `MonitorSubscription`'s field (stage 2); `DataProvider.Assets()` (stage 3); `Universe`
+  and `feature.Spec` (stage 4); the manifest's stream and universe descriptions where those stages
+  change what they describe.
+- **Hard cut.** Each removed block becomes an unknown field under strict decoding, as `strategies`
+  and `ticker` did; no compatibility layer. `configs/*.json`, `cmd/testdata/describe.json` and
+  `configs/README.md` move in the stage that changes their shape.
+- **Stage 1 leaves protocol untouched.** Until stage 3 a data entry's `symbol` and `timeframe` are
+  expanded as their product into today's `proto.Subscription`, the entry's name in `Provider`, so
+  stream IDs take their final form, `symbol:timeframe:name`, before stage 2 cuts the type. For
+  lists without wildcards whose data all exists, the product and stage 3's filter build the same
+  streams.
+- **Patterns with wildcards are rejected until stage 3**, naming it in the error, so no stage
+  accepts a config it cannot run.
+- **The JSONL row shape does not change.** Stream IDs change value in stage 1; fields stay.
+- **Tests.**
+  - Unit tests per package; each stage leaves `make check` clean, and `make validate` and `make run`
+    working on both checked-in configs.
+  - The golden manifest is rewritten deliberately where a stage changes it
+    (`go test ./cmd -run TestDescribe -update`), its diff reviewed.
+  - From stage 3, `cmd` tests read fixture CSVs under `cmd/testdata`; `binance_historical`'s assets
+    are tested against an `httptest` server, never the network.
+
+## Structure
+
+Tiered; this doc locked 2026-12-22. Stage docs live beside this one, produced iteratively:
+
+- [`stage-1-data.md`](stage-1-data.md) — *approved 2026-12-22; in progress.*
+- `stage-2-identity.md` — *to plan.*
+- `stage-3-assets.md` — *to plan.*
+- `stage-4-rules.md` — *to plan.*
+
+Ordering: each stage on the one before. Stage 4 needs only stage 1's `data` filter, but shares
+`data_logger.go`, the manifest and stage 3's pattern matching, so it runs last.
+
+Target:
+
+```
+config: data[] ─┐                                 features[] (rules each)
+                ▼                                           │
+cmd:  provider per data entry ─Assets()─▶ assets            │
+      assets ─the entry's filters, in config─▶ direct streams ─▶ proto.Streams (+ derived)
+      provider instance per direct stream (inert)                          │
+                                         rules per entry, in config ─▶ selections ─▶ feature.Spec
+engine: data.New(streams, providers by stream index) ─▶ lane: Open(asset) ─▶ data, errs ─▶ normalise ─▶ align
+```
+
+## Iteration 1 — data entries and stream identity
+
+**Goal.** Configs declare data entries; stream identity and the provider lifecycle take their final
+shape.
+
+### Stage 1 — the `data` block
+
+- **Goal:** `data` replaces `providers` and `subscriptions`; protocol unchanged.
+- **Touches:**
+  - `internal/config/config.go`: `DataConfig` (`name`, `provider` with its `type` and options,
+    `symbol`, `timeframe`, `derive`) in place of `Providers` and `Subscriptions`; names required,
+    unique and not `derived_`-prefixed; lists non-empty; a wildcard is an error until stage 3.
+  - `cmd/instantiate.go`, `cmd/wire.go`: each entry expanded into subscriptions, `Provider` its
+    name; one provider instance per subscription from the entry's options as written; a provider
+    declared twice is an error naming both entries; the sub → provider resolution goes.
+  - `internal/domains/provider/binance_csv.go`: `file` as a template, filled from the subscription
+    at `Init`.
+  - `internal/domains/universe/rules.go`: `provider` filter renamed `data`.
+  - `configs/data_logger.json`, `configs/all_features_1h.json`, `cmd/testdata/describe.json`, the
+    golden manifest, `configs/README.md` (§ Providers and § Subscriptions become § Data).
+- **Boundary:** `proto.Subscription`, `DataProvider` and the data layer unchanged.
+- **Acceptance:**
+  - both configs run with stream IDs `symbol:timeframe:name`; rows otherwise as before;
+  - path-named errors for a missing or duplicate name, a `derived_` name, an empty list, a wildcard,
+    a provider declared twice;
+  - `providers` and `subscriptions` are unknown fields;
+  - `make check` clean.
+
+### Stage 2 — stream identity and the provider lifecycle
+
+- **Goal:** `Stream` holds identity; `DataProvider` is `ID`, `Open`, `Close`; the data layer owns
+  providers.
+- **Touches:**
+  - `internal/protocol`: `Subscription` becomes `Asset{Symbol, Timeframe}`; `Stream` with its
+    symbol, timeframe and data entry name, `ID()`; `NewStreams` from the expanded direct streams and
+    their windows, derived streams without a synthetic asset; `DataProvider` without
+    `Subscription()`, `Init`, `Streams()`, `Start`, with `Open`; `MarketData{Candle, ReceivedAt}`;
+    the exporter's `Row` naming its stream; `MonitorSubscription`'s field.
+  - `internal/domains/provider`: `baseProvider` without its `sub`; `Open` in both providers.
+  - `internal/engine/data`: providers by direct stream index; the lane calls `Open` in `run`;
+    errors named by stream ID; the one-instance-per-stream check kept.
+  - `internal/engine/data_logger.go`: no provider `Init` loop; `_providers` by stream index;
+    `Describe`.
+  - `cmd`: building `Stream`s and providers by index; `internal/logger`; `datatest`; tests.
+- **Boundary:** no assets yet; streams still the product of each entry's lists.
+- **Acceptance:**
+  - stream IDs and rows unchanged from stage 1, unless the derived ID format changes here;
+  - an `Open` failure closes the layer and names its stream; lanes open in stream order;
+  - the data layer's tests and the reference tests pass; benchmarks of readiness and aggregation
+    no slower, recorded in the stage doc;
+  - `make check` clean.
+
+### Iteration 1 — done when
+
+- Stages 1 and 2 accepted; both configs run on data entries.
+- `docs/Architecture.md` (protocol, the data layer's API), `configs/README.md` and the discussion
+  docs below describe data entries, `Stream` identity and `Open`/`Close`.
+
+## Iteration 2 — assets
+
+### Stage 3 — assets and filtered streams
+
+- **Goal:** providers declare their assets; each data entry's direct streams are the assets its
+  filters match, globs included; building does the I/O, on `--validate-only` and every run.
+- **Touches:**
+  - `internal/protocol/provider.go`: `Assets() ([]Asset, error)`.
+  - `binance_csv`: the files its template matches, `{symbol}` and `{timeframe}` as wildcards, each
+    pair read from its path. `binance_historical`: the venue's symbol list, one query, at each
+    timeframe it serves; its base URL injectable for tests.
+  - `internal/config`: wildcards accepted; the filter, a pure function from assets and an entry's
+    patterns to its direct streams, each pattern matching nothing an error; the pattern matching
+    stage 4's rules reuse.
+  - `cmd`: one instance per data entry asked for its assets; the product replaced by the filter;
+    errors collected, path-named from the entry; the exporter's output directory checked writable
+    without creating it.
+  - `cmd/testdata`: fixture CSVs for the describe test. `configs/all_features_1h.json`: `*USDT`.
+  - `docs/Architecture.md` § Design Rules: building does I/O in the composition root; factories stay
+    inert. `docs/Commands.md` § Config validation; `configs/README.md` (§ Data's filters, § Common
+    errors: the two mistakes that pass validation today fail it).
+- **Acceptance:**
+  - `all_features_1h.json` with `*USDT` builds the same 50 streams as its explicit list; both
+    configs build the streams they built in stage 2;
+  - a pattern matching nothing (a missing CSV, a symbol the venue does not list, a template without
+    placeholders) and an unwritable output directory each fail `--validate-only` and a run before
+    anything starts, every error reported in one pass;
+  - overlapping patterns collapse; the manifest lists the resolved streams;
+  - assets over fixture directories and an `httptest` venue;
+  - `make check` clean.
+
+## Iteration 3 — rules on consumers
+
+### Stage 4 — rules on feature entries
+
+- **Goal:** each feature entry carries `rules`; named universes are removed.
+- **Touches:**
+  - `internal/config`: `FeatureConfig.Rules` in place of `Universe`; the rules, their shape checks
+    and their resolution over the stream table, from `internal/domains/universe`, which goes, on
+    stage 3's pattern matching; `Universes`, `UniverseConfig` and the universe checks go.
+  - `internal/registry`: `Universes` goes.
+  - `internal/protocol`: `Universe` as an unnamed selection; `feature.Spec` carries it in place of
+    the universe name; the manifest without `engine.universes` and a feature's `universe`.
+  - `cmd/instantiate.go`: each entry's rules resolved through `internal/config`, its selection on its
+    specs and injected into its factories (`corr`'s bar-length check); `addUniverse`,
+    `withUniverse`, `_universes` go.
+  - `internal/engine/features/expand.go`: placement from each spec's selection; the universe map
+    and its errors go. `internal/engine/data_logger.go`: no `_universes`; `Describe`.
+  - `ui/src/parsers/manifest.ts`, `ui/src/model/manifest.ts`, their fixture and tests;
+    `ui/src/views/config/ConfigPage.tsx`'s text.
+  - `configs/data_logger.json` (`same_bar` as `corr`'s rules), `configs/all_features_1h.json`,
+    `cmd/testdata/describe.json`, the golden manifest, `configs/README.md` (§ Universes becomes
+    § Rules).
+- **Acceptance:**
+  - both configs place every feature where they did, the manifest's `engine.features` unchanged
+    but for the removed `universe`;
+  - a pair feature without pairing rules, and a reference no stream has, are errors path-named from
+    the feature entry;
+  - `universes` is an unknown field;
+  - `make check`, `make ui-check` and `make ui-test` clean.
+
+### Iteration 3 — done when
+
+- Stage 4 accepted; no named universe remains in code, configs or docs.
+
+## Targeted discussion-doc updates (as stages land)
+
+- [sources.md](../../discussions/sources.md): Solution references each stage doc; Open Questions
+  closed as stages decide them; WIP per stage.
+- [README.md](../../discussions/README.md): the sources row's state.
+- [config.md](../../discussions/config.md): the blocks (1); § Dry run and the I/O decisions, the
+  filters (3); universes as components, rules in config (4).
+- [multi-subscription.md](../../discussions/multi-subscription.md) §3: the config scope and the
+  provider template (1); the validation split (3).
+- [protocol.md](../../discussions/protocol.md): `Asset` and `Stream` (2); `Universe` (4).
+- [data-layer.md](../../discussions/data-layer.md) § Contract: `Open`/`Close` (2); `Assets()` (3).
+- [data-layer-v2.md](../../discussions/data-layer-v2.md): § Subscriptions and the grid (1, 2); the
+  lifecycle (2).
+- [features.md](../../discussions/features.md): § Universes and § Feature layer (4).
+- [ui.md](../../discussions/ui.md): the Config view's universes (4).
+- `docs/Architecture.md`: protocol (2, 4); the data layer's API (2); § Design Rules (3);
+  `internal/domains/universe` and the registry (4).
+- `docs/Commands.md`: § Config validation (3).
+- `configs/README.md`: every stage.
+
+## Out of scope
+
+- One provider instance per data entry, multiplexing its streams.
+- Reusing one rule set across consumer entries.
+- Rules on strategies, which have no contract yet.
+- New provider types.
+
+## Open items to resolve within stages
+
+- `derive`'s shape: a map keyed by direct timeframe, or a list per entry (stage 1).
+- Derived stream IDs: kept, or shortened (stage 2).
+- The manifest stream's `provider` field, holding its data entry's name: renamed `data`, or kept
+  (stage 2).
+- The flag: `--validate-only`, or `--validate`; what `--describe` checks (stage 3).
+- `exclude` patterns; a symbol declared at only some of its entry's timeframes (stage 3).
+- The selection type's name (stage 4).
