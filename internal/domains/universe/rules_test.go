@@ -23,7 +23,7 @@ const (
 	ethbtc = "ETHBTC:1h:kraken"
 )
 
-// testStreams is a table on two providers, binance and kraken, with a derived 1h window on each.
+// testStreams is a table on two data entries, binance and kraken, with a derived 1h window on each.
 func testStreams() *proto.Streams {
 	derive1h := proto.NewTimeframeDerivationSet(proto.Timeframe1h)
 	return proto.NewStreams([]proto.Subscription{
@@ -146,9 +146,9 @@ func TestResolveFilters(t *testing.T) {
 			[]string{btc5m, btc1h, btc1hD, eth1h, eth5m, eth1hD}, nil},
 		{"timeframe", []string{`{"timeframe": ["5m"]}`},
 			[]string{btc5m, eth5m}, nil},
-		{"provider exact", []string{`{"provider": ["kraken"]}`},
+		{"data exact", []string{`{"data": ["kraken"]}`},
 			[]string{btc1h, eth5m, eth1hD, ethbtc}, nil},
-		{"provider glob", []string{`{"provider": ["bin*"]}`},
+		{"data glob", []string{`{"data": ["bin*"]}`},
 			[]string{btc5m, btc1hD, eth1h}, nil},
 		{"kind", []string{`{"kind": ["derived"]}`},
 			[]string{btc1hD, eth1hD}, nil},
@@ -162,10 +162,10 @@ func TestResolveFilters(t *testing.T) {
 
 func TestResolveDerived(t *testing.T) {
 	runResolve(t, testStreams(), []resolveCase{
-		{"its window timeframe and its source's provider", []string{`{"timeframe": ["1h"], "provider": ["binance"]}`},
+		{"its window timeframe and its source's data entry", []string{`{"timeframe": ["1h"], "data": ["binance"]}`},
 			[]string{btc1hD, eth1h}, nil},
 		{"not its source's timeframe", []string{`{"timeframe": ["5m"], "kind": ["derived"]}`}, nil, nil},
-		{"not its own provider field", []string{`{"provider": ["derived_*"]}`}, nil, nil},
+		{"not its own provider field", []string{`{"data": ["derived_*"]}`}, nil, nil},
 	})
 }
 
@@ -261,7 +261,7 @@ func TestRulesValidate(t *testing.T) {
 	}{
 		{"valid rules", []string{
 			`{}`,
-			`{"symbol": ["*USDT"], "timeframe": ["1h"], "provider": ["bin*"], "kind": ["direct"]}`,
+			`{"symbol": ["*USDT"], "timeframe": ["1h"], "data": ["bin*"], "kind": ["direct"]}`,
 			`{"references": ["BTCUSDT:1h:derived_BTCUSDT:5m:binance"], "symbol": ["ETH*"]}`,
 			`{"pairs": "*", "symbol": ["*USDT"]}`,
 			`{"pairs": [["BTCUSDT:1h:kraken", "ETHBTC:1h:kraken"]]}`,
@@ -270,20 +270,20 @@ func TestRulesValidate(t *testing.T) {
 		{"references with pairs", []string{`{"references": ["BTCUSDT:1h:kraken"], "pairs": "*"}`},
 			[]string{"rules[0]: references and pairs are exclusive"}},
 		{"empty lists", []string{
-			`{"symbol": [], "timeframe": [], "provider": [], "kind": [], "references": []}`,
+			`{"symbol": [], "timeframe": [], "data": [], "kind": [], "references": []}`,
 			`{"pairs": []}`,
 		}, []string{
 			"rules[0].symbol: empty list",
 			"rules[0].timeframe: empty list",
-			"rules[0].provider: empty list",
+			"rules[0].data: empty list",
 			"rules[0].kind: empty list",
 			"rules[0].references: empty list",
 			"rules[1].pairs: empty list",
 		}},
-		{"empty values", []string{`{"symbol": ["BTC*", ""], "provider": [""], "references": [""]}`},
-			[]string{"rules[0].symbol: empty value", "rules[0].provider: empty value", "rules[0].references: empty value"}},
-		{"malformed globs", []string{`{"symbol": ["BTC*", "[BTC"], "provider": ["bin\\"]}`},
-			[]string{`rules[0].symbol[1]: invalid glob "[BTC"`, `rules[0].provider[0]: invalid glob "bin\\"`}},
+		{"empty values", []string{`{"symbol": ["BTC*", ""], "data": [""], "references": [""]}`},
+			[]string{"rules[0].symbol: empty value", "rules[0].data: empty value", "rules[0].references: empty value"}},
+		{"malformed globs", []string{`{"symbol": ["BTC*", "[BTC"], "data": ["bin\\"]}`},
+			[]string{`rules[0].symbol[1]: invalid glob "[BTC"`, `rules[0].data[0]: invalid glob "bin\\"`}},
 		{"explicit pairs not of two distinct names", []string{`{"pairs": [
 			["BTCUSDT:1h:kraken"],
 			["BTCUSDT:1h:kraken", "ETHBTC:1h:kraken", "ETHUSDT:1h:binance"],
@@ -375,7 +375,7 @@ func TestResolveExamples(t *testing.T) {
 		{[]string{`{"timeframe": ["1h"]}`}, "B C E F G", ""},
 		{[]string{`{"timeframe": ["1h"], "kind": ["direct"]}`}, "C F G", ""},
 		{[]string{`{"symbol": ["BTCUSDT", "ETHUSDT"], "timeframe": ["1h"]}`}, "B C E", ""},
-		{[]string{`{"provider": ["*_5m"]}`}, "A B D E", ""},
+		{[]string{`{"data": ["*_5m"]}`}, "A B D E", ""},
 		{[]string{`{"references": ["BTCUSDT:1h:btc_1h"], "timeframe": ["1h"]}`}, "B C E F G", "CB CE CF CG"},
 		{[]string{`{"references": ["BTCUSDT:5m:btc_5m"], "symbol": ["*USDT"], "timeframe": ["1h"]}`}, "A B C E F", "AB AC AE AF"},
 		{[]string{`{"references": ["BTCUSDT:1h:btc_1h", "SOLUSDT:1h:sol_1h"], "symbol": ["ETH*"], "timeframe": ["1h"]}`}, "C E F G", "CE CG FE FG"},
@@ -457,6 +457,8 @@ func TestRulesFactory(t *testing.T) {
 	}{
 		{"an unknown option", `{"rules": [{"refrences": ["BTCUSDT:1h:kraken"]}]}`, true,
 			[]string{`json: unknown field "refrences"`}},
+		{"the provider filter, renamed data", `{"rules": [{"provider": ["binance"]}]}`, true,
+			[]string{`json: unknown field "provider"`}},
 		{"shape errors, joined", `{"rules": [{"symbol": []}, {"references": ["x"], "pairs": "*"}]}`, true,
 			[]string{"rules[0].symbol: empty list", "rules[1]: references and pairs are exclusive"}},
 		{"unmatched names, joined", `{"rules": [{"references": ["BTCUSDT", "SOLUSDT:1h:kraken"]}]}`, true,
