@@ -76,63 +76,54 @@ type BinanceHistoricalProvider struct {
 	startTime int64
 	endTime   int64
 	done      chan struct{}
-	started   bool
+	opened    bool
+	closed    bool
 	mu        sync.Mutex
 	http      *http.Client
 }
 
-func (p *BinanceHistoricalProvider) Init(sub proto.Subscription) error {
-	p.sub = sub
+// Open checks a's timeframe and starts fetching its candles.
+func (p *BinanceHistoricalProvider) Open(a proto.Asset) (<-chan proto.MarketData, <-chan error, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 
-	if !sub.Timeframe.IsValid() {
-		return fmt.Errorf("invalid timeframe: %s", sub.Timeframe)
+	if p.opened {
+		return nil, nil, fmt.Errorf("provider already opened")
 	}
-	if _, ok := timeframeMap[sub.Timeframe]; !ok {
-		return fmt.Errorf("unsupported timeframe for Binance: %s", sub.Timeframe)
+	if !a.Timeframe.IsValid() {
+		return nil, nil, fmt.Errorf("invalid timeframe: %s", a.Timeframe)
+	}
+	if _, ok := timeframeMap[a.Timeframe]; !ok {
+		return nil, nil, fmt.Errorf("unsupported timeframe for Binance: %s", a.Timeframe)
 	}
 
 	p.data = make(chan proto.MarketData, 100)
 	p.errs = make(chan error, 10)
 	p.done = make(chan struct{})
 
-	return nil
-}
+	p.logger.Info("opening provider...")
+	p.opened = true
 
-func (p *BinanceHistoricalProvider) Start() error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if p.started {
-		return fmt.Errorf("provider already started")
-	}
-
-	p.logger.Info("starting provider...")
-	p.started = true
-
-	go p.run()
-	return nil
+	go p.run(a)
+	return p.data, p.errs, nil
 }
 
 func (p *BinanceHistoricalProvider) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if !p.started {
-		p.logger.Warn("attempting to close provider that is not started")
+	if !p.opened || p.closed {
 		return
 	}
-
-	if p.done != nil {
-		close(p.done)
-	}
-	p.started = false
+	close(p.done)
+	p.closed = true
 }
 
-func (p *BinanceHistoricalProvider) run() {
+func (p *BinanceHistoricalProvider) run(a proto.Asset) {
 	defer close(p.data)
 	defer close(p.errs)
 
-	interval := timeframeMap[p.sub.Timeframe]
+	interval := timeframeMap[a.Timeframe]
 	currentStart := p.startTime
 
 	for {
@@ -146,13 +137,13 @@ func (p *BinanceHistoricalProvider) run() {
 			break
 		}
 
-		url := p.buildURL(p.sub.Symbol, interval, currentStart)
+		url := p.buildURL(a.Symbol, interval, currentStart)
 		candles, err := p.fetchCandlesFromBinanceAPI(url)
 		if err != nil {
-			p.errs <- fmt.Errorf("failed to fetch candles for %s: %w", p.sub.Symbol, err)
+			p.errs <- fmt.Errorf("failed to fetch candles for %s: %w", a.Symbol, err)
 			return
 		}
-		p.logger.Debug(fmt.Sprintf("fetched %d candles for %s:%s", len(candles), p.sub.Symbol, string(p.sub.Timeframe)))
+		p.logger.Debug(fmt.Sprintf("fetched %d candles for %s:%s", len(candles), a.Symbol, string(a.Timeframe)))
 
 		if len(candles) == 0 {
 			break
@@ -163,10 +154,7 @@ func (p *BinanceHistoricalProvider) run() {
 				return
 			}
 
-			md := proto.MarketData{
-				Subscription: p.sub,
-				Candle:       candle,
-			}
+			md := proto.MarketData{Candle: candle}
 
 			select {
 			case p.data <- md:

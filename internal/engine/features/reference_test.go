@@ -362,9 +362,9 @@ func TestFeaturesReference(t *testing.T) {
 		return st.All[at[0]].Sub.ID() + " / " + st.All[at[1]].Sub.ID()
 	}
 
-	provs := make(map[proto.Subscription]proto.DataProvider, len(subs))
-	for _, s := range subs {
-		provs[s] = sample.Provider(t, s)
+	provs := make([]proto.DataProvider, st.Directs)
+	for i, s := range st.All[:st.Directs] {
+		provs[i] = sample.Provider(t, proto.Asset{Symbol: s.Sub.Symbol, Timeframe: s.Sub.Timeframe})
 	}
 	dp, err := data.New(st, provs, g.Lookback(), quietLog())
 	if err != nil {

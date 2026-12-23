@@ -13,8 +13,8 @@ import (
 /*
 TestLane covers a lane's chain: run under a context, each lane returns exactly its own stream's
 evaluates — Fresh at the accepted columns, Gap where a candle is missing or dropped, then Ended one
-period after the last — and closes. Its provider starts once and is closed only once the context is
-cancelled.
+period after the last — and closes. Its provider opens once, with its stream's symbol and timeframe,
+and is closed only once the context is cancelled.
 */
 func TestLane(t *testing.T) {
 	const d = day0
@@ -62,8 +62,11 @@ func TestLane(t *testing.T) {
 		if !slices.Equal(got, want[s]) {
 			t.Errorf("lane %d: evaluates %v,\nwant %v", s, got, want[s])
 		}
-		if n, c := fs[s].starts.Load(), fs[s].closes.Load(); n != 1 || c != 0 {
-			t.Errorf("lane %d: provider started %d and closed %d times, want 1 and 0", s, n, c)
+		if n, c := fs[s].opens.Load(), fs[s].closes.Load(); n != 1 || c != 0 {
+			t.Errorf("lane %d: provider opened %d and closed %d times, want 1 and 0", s, n, c)
+		}
+		if want := (proto.Asset{Symbol: st.All[s].Sub.Symbol, Timeframe: st.All[s].Sub.Timeframe}); fs[s].asset != want {
+			t.Errorf("lane %d: provider opened with %+v, want %+v", s, fs[s].asset, want)
 		}
 	}
 

@@ -26,10 +26,10 @@ func wire(cfg *config.Config, c *components, log *logger.Logger) (reg.Runnable, 
 	engineOpts["_features"] = c.features
 	engineOpts["_universes"] = c.universes
 
-	// none, one failed to build, or one without its provider: each already reported
-	depsOK := len(c.subscriptions) > 0
-	for _, sub := range c.subscriptions {
-		if _, exists := c.providers[sub]; !exists {
+	// no stream table, or a direct stream without its provider: each already reported
+	depsOK := c.streams != nil && len(c.providers) == c.streams.Directs
+	for _, p := range c.providers {
+		if p == nil {
 			depsOK = false
 		}
 	}

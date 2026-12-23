@@ -17,10 +17,16 @@ type Candle struct {
 	Volume  float64
 }
 
+// Asset is what a provider serves: one symbol at one timeframe.
+type Asset struct {
+	Symbol    string
+	Timeframe Timeframe
+}
+
+// MarketData is one candle on a provider's data channel, which belongs to one stream.
 type MarketData struct {
-	Subscription Subscription
-	Candle       Candle
-	ReceivedAt   *int64
+	Candle     Candle
+	ReceivedAt *int64
 }
 
 type DataError struct {
@@ -34,9 +40,9 @@ func (e DataError) Error() string {
 
 type DataProvider interface {
 	ID() string
-	Subscription() Subscription
-	Init(sub Subscription) error
-	Streams() (<-chan MarketData, <-chan error)
-	Start() error
+	// Open starts producing a's candles and returns its data and error channels, both closed once
+	// the provider stops, at the end of its data or after Close. A provider opens once.
+	Open(a Asset) (<-chan MarketData, <-chan error, error)
+	// Close stops an open provider. Without Open, or called again, it does nothing.
 	Close()
 }

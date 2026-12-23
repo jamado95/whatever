@@ -53,15 +53,15 @@ func newCSVProvider(t *testing.T, file string) proto.DataProvider {
 	return p
 }
 
-// firstCandle starts p and returns the first candle it sends.
-func firstCandle(t *testing.T, p proto.DataProvider) proto.Candle {
+// firstCandle opens p for a and returns the first candle it sends.
+func firstCandle(t *testing.T, p proto.DataProvider, a proto.Asset) proto.Candle {
 	t.Helper()
-	if err := p.Start(); err != nil {
-		t.Fatalf("start: %v", err)
+	data, errs, err := p.Open(a)
+	if err != nil {
+		t.Fatalf("open: %v", err)
 	}
 	defer p.Close()
 
-	data, errs := p.Streams()
 	select {
 	case md, ok := <-data:
 		if !ok {
@@ -74,38 +74,70 @@ func firstCandle(t *testing.T, p proto.DataProvider) proto.Candle {
 	return proto.Candle{}
 }
 
-// TestInitFillsTemplate covers the file template: filled from the subscription, or read as written.
-func TestInitFillsTemplate(t *testing.T) {
+// TestOpenFillsTemplate covers the file template: filled from the asset, or read as written.
+func TestOpenFillsTemplate(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "BTCUSDT-1h.csv"), []byte(csvRow), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	sub := proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "binance"}
+	btc1h := proto.Asset{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h}
 
 	for name, file := range map[string]string{
 		"template":        filepath.Join(dir, "{symbol}-{timeframe}.csv"),
 		"no placeholders": filepath.Join(dir, "BTCUSDT-1h.csv"),
 	} {
 		t.Run(name, func(t *testing.T) {
-			p := newCSVProvider(t, file)
-			if err := p.Init(sub); err != nil {
-				t.Fatalf("init: %v", err)
-			}
-			if c := firstCandle(t, p); c.OpenTs != 1704067200000 {
+			if c := firstCandle(t, newCSVProvider(t, file), btc1h); c.OpenTs != 1704067200000 {
 				t.Fatalf("OpenTs = %d, want 1704067200000", c.OpenTs)
 			}
 		})
 	}
 }
 
-// TestInitMissingFilledFile names the filled path, not the template.
-func TestInitMissingFilledFile(t *testing.T) {
+// TestOpenMissingFilledFile names the filled path, not the template.
+func TestOpenMissingFilledFile(t *testing.T) {
 	dir := t.TempDir()
 	p := newCSVProvider(t, filepath.Join(dir, "{symbol}-{timeframe}.csv"))
 
-	err := p.Init(proto.Subscription{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "binance"})
+	_, _, err := p.Open(proto.Asset{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m})
 	want := filepath.Join(dir, "ETHUSDT-5m.csv")
 	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("init error = %v, want it to name %s", err, want)
+		t.Fatalf("open error = %v, want it to name %s", err, want)
+	}
+}
+
+// TestOpenOnce covers the lifecycle: a second Open is an error; Close without Open, and Close twice,
+// do nothing; Close stops the provider, closing its channels.
+func TestOpenOnce(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "BTCUSDT-1h.csv")
+	if err := os.WriteFile(file, []byte(csvRow), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	btc1h := proto.Asset{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h}
+
+	p := newCSVProvider(t, file)
+	p.Close()
+	data, errs, err := p.Open(btc1h)
+	if err != nil {
+		t.Fatalf("open after Close without Open: %v", err)
+	}
+	if _, _, err := p.Open(btc1h); err == nil {
+		t.Error("second Open succeeded")
+	}
+
+	p.Close()
+	p.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for range data {
+		}
+		for range errs {
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("channels not closed within 1s of Close")
 	}
 }

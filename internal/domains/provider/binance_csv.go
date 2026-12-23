@@ -42,7 +42,7 @@ func init() {
 }
 
 type BinanceCSVConfig struct {
-	File string `json:"file"` // a path; {symbol} and {timeframe} are filled from the subscription at Init
+	File string `json:"file"` // a path; {symbol} and {timeframe} are filled from the asset at Open
 }
 
 func (c *BinanceCSVConfig) Validate() error {
@@ -54,59 +54,50 @@ func (c *BinanceCSVConfig) Validate() error {
 
 type BinanceCSVProvider struct {
 	baseProvider
-	file    string // the configured template
-	path    string // file, filled at Init
-	started bool
-	done    chan struct{}
-	mu      sync.Mutex
+	file   string // the configured template
+	path   string // file, filled at Open
+	opened bool
+	closed bool
+	done   chan struct{}
+	mu     sync.Mutex
 }
 
-func (p *BinanceCSVProvider) Init(sub proto.Subscription) error {
-	p.sub = sub
+// Open fills the file template from a, checks the file exists and starts reading it.
+func (p *BinanceCSVProvider) Open(a proto.Asset) (<-chan proto.MarketData, <-chan error, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 
-	if p.file == "" {
-		return fmt.Errorf("no file configured")
+	if p.opened {
+		return nil, nil, fmt.Errorf("provider already opened")
 	}
-	p.path = strings.NewReplacer("{symbol}", sub.Symbol, "{timeframe}", string(sub.Timeframe)).Replace(p.file)
+	if p.file == "" {
+		return nil, nil, fmt.Errorf("no file configured")
+	}
+	p.path = strings.NewReplacer("{symbol}", a.Symbol, "{timeframe}", string(a.Timeframe)).Replace(p.file)
 	if _, err := os.Stat(p.path); os.IsNotExist(err) {
-		return fmt.Errorf("file does not exist: %s", p.path)
+		return nil, nil, fmt.Errorf("file does not exist: %s", p.path)
 	}
 
 	p.data = make(chan proto.MarketData, 1000)
 	p.errs = make(chan error, 1000)
 	p.done = make(chan struct{})
 
-	return nil
-}
-
-func (p *BinanceCSVProvider) Start() error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if p.started {
-		return fmt.Errorf("provider already started")
-	}
-
-	p.logger.Info("starting provider...")
-	p.started = true
+	p.logger.Info("opening provider...")
+	p.opened = true
 
 	go p.run()
-	return nil
+	return p.data, p.errs, nil
 }
 
 func (p *BinanceCSVProvider) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if !p.started {
-		p.logger.Warn("attepting to close provider that is not started")
+	if !p.opened || p.closed {
 		return
 	}
-
-	if p.done != nil {
-		close(p.done)
-	}
-	p.started = false
+	close(p.done)
+	p.closed = true
 }
 
 func (p *BinanceCSVProvider) run() {
@@ -150,10 +141,7 @@ func (p *BinanceCSVProvider) run() {
 			continue
 		}
 
-		md := proto.MarketData{
-			Subscription: p.sub,
-			Candle:       candle,
-		}
+		md := proto.MarketData{Candle: candle}
 
 		select {
 		case p.data <- md:

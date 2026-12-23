@@ -288,9 +288,10 @@ func TestInstantiateUniverses(t *testing.T) {
 
 /*
 TestInstantiateData covers building data entries: subscriptions in order, symbol by symbol across the
-timeframes, named by their entry, with derive per timeframe, one provider instance each, and the
-stream table and universes over them. A subscription failing leaves no subscriptions, table or
-universes; a provider failing is reported once per entry, which then has none.
+timeframes, named by their entry, with derive per timeframe, the stream table and universes over
+them, and one provider instance per direct stream at its index. A subscription failing leaves no
+subscriptions, table, providers or universes; a provider failing is reported once per entry, which
+then has none.
 */
 func TestInstantiateData(t *testing.T) {
 	btcUniverse := []config.UniverseConfig{rulesUniverse("btc", map[string]any{"symbol": []string{"BTC*"}})}
@@ -309,23 +310,25 @@ func TestInstantiateData(t *testing.T) {
 		}
 
 		ids := make([]string, len(c.subscriptions))
-		instances := make(map[proto.DataProvider]bool)
 		for i, s := range c.subscriptions {
 			ids[i] = s.ID()
 			if want := map[proto.Timeframe]proto.TimeframeDerivationSet{proto.Timeframe5m: derive1h}[s.Timeframe]; s.Derive != want {
 				t.Errorf("%s: derive %v, want %v", s.ID(), s.Derive.List(), want.List())
 			}
-			instances[c.providers[s]] = true
 		}
 		want := []string{"BTCUSDT:5m:a", "BTCUSDT:1h:a", "ETHUSDT:5m:a", "ETHUSDT:1h:a", "BTCUSDT:1d:b"}
 		if !slices.Equal(ids, want) {
 			t.Errorf("subscriptions %v, want %v", ids, want)
 		}
-		if delete(instances, nil); len(instances) != len(want) {
-			t.Errorf("%d provider instances, want one per subscription", len(instances))
-		}
 		if c.streams == nil || len(c.streams.All) != 7 {
-			t.Errorf("stream table %+v, want 7 streams", c.streams)
+			t.Fatalf("stream table %+v, want 7 streams", c.streams)
+		}
+		instances := make(map[proto.DataProvider]bool)
+		for _, p := range c.providers {
+			instances[p] = true
+		}
+		if delete(instances, nil); len(c.providers) != c.streams.Directs || len(instances) != len(want) {
+			t.Errorf("%d providers, %d distinct; want one instance per direct stream", len(c.providers), len(instances))
 		}
 		if _, ok := c.universes["btc"]; !ok {
 			t.Error("universe btc not resolved")
@@ -343,8 +346,9 @@ func TestInstantiateData(t *testing.T) {
 		wantErrs(t, errs,
 			`data[0] (a): derive "5m" of BTCUSDT:1h:a must be coarser than "1h"`,
 			"data[1]: missing required 'provider' field")
-		if c.subscriptions != nil || c.streams != nil || len(c.universes) != 0 {
-			t.Errorf("subscriptions %v, table %v, universes %v; want none", c.subscriptions, c.streams, c.universes)
+		if c.subscriptions != nil || c.streams != nil || c.providers != nil || len(c.universes) != 0 {
+			t.Errorf("subscriptions %v, table %v, providers %v, universes %v; want none",
+				c.subscriptions, c.streams, c.providers, c.universes)
 		}
 	})
 
@@ -358,8 +362,8 @@ func TestInstantiateData(t *testing.T) {
 		wantErrs(t, errs,
 			`data[0] (a).provider: type "ghost" not registered`,
 			`data[1] (b).provider: 'file' is required`)
-		if len(c.subscriptions) != 4 || len(c.providers) != 0 {
-			t.Errorf("%d subscriptions, %d providers; want 4 and none", len(c.subscriptions), len(c.providers))
+		if len(c.subscriptions) != 4 || slices.ContainsFunc(c.providers, func(p proto.DataProvider) bool { return p != nil }) {
+			t.Errorf("%d subscriptions, providers %v; want 4 and none", len(c.subscriptions), c.providers)
 		}
 	})
 

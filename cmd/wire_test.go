@@ -14,19 +14,18 @@ import (
 
 type stubProvider struct{}
 
-func (stubProvider) ID() string                                       { return "stub" }
-func (stubProvider) Subscription() proto.Subscription                 { return proto.Subscription{} }
-func (stubProvider) Init(proto.Subscription) error                    { return nil }
-func (stubProvider) Streams() (<-chan proto.MarketData, <-chan error) { return nil, nil }
-func (stubProvider) Start() error                                     { return nil }
-func (stubProvider) Close()                                           {}
+func (stubProvider) ID() string { return "stub" }
+func (stubProvider) Open(proto.Asset) (<-chan proto.MarketData, <-chan error, error) {
+	return nil, nil, nil
+}
+func (stubProvider) Close() {}
 
 func stubComponents() *components {
 	subs := []proto.Subscription{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"}}
 	return &components{
 		subscriptions: subs,
 		streams:       proto.NewStreams(subs),
-		providers:     map[proto.Subscription]proto.DataProvider{subs[0]: stubProvider{}},
+		providers:     []proto.DataProvider{stubProvider{}},
 	}
 }
 
@@ -46,8 +45,8 @@ func TestWireResolved(t *testing.T) {
 	}
 }
 
-// A subscription without its provider skips the engine: the provider's error is already reported.
-func TestWireSubscriptionWithoutProvider(t *testing.T) {
+// A direct stream without its provider skips the engine: the provider's error is already reported.
+func TestWireStreamWithoutProvider(t *testing.T) {
 	c := stubComponents()
 	clear(c.providers)
 
@@ -142,10 +141,11 @@ func TestWireInjectsExporter(t *testing.T) {
 	}
 }
 
-// A subscription that failed to build skips the engine: its error is already reported.
-func TestWireWithoutSubscriptions(t *testing.T) {
+// No stream table, as when a subscription failed to build, skips the engine: its error is already
+// reported.
+func TestWireWithoutStreamTable(t *testing.T) {
 	c := stubComponents()
-	c.subscriptions = nil
+	c.subscriptions, c.streams = nil, nil
 	eng, errs := wire(wireConfig(), c, testLogger())
 	if len(errs) != 0 {
 		t.Errorf("errors %v, want none", errs)

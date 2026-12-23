@@ -73,18 +73,16 @@ func ReferenceOf(t testing.TB, symbols []string, tfs ...proto.Timeframe) *Sample
 	return s
 }
 
-// Provider is a binance_csv provider over sub's symbol and timeframe in the sample, initialised for sub.
-func (s *Sample) Provider(t testing.TB, sub proto.Subscription) proto.DataProvider {
+// Provider is a binance_csv provider over a's symbol and timeframe in the sample, unopened: the data
+// layer opens it.
+func (s *Sample) Provider(t testing.TB, a proto.Asset) proto.DataProvider {
 	t.Helper()
-	file, ok := s.files[series{sub.Symbol, sub.Timeframe}]
+	file, ok := s.files[series{a.Symbol, a.Timeframe}]
 	if !ok {
-		t.Fatalf("datatest: %s %s not sampled", sub.Symbol, sub.Timeframe)
+		t.Fatalf("datatest: %s %s not sampled", a.Symbol, a.Timeframe)
 	}
 	p, err := reg.Providers.Create(provider.BinanceCSVID, map[string]any{"file": file})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Init(sub); err != nil { // the engine's part
 		t.Fatal(err)
 	}
 	return p
