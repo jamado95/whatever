@@ -42,6 +42,8 @@ type fakeProvider struct {
 
 func (p *fakeProvider) ID() string { return "fake" }
 
+func (p *fakeProvider) Assets() ([]proto.Asset, error) { return nil, nil }
+
 func (p *fakeProvider) Open(a proto.Asset) (<-chan proto.MarketData, <-chan error, error) {
 	p.opens.Add(1)
 	time.Sleep(p.delay)
@@ -648,8 +650,8 @@ func TestDataPipelineReference(t *testing.T) {
 	}
 	st := table(directs)
 	provs := make([]proto.DataProvider, st.Directs)
-	for i, s := range st.All[:st.Directs] {
-		provs[i] = sample.Provider(t, proto.Asset{Symbol: s.Symbol, Timeframe: s.Timeframe})
+	for i := range provs {
+		provs[i] = sample.Provider(t)
 	}
 
 	dp, err := New(st, provs, 1, quiet())

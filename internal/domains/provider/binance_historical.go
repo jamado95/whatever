@@ -2,6 +2,7 @@ package provider
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -80,6 +81,11 @@ type BinanceHistoricalProvider struct {
 	closed    bool
 	mu        sync.Mutex
 	http      *http.Client
+}
+
+// Assets is not supported yet: it will list the venue's symbols from its API.
+func (p *BinanceHistoricalProvider) Assets() ([]proto.Asset, error) {
+	return nil, errors.New("listing assets is not supported yet")
 }
 
 // Open checks a's timeframe and starts fetching its candles.

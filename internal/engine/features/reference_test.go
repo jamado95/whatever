@@ -363,8 +363,8 @@ func TestFeaturesReference(t *testing.T) {
 	}
 
 	provs := make([]proto.DataProvider, st.Directs)
-	for i, s := range st.All[:st.Directs] {
-		provs[i] = sample.Provider(t, proto.Asset{Symbol: s.Symbol, Timeframe: s.Timeframe})
+	for i := range provs {
+		provs[i] = sample.Provider(t)
 	}
 	dp, err := data.New(st, provs, g.Lookback(), quietLog())
 	if err != nil {

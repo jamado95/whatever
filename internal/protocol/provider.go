@@ -40,6 +40,9 @@ func (e DataError) Error() string {
 
 type DataProvider interface {
 	ID() string
+	// Assets returns the assets the provider can serve, each once, in a stable order. It may do
+	// I/O, and needs no Open.
+	Assets() ([]Asset, error)
 	// Open starts producing a's candles and returns its data and error channels, both closed once
 	// the provider stops, at the end of its data or after Close. A provider opens once.
 	Open(a Asset) (<-chan MarketData, <-chan error, error)

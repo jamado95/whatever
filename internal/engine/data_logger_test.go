@@ -44,6 +44,8 @@ type barProvider struct {
 
 func (p *barProvider) ID() string { return "bars" }
 
+func (p *barProvider) Assets() ([]proto.Asset, error) { return nil, nil }
+
 func (p *barProvider) Open(proto.Asset) (<-chan proto.MarketData, <-chan error, error) {
 	p.opens.Add(1)
 	if p.openErr != nil {

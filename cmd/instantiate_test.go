@@ -350,7 +350,7 @@ func TestInstantiateData(t *testing.T) {
 
 	t.Run("a provider declared twice", func(t *testing.T) {
 		other := dataEntry("c", btc, proto.Timeframe1h)
-		other.Provider.Opts = map[string]any{"file": "y.csv"}
+		other.Provider.Opts = map[string]any{"file": "testdata/{symbol}-{timeframe}.csv"} // as written, another option
 		_, errs := instantiate(&config.Config{Data: []config.DataConfig{
 			dataEntry("a", btc, proto.Timeframe5m, proto.Timeframe1h),
 			dataEntry("b", []string{"BTCUSDT", "ETHUSDT"}, proto.Timeframe1h),

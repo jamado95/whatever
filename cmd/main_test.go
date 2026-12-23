@@ -24,7 +24,7 @@ func testLogger() *logger.Logger {
 func dataEntry(name string, symbols []string, tfs ...proto.Timeframe) config.DataConfig {
 	return config.DataConfig{
 		Name:      name,
-		Provider:  config.ComponentConfig{Type: "binance_csv", Opts: map[string]any{"file": "x.csv"}},
+		Provider:  config.ComponentConfig{Type: "binance_csv", Opts: map[string]any{"file": "./testdata/{symbol}-{timeframe}.csv"}},
 		Symbol:    symbols,
 		Timeframe: tfs,
 	}
@@ -87,14 +87,10 @@ func TestBuildUnregisteredProvider(t *testing.T) {
 }
 
 func TestBuildDataLoggerAcceptsDerivations(t *testing.T) {
+	entry := dataEntry("binance", btc, proto.Timeframe5m)
+	entry.Derive = map[proto.Timeframe]proto.TimeframeDerivationSet{proto.Timeframe5m: proto.NewTimeframeDerivationSet(proto.Timeframe1h)}
 	cfg := &config.Config{
-		Data: []config.DataConfig{{
-			Name:      "binance",
-			Provider:  config.ComponentConfig{Type: "binance_csv", Opts: map[string]any{"file": "x.csv"}},
-			Symbol:    btc,
-			Timeframe: []proto.Timeframe{proto.Timeframe5m},
-			Derive:    map[proto.Timeframe]proto.TimeframeDerivationSet{proto.Timeframe5m: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
-		}},
+		Data:   []config.DataConfig{entry},
 		Engine: config.EngineConfig{Type: "data_logger"},
 	}
 	eng, errs := build(cfg, testLogger())
