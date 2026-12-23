@@ -3,7 +3,7 @@
 ## Topic
 
 The data layer as the engine's first layer: a distinct module, `internal/engine/data`, that turns
-subscriptions and provider instances into in-order, status-tagged frames, and owns the
+the stream table and provider instances into in-order, status-tagged frames, and owns the
 `FrameBuffer` every other layer reads and writes through. Continuation of [[data-layer]], which
 covers providers and venue normalisation; the runtime model it serves — synchronous step per
 frame, status semantics, clock split — is in [[pipeline-runtime]].
@@ -24,7 +24,7 @@ Done: the v1 path was deleted by `docs/plans/v1-retirement.md`. Sites as they we
 | `OrderedFanIn` linear-scan merge | `internal/flow/pipe/fanout.go` | Not used by the data layer — per-stream ring capacity bounds skew; deleted with `SynchronizerV2` |
 | `Ticker` gate on the synchronizer output | `internal/engine/ticker.go` | Engine-side pacer ([[pipeline-runtime]]) |
 | Per-candle `map[string]any` snapshot | `internal/protocol/snapshot.go` | `FrameBuffer` feature entries |
-| Independent subscriptions per timeframe | `config.json` | Direct subscriptions at the grid timeframe or a multiple; derivations declared inside the direct subscription |
+| Independent subscriptions per timeframe | `config.json` | Direct streams at the grid timeframe or a multiple; derivations declared per data entry |
 | Multi-timeframe column machinery (period map, owning columns, `2 × coarsest` window) | `internal/flow/align/synchronizer_v2.go` | Per-stream period (due columns, last close); the window gives way to per-stream ring capacity |
 
 ### Rolling aggregation semantics
@@ -35,7 +35,7 @@ closed-candles-only decision.
 
 - **Window span ≠ period.** Rolling 1h from 1m covers 60 minutes, updates every minute, and occupies the
   grid as a 1m stream. A derived stream updates at every close of its source — rolling 1d from a
-  direct 1h updates hourly. The derived subscription's `Timeframe` is the window.
+  direct 1h updates hourly. A derived stream's `Timeframe` is the window.
 - **Stepped history.** Consecutive rolling candles share `W−1` base candles. 14 hourly periods
   ending now means every 60th rolling candle (`t, t−60, t−120, …`) — hourly bars phase-shifted to the
   current minute, not the last 14 rolling candles. Reads derive this step from the timeframe
@@ -50,7 +50,7 @@ closed-candles-only decision.
 
 ### Period: direct streams coarser than the grid
 
-The grid is the finest direct timeframe. A direct subscription may be coarser — a source without
+The grid is the finest direct timeframe. A direct stream may be coarser — a source without
 finer data — and each stream updates at its own period:
 
 ```
@@ -90,8 +90,8 @@ construction, one provider stream.
 ### Module and stages
 
 - **Module `internal/engine/data`.** In: the stream table (`proto.Streams`, built by the composition
-  root) and provider instances, initialised by the engine and keyed by their direct subscription.
-  Out: in-order frame events and the `FrameBuffer`.
+  root) and one unopened provider instance per direct stream, by its index. Out: in-order frame
+  events and the `FrameBuffer`.
 - **Stage order.** Per direct stream, a lane, one goroutine per stage: ingest → normalise → deadline
   (live only) → align. Then one readiness stage (ready → commit) releases columns and emits their events in
   column order. Aggregation runs when the engine dequeues an event (see Consumption).
@@ -110,9 +110,9 @@ construction, one provider stream.
   called in sequence. No third-party pipeline library: the hot path needs typed channels without
   per-item boxing or wrapping.
 - **`DataPipeline` is the data layer's pipeline.** `New` instantiates a lane per direct stream — its
-  provider, normaliser and aligner — plus readiness and the aggregator; each lane starts its
-  provider, then its stages, under the layer's run context, and closes the provider when it is
-  cancelled; `Start` joins the lanes into readiness with `pipe.FanIn`. The mode is chosen per lane:
+  provider, normaliser and aligner — plus readiness and the aggregator; each lane opens its
+  provider with its stream's asset, then starts its stages, under the layer's run context, and
+  closes the provider when it is cancelled; `Start` joins the lanes into readiness with `pipe.FanIn`. The mode is chosen per lane:
   the live lane adds the deadline stage. No package-level instance and no generic pipeline tooling
   (`pipe.Pipeline` with `Lanes` / `Then`): `DataPipeline` is the typed pipeline instance.
 
@@ -126,7 +126,7 @@ construction, one provider stream.
 - **Monotonicity is by column**, not `CloseTs`: two closes in one column would write one slot twice.
 - **The span may fall short of the timeframe, never exceed it** — under ceilDiv a close past its
   boundary would land one column late. The span check also catches a file wired to the wrong
-  subscription.
+  stream.
 - **Drops are logged once per rule per lane, then summarised** when the lane ends; identical
   duplicates are only counted.
 - **Lane items carry column and candle**; live adds the deadline stage's `Pending` markers. A lane
@@ -188,17 +188,18 @@ construction, one provider stream.
 - **The grid is the finest direct timeframe**, computed when the stream table is built. Every
   direct timeframe is a multiple of it by the closed timeframe enum.
 - **Derivations are declared per data entry, keyed by direct timeframe** —
-  `"derive": {"5m": ["1h", "1d"]}` ([[sources]]), held in each direct subscription's
-  `proto.Subscription.Derive` as a `TimeframeDerivationSet` (a `uint8` bitmap, so `Subscription`
-  stays small and comparable). Rolling windows only; a coarse direct stream is a source like any
-  other.
+  `"derive": {"5m": ["1h", "1d"]}` ([[sources]]), passed to `proto.NewStreams` per entry, by its
+  name, as a `TimeframeDerivationSet` (a `uint8` bitmap) per direct timeframe: every direct stream of
+  the entry at that timeframe derives its windows. Rolling windows only; a coarse direct stream is a
+  source like any other.
 - **Config parsing validates data entries:** names are unique, so stream IDs are — a symbol may have
   several direct timeframes in one entry; each derived window is coarser than its timeframe and a
   multiple of it; entry names may not start with `derived_`.
 - **The stream table is its own protocol domain** (`proto.NewStreams`, `internal/protocol`), built
-  once by the composition root from the validated subscriptions and injected into `data.New`: one
-  stream per direct subscription and per derived window, direct streams first, then derived, each
-  sorted by ID. Config resolves universes over it and the feature layer indexes its buffers by it, so
+  once by the composition root from each data entry's direct streams and `derive`, and injected into
+  `data.New`: one stream per direct stream and per derived window, direct streams first, then
+  derived, each sorted by ID. Each stream holds its identity: `Symbol`, `Timeframe` and `Provider`,
+  its data entry's name, joined by `ID()`. Config resolves universes over it and the feature layer indexes its buffers by it, so
   every layer shares one index space. A derived stream's ID is `symbol:timeframe:derived_<source ID>`,
   e.g. `BTCUSDT:1h:derived_BTCUSDT:1m:binance`, assigned only in `NewStreams`. Strategy references
   stay direct-only until the strategy layer decides otherwise. See § Reversed on 2026-11-01.
@@ -305,8 +306,10 @@ construction, one provider stream.
   discards. Either moves the gate past the View, so ring capacity lets align wrap onto its oldest
   bars. Safe because `Close`, like `Next`, runs on the engine goroutine once it is done with the
   View; reading a View concurrently with `Close` is a data race.
-- **Lifecycle.** The engine initialises the providers; `data.New` instantiates the layer's stages
-  without I/O; `Start` runs the lanes — a provider start failure closes the layer. `Close` is
+- **Lifecycle.** `data.New` takes one provider per direct stream and instantiates the layer's
+  stages without I/O; `Start` runs the lanes, each opening its provider with its stream's
+  `proto.Asset`, in stream-table order — an `Open` failure closes the layer and returns
+  `data: stream <ID>: open: <err>`. `Close` is
   synchronous: it cancels the layer's run context, so every lane closes its provider, discards the
   frames not yet returned — consuming each, so align stages waiting on ring capacity proceed and every
   lane ends with `Ended` — and waits for the providers to close. It never runs concurrently with
@@ -317,8 +320,9 @@ construction, one provider stream.
   waiting on ring capacity would never end. Freeing the gate is safe only then: with nothing released,
   readiness reads no View, while in a normal `Close` it still reads the View of each column it
   releases, which the gate keeps clear of align's writes.
-- **Provider errors are drained and logged by the layer** — undrained, a provider blocks on its
-  error channel — until the provider drop contract (Open Questions).
+- **Provider errors are drained and logged per lane**, with the stream's ID in a `stream` field —
+  undrained, a provider blocks on its error channel — until the provider drop contract (Open
+  Questions).
 
 ### Capacity
 
@@ -538,8 +542,8 @@ type Leg struct {
 }
 
 // Module API (stage 5; Layer renamed DataPipeline in stage 6)
-func New(providers map[proto.Subscription]proto.DataProvider, lookback int,
-    log *logger.Logger) (*DataPipeline, error) // providers initialised for their key
+func New(streams *proto.Streams, providers []proto.DataProvider, lookback int,
+    log *logger.Logger) (*DataPipeline, error) // one unopened provider per direct stream, by index
 func (dp *DataPipeline) Start() error
 func (dp *DataPipeline) Next(ctx context.Context) (frame.View[proto.Candle], error) // ErrDone at the end
 func (dp *DataPipeline) Close()
@@ -652,8 +656,8 @@ func Records[T any](v frame.View[proto.Candle], s Section[T]) []T
 - **Non-UTC-aligned bars** (deferred) — FX / equity daily bars close at a session time that moves in
   UTC with daylight saving. Options: infer an offset per stream, or place each bar at the next UTC
   due column (a delay, never early).
-- **Multiplexing providers** — `Init([]Subscription)` from [[data-layer]] still open; the module's
-  input edge should not preclude it.
+- **Multiplexing providers** — `Open` over several assets, from [[data-layer]], still open; the
+  module's input edge, one provider per direct stream, should not preclude it ([[sources]]).
 
 ## WIP
 
@@ -699,9 +703,13 @@ and `ExporterV2` (Solution).
 - The v1 path deleted: `SynchronizerV2`, `Ticker`, `FanOut`, `OrderedFanIn`, `SyncEventV2` and the v1
   engines. `data_logger` runs the module, from `configs/data_logger.json`; its `pacer` block selects a
   `timing.Pacer`, `unpaced` or `fixed` — `docs/plans/v1-retirement.md`.
+- Providers by direct stream index, each opened by its lane with its stream's asset; provider errors
+  logged per lane; streams holding their own identity —
+  [`docs/plans/sources/stage-2-identity.md`](../plans/sources/stage-2-identity.md) ([[sources]]).
 
 ## Resources
 
 - `internal/engine/data/`, `internal/protocol/provider.go`, `internal/flow/timing/pacer.go`,
   `internal/engine/pacer.go`, `cmd/wire.go`
-- Related: [[data-layer]], [[pipeline-runtime]], [[multi-subscription]], [[features]], [[config]]
+- Related: [[data-layer]], [[pipeline-runtime]], [[multi-subscription]], [[features]], [[config]],
+  [[sources]]

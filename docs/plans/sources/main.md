@@ -75,7 +75,7 @@ From [sources.md](../../discussions/sources.md) § Decisions:
 Tiered; this doc locked 2026-12-22. Stage docs live beside this one, produced iteratively:
 
 - [`stage-1-data.md`](stage-1-data.md) — *implemented 2026-12-22.*
-- `stage-2-identity.md` — *to plan.*
+- [`stage-2-identity.md`](stage-2-identity.md) — *implemented 2026-12-23.*
 - `stage-3-assets.md` — *to plan.*
 - `stage-4-rules.md` — *to plan.*
 
@@ -122,7 +122,7 @@ shape.
   - `providers` and `subscriptions` are unknown fields;
   - `make check` clean.
 
-### Stage 2 — stream identity and the provider lifecycle
+### Stage 2 — stream identity and the provider lifecycle ✅ implemented
 
 - **Goal:** `Stream` holds identity; `DataProvider` is `ID`, `Open`, `Close`; the data layer owns
   providers.
@@ -140,13 +140,13 @@ shape.
   - `cmd`: building `Stream`s and providers by index; `internal/logger`; `datatest`; tests.
 - **Boundary:** no assets yet; streams still the product of each entry's lists.
 - **Acceptance:**
-  - stream IDs and rows unchanged from stage 1, unless the derived ID format changes here;
+  - stream IDs and rows unchanged from stage 1;
   - an `Open` failure closes the layer and names its stream; lanes open in stream order;
   - the data layer's tests and the reference tests pass; benchmarks of readiness and aggregation
     no slower, recorded in the stage doc;
   - `make check` clean.
 
-### Iteration 1 — done when
+### Iteration 1 — done when ✅ met (stage 2)
 
 - Stages 1 and 2 accepted; both configs run on data entries.
 - `docs/Architecture.md` (protocol, the data layer's API), `configs/README.md` and the discussion
@@ -248,9 +248,8 @@ shape.
 
 - ~~`derive`'s shape: a map keyed by direct timeframe, or a list per entry (stage 1).~~ A map keyed
   by direct timeframe (stage 1).
-- Derived stream IDs: kept, or shortened (stage 2).
-- The manifest stream's `provider` field, holding its data entry's name: renamed `data`, or kept
-  (stage 2).
+- Derived stream IDs: kept, `symbol:timeframe:derived_<source ID>` (stage 2).
+- The manifest stream's `provider` field: kept, holding its data entry's name (stage 2).
 - The flag: `--validate-only`, or `--validate`; what `--describe` checks (stage 3).
 - `exclude` patterns; a symbol declared at only some of its entry's timeframes (stage 3).
 - The selection type's name (stage 4).

@@ -30,6 +30,9 @@ carries it.
 
 ### Code
 
+Stage 2 gave `Stream` its own identity and providers `Open` and `Close`; the list records the
+starting point.
+
 - `proto.Subscription{Symbol, Timeframe, Provider, Derive}` is a direct stream's identity, carried by
   `Stream.Sub`, `MarketData`, the exporter's `Row`, provider `Init` and the data layer's provider
   map. A derived stream carries a synthetic subscription whose `Provider` is `derived_<source ID>`.
@@ -48,7 +51,7 @@ carries it.
 
 ## Decisions
 
-Agreed 2026-12-21 to 2026-12-22.
+Agreed 2026-12-21 to 2026-12-23.
 
 - **A `data` block replaces `providers` and `subscriptions`.** A data entry is a `name`, a provider
   block, `symbol` and `timeframe` filters, and `derive`, a map keyed by the entry's direct timeframes
@@ -56,6 +59,10 @@ Agreed 2026-12-21 to 2026-12-22.
 - **A data entry's `name` is required and unique, and names its streams**: a direct stream's ID is
   `symbol:timeframe:name` (`BTCUSDT:1h:binance`). The rules' `provider` filter becomes `data`,
   matching names with globs.
+- **Derived stream IDs are kept**: `symbol:timeframe:derived_<source ID>`
+  (`BTCUSDT:1h:derived_BTCUSDT:5m:binance`). Data entry names stay barred from the `derived_` prefix.
+- **The `provider` naming stays outside the config block.** The manifest stream's `provider` field
+  and `Streams.Provider(i)` hold the data entry's name.
 - **Each provider declares its assets** through `Assets() ([]Asset, error)`: the `{Symbol,
   Timeframe}` pairs it can serve. It sits outside the lifecycle: called on an instance built from
   its entry's provider options, before any stream exists, and free to do I/O, such as listing files
@@ -74,7 +81,8 @@ Agreed 2026-12-21 to 2026-12-22.
   repeating across entries; derived IDs embed their source stream's ID.
 - **`Stream` holds its own identity; `proto.Subscription` becomes `proto.Asset{Symbol, Timeframe}`**,
   without `Provider` and `Derive`. Derived streams are table entries built from each data entry's
-  `derive`, with no synthetic asset.
+  `derive`, with no synthetic asset: `proto.NewStreams` takes the direct streams and each entry's
+  `derive` by name, applied to every direct stream of the entry at its timeframe.
 - **A provider's lifecycle is `Open` and `Close`.** `Open(a Asset) (<-chan MarketData, <-chan
   error, error)` returns its channels and starts producing, replacing `Init`, `Streams()` and
   `Start`. Its lane calls it when the data layer starts, so the data layer owns the whole
@@ -101,6 +109,10 @@ Plan: [`docs/plans/sources/main.md`](../plans/sources/main.md). Executed:
 - [`stage-1-data.md`](../plans/sources/stage-1-data.md) — the `data` block in place of `providers`
   and `subscriptions`, one provider instance per stream, `binance_csv`'s file template, the rules'
   `data` filter. Executed 2026-12-22.
+- [`stage-2-identity.md`](../plans/sources/stage-2-identity.md) — `Stream` holding its identity,
+  `proto.Asset`, `NewStreams` from the direct streams and each entry's `derive`; `DataProvider` as
+  `ID`, `Open` and `Close`, each lane opening its provider, providers by direct stream index.
+  Executed 2026-12-23.
 
 Shapes for the stages to come:
 
@@ -144,11 +156,6 @@ direct stream ──factory, inert──▶ provider instance ──Open, by its
 
 ## Open Questions
 
-- **Derived stream IDs.** Keep `BTCUSDT:1h:derived_BTCUSDT:5m:binance`, or shorten them now that no
-  synthetic subscription constrains them; data entry names stay barred from the `derived_` prefix
-  while derived IDs use it.
-- **The manifest stream's `provider` field**, which will hold its data entry's name: renamed `data`,
-  or kept.
 - **Multiplexing.** One provider instance per direct stream now; one per data entry for a venue that
   multiplexes symbols on one socket, `Open` taking several assets and returning a channel pair each
   ([[data-layer]]).
@@ -171,20 +178,21 @@ direct stream ──factory, inert──▶ provider instance ──Open, by its
 
 - Design agreed 2026-12-21 to 2026-12-22. Main plan locked 2026-12-22, tiered:
   [`docs/plans/sources/main.md`](../plans/sources/main.md). Stage 1,
-  [`stage-1-data.md`](../plans/sources/stage-1-data.md), implemented 2026-12-22. Next: the stage-2
-  doc (stream identity and the provider lifecycle).
+  [`stage-1-data.md`](../plans/sources/stage-1-data.md), implemented 2026-12-22. Stage 2,
+  [`stage-2-identity.md`](../plans/sources/stage-2-identity.md), implemented 2026-12-23: iteration 1
+  done. Next: the stage-3 doc (assets and filtered streams).
 - Later stages still update: [[config]] (§ Dry run, universes as components), [[features]]
-  (§ Universes, § Feature layer), [[protocol]] (`Subscription`, `Universe`), [[data-layer]]
-  § Contract (`DataProvider`), [[data-layer-v2]] (the lifecycle), [[multi-subscription]] §3 (the
-  validation split), [[ui]] (the Config view's universes), `docs/Architecture.md` (§ Design Rules:
-  the dry run; `internal/domains/universe` and the registry's `Universes`), `configs/README.md` (the
-  mistake validation misses today), `docs/Commands.md` (validation), and the UI's manifest parser
-  (`ui/src/parsers/manifest.ts`, `ui/src/model/manifest.ts`), which reads `engine.universes`.
+  (§ Universes, § Feature layer), [[protocol]] (`Universe`), [[data-layer]] § Contract
+  (`Assets()`), [[multi-subscription]] §3 (the validation split), [[ui]] (the Config view's
+  universes), `docs/Architecture.md` (§ Design Rules: the dry run; `internal/domains/universe` and
+  the registry's `Universes`), `configs/README.md` (the mistake validation misses today),
+  `docs/Commands.md` (validation), and the UI's manifest parser (`ui/src/parsers/manifest.ts`,
+  `ui/src/model/manifest.ts`), which reads `engine.universes`.
 
 ## Resources
 
 - `internal/config/config.go`, `cmd/instantiate.go`, `cmd/wire.go`
-- `internal/protocol/subscription.go`, `stream.go`, `universe.go`, `provider.go`, `exporter.go`,
+- `internal/protocol/timeframe.go`, `stream.go`, `universe.go`, `provider.go`, `exporter.go`,
   `manifest.go`, `monitor.go`
 - `internal/domains/universe/rules.go`, `internal/engine/features/expand.go`, `graph.go`,
   `internal/protocol/feature/view.go` (`PairTable`)

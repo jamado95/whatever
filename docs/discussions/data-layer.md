@@ -16,20 +16,24 @@ and the `FrameBuffer`. This document remains the reference for providers and ven
 
 ### Contract
 
-`proto.DataProvider` (`internal/protocol/provider.go:70`) is a four-phase lifecycle:
+`proto.DataProvider` (`internal/protocol/provider.go`) is `ID`, `Open` and `Close`:
 
 ```
-Init(sub Subscription) -> Streams() (<-chan MarketData, <-chan error) -> Start() -> Close()
+Open(a Asset) (<-chan MarketData, <-chan error, error) -> Close()
 ```
 
-`Init` allocates channels and validates configuration; `Streams` hands out the read ends; `Start`
-spawns the producing goroutine; `Close` signals a `done` channel. Channels are created in `Init`,
-so `Streams` must be called after `Init` — this ordering is implicit, not enforced by the type.
+`Open` checks the provider's configuration against the asset, creates its channels, starts the
+producing goroutine and returns the read ends; both close once the provider stops, at the end of its
+data or after `Close`. A provider opens once: a second `Open` is an error. `Close` signals a `done`
+channel; without `Open`, or called again, it does nothing. Each lane of the data layer opens its
+provider with its stream's asset when the layer starts ([[data-layer-v2]] § Consumption).
 
 Normalised types (`internal/protocol/provider.go`):
 - `Candle{OpenTs, CloseTs, Open, High, Low, Close, Volume}` — OHLCV only, ms epoch timestamps.
-- `MarketData{Symbol, ProviderID, Timeframe, Candle, ReceivedAt *int64}`.
-- `Subscription{Symbol, Timeframe}` — exactly one symbol and one timeframe per provider instance.
+- `MarketData{Candle, ReceivedAt *int64}` — a provider's data channel belongs to one stream, so it
+  names none.
+- `Asset{Symbol, Timeframe}` — what a provider serves: exactly one symbol and one timeframe per
+  provider instance.
 - `Timeframe` is a closed enum (`1m`, `5m`, `15m`, `1h`, `1d`) with `IsValid()`.
 
 ### Implementations
@@ -40,8 +44,8 @@ Normalised types (`internal/protocol/provider.go`):
 | `binance_historical` | `internal/domains/provider/binance_historical.go` | Compiles and runs, but see "start/end window" below. |
 | live / websocket | — | Does not exist. |
 
-Both providers push into a 100-buffered `data` channel and a 10-buffered `errs` channel, and
-select on `done` to abort. `binance_historical` paginates by 1000-candle pages,
+`binance_csv` pushes into 1000-buffered `data` and `errs` channels, `binance_historical` into a
+100-buffered `data` and a 10-buffered `errs` channel; both select on `done` to abort. `binance_historical` paginates by 1000-candle pages,
 advancing `startTime` to `lastCandle.CloseTs + 1`.
 
 Auxiliary tooling exists outside the engine: `cmd/scripts/binance_download_klines` fetches the CSVs
@@ -59,10 +63,11 @@ that `binance_csv` reads, and `cmd/scripts/binance_market_info/` queries symbols
    `Timestamp()` deliberately uses `CloseTs` (event time) instead — see Decisions.
 3. **No retry, backoff or rate limiting** in the HTTP provider. A single non-200 response pushes
    one error and terminates the stream permanently (`binance_historical.go:157`).
-4. **One subscription per provider instance.** Multi-symbol operation requires N provider
-   instances, and the engine layer only wires one (see [[engine]]).
-5. **Close-before-Start** logs a warning and leaves `done` open; the lifecycle is not idempotent in
-   both directions.
+4. **One asset per provider instance.** The composition root builds one instance per direct
+   stream from its data entry's provider block ([[sources]]); a venue that multiplexes symbols on one
+   socket still gets one connection per stream.
+5. **Close-before-Start.** ~~Resolved~~ — `Close` without `Open`, or called again, does nothing; a
+   second `Open` is an error ([[sources]] stage 2).
 6. **CSV parsing assumes headerless files.** Binance has added header rows to some newer archive
    files; those would emit a parse error per file rather than being skipped. Currently benign
    because the local `data/` archives are headerless.
@@ -81,8 +86,9 @@ that `binance_csv` reads, and `cmd/scripts/binance_market_info/` queries symbols
 - **Providers are registry-constructed from `map[string]any` options**, uniform with every other
   component; each declares a config struct decoded strictly — see [[config]], and [[engine]] for
   the DI side.
-- **Providers are unbounded streams.** `Init` takes no limit; run length is bounded by the engine
-  (e.g. the `data_logger` frame limit), which closes providers — see [[engine]].
+- **Providers are unbounded streams.** `Open` takes no limit; run length is bounded by the engine
+  (e.g. the `data_logger` frame limit), which closes the data layer and its providers — see
+  [[engine]].
 
 ## Solution
 
@@ -93,13 +99,13 @@ unpaced and fixed-interval replay.
 
 Options considered for the multi-symbol problem:
 
-- **N provider instances, one per subscription** (implicit today). Simple, no interface change,
-  but instance count grows with symbols × timeframes and each carries its own HTTP client and
-  goroutine. Fan-in has to happen in the engine.
-- **`Init([]Subscription)` — one provider, many streams.** Fewer connections (important for
+- **N provider instances, one per direct stream** (today). Simple, no interface change, but
+  instance count grows with symbols × timeframes and each carries its own HTTP client and
+  goroutine. Each lane reads its own provider.
+- **`Open` over several assets — one provider, many streams.** Fewer connections (important for
   websockets, where venues multiplex many symbols on one socket), but the provider must then
-  either interleave into one channel (requiring downstream demux) or return a channel per
-  subscription (changing `Streams()`).
+  either interleave into one channel (requiring downstream demux) or return a channel pair per
+  asset.
 - **Provider returns a keyed map of channels.** Most explicit, largest interface change.
 
 Not yet decided. The websocket provider is the forcing function — venue-side multiplexing makes
@@ -107,7 +113,7 @@ option 2 or 3 substantially more natural, so this should be settled before that 
 
 ## Open Questions
 
-- Multi-symbol: which of the three options above? Does `Subscription` need to carry a venue/market identifier once we have more than Binance?
+- Multi-symbol: which of the three options above? Does `Asset` need to carry a venue/market identifier once we have more than Binance?
 - Non-candle data: tick, trade and order-book snapshots do not fit `Candle`. Does `MarketData`
   become an interface / sum type, or do we add parallel `TickData`/`BookData` streams with their
   own provider interface?
@@ -131,4 +137,4 @@ option 2 or 3 substantially more natural, so this should be settled before that 
 - `docs/Protocol.md` § Data layer
 - `cmd/scripts/binance_download_klines/`, `cmd/scripts/README.md`
 - Related: [[data-layer-v2]] (continuation), [[features]] (consumer of `MarketData`), [[engine]]
-  (lifecycle and pacing)
+  (lifecycle and pacing), [[sources]] (data entries, `Asset`)

@@ -323,4 +323,4 @@ A missing CSV file passes `make validate` and fails when the run starts:
 
 | Mistake | Error |
 |---|---|
-| A missing CSV file | `provider of NOPEUSDT:1h:binance: init: file does not exist: ./data/binance/NOPEUSDT/NOPEUSDT-1h-2024-01.csv` |
+| A missing CSV file | `data: stream NOPEUSDT:1h:binance: open: file does not exist: ./data/binance/NOPEUSDT/NOPEUSDT-1h-2024-01.csv` |

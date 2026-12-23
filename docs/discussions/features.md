@@ -286,11 +286,11 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
   explicit-pairs rule takes no filter.
 - **Filters:** symbol and data (data entry names), both with globs (`*USDT`, `binance*`); timeframe;
   kind (direct / derived). A list is OR, fields are AND, an absent field does not constrain.
-- **A named stream is its stream ID** — a direct stream's subscription ID (`BTCUSDT:1h:binance`), a
-  derived stream's `symbol:timeframe:derived_<source ID>` (`BTCUSDT:1h:derived_BTCUSDT:5m:binance`)
-  — so a name matches at most one stream, and one that matches none is an error. Filters match a
-  derived stream by its own timeframe and its source's data entry. Stream IDs are unique by
-  construction, so no rule on derivations is needed.
+- **A named stream is its stream ID** — a direct stream's `symbol:timeframe:name`
+  (`BTCUSDT:1h:binance`), a derived stream's `symbol:timeframe:derived_<source ID>`
+  (`BTCUSDT:1h:derived_BTCUSDT:5m:binance`) — so a name matches at most one stream, and one that
+  matches none is an error. Filters match a derived stream by its own timeframe and its source's
+  data entry. Stream IDs are unique by construction, so no rule on derivations is needed.
 - **No rules over both ends of a pair.** Same-timeframe pairs come from one `*` rule per timeframe.
 
 ### Reversed on 2026-11-03
@@ -388,7 +388,7 @@ coordinates, for the run manifest ([[ui]]). The stages above name components as 
 |---|---|---|---|
 | Contract | `Feature`, `Bind[T]`, binder and `Input` handles | — | `internal/protocol/feature` |
 | Feature types | Pure maths; a factory returning a `Feature`, registered under the base ID | — | `internal/domains/features` |
-| Stream table | One entry per direct subscription and derived window; the index space of every layer | Composition root | `internal/protocol` |
+| Stream table | One entry per direct stream and derived window, each holding its symbol, timeframe and data entry; the index space of every layer | Composition root | `internal/protocol` |
 | Registry, config and universes | Type → factory; variants decoded strictly; `universes` block, `universe` per feature; universes built by their type | Config parse, composition root | `internal/registry`, `internal/config`, `internal/domains/universe` (universe types) |
 | Expansion | Variants × dependency variants × coordinates; validation; composed IDs; each variant's value type recovered; every node bound; the `Graph` | Engine construction | `internal/engine/features` (pure function) |
 | Feature engine | Allocate the rings (`frame.Buffer[T]` per composed ID), one candle copy per stream and each dependency's copies, due-pattern schedules; `Step(view)` | `Run`, then each frame | `internal/engine/features` |
