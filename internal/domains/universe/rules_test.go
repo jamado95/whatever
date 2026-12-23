@@ -25,14 +25,15 @@ const (
 
 // testStreams is a table on two data entries, binance and kraken, with a derived 1h window on each.
 func testStreams() *proto.Streams {
-	derive1h := proto.NewTimeframeDerivationSet(proto.Timeframe1h)
-	return proto.NewStreams([]proto.Subscription{
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "binance", Derive: derive1h},
+	derive1h := map[proto.Timeframe]proto.TimeframeDerivationSet{
+		proto.Timeframe5m: proto.NewTimeframeDerivationSet(proto.Timeframe1h)}
+	return proto.NewStreams([]proto.Stream{
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "binance"},
 		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "kraken"},
 		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "binance"},
-		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "kraken", Derive: derive1h},
+		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "kraken"},
 		{Symbol: "ETHBTC", Timeframe: proto.Timeframe1h, Provider: "kraken"},
-	})
+	}, map[string]map[proto.Timeframe]proto.TimeframeDerivationSet{"binance": derive1h, "kraken": derive1h})
 }
 
 func mustIndex(t *testing.T, st *proto.Streams, id string) int {
@@ -75,11 +76,11 @@ func errList(err error) []error {
 func render(st *proto.Streams, r proto.Universe) string {
 	streams := make([]string, len(r.Index))
 	for i, s := range r.Index {
-		streams[i] = st.All[s].Sub.ID()
+		streams[i] = st.All[s].ID()
 	}
 	pairs := make([]string, len(r.Pairs))
 	for i, p := range r.Pairs {
-		pairs[i] = st.All[p[0]].Sub.ID() + " ~ " + st.All[p[1]].Sub.ID()
+		pairs[i] = st.All[p[0]].ID() + " ~ " + st.All[p[1]].ID()
 	}
 	return fmt.Sprintf("streams %v\npairs %v", streams, pairs)
 }
@@ -347,13 +348,14 @@ var readme = map[string]string{
 
 // readmeStreams is the table of the guide's two example data entries, five direct streams.
 func readmeStreams() *proto.Streams {
-	derive1h := proto.NewTimeframeDerivationSet(proto.Timeframe1h)
-	return proto.NewStreams([]proto.Subscription{
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "intraday", Derive: derive1h},
+	return proto.NewStreams([]proto.Stream{
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "intraday"},
 		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "hourly"},
-		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "intraday", Derive: derive1h},
+		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "intraday"},
 		{Symbol: "SOLUSDT", Timeframe: proto.Timeframe1h, Provider: "hourly"},
 		{Symbol: "ETHBTC", Timeframe: proto.Timeframe1h, Provider: "hourly"},
+	}, map[string]map[proto.Timeframe]proto.TimeframeDerivationSet{
+		"intraday": {proto.Timeframe5m: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
 	})
 }
 

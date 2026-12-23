@@ -44,15 +44,15 @@ func TestJSONLExporter(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	sub := proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"}
+	st := proto.Stream{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"}
 	features := map[string]any{
 		"x":    1.5,
 		"r":    returns{Simple: 0.1, Log: 0.09},
 		"corr": map[string]any{"ETHUSDT:1h:eth_1h": 0.5},
 	}
 	rows := []proto.Row{
-		{Sub: sub, Candle: proto.Candle{CloseTs: 100, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 10}, Features: features},
-		{Sub: sub, Candle: proto.Candle{CloseTs: 200, Open: 1.5, High: 1.5, Low: 1.5, Close: 1.5}},
+		{Stream: st, Candle: proto.Candle{CloseTs: 100, Open: 1, High: 2, Low: 0.5, Close: 1.5, Volume: 10}, Features: features},
+		{Stream: st, Candle: proto.Candle{CloseTs: 200, Open: 1.5, High: 1.5, Low: 1.5, Close: 1.5}},
 	}
 	for _, r := range rows {
 		if err := e.Export(r); err != nil {
@@ -119,9 +119,9 @@ func TestJSONLExporterManifest(t *testing.T) {
 		if err := e.Init(); err != nil {
 			t.Fatal(err)
 		}
-		sub := proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"}
+		st := proto.Stream{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"}
 		for _, ts := range []int64{100, 200} {
-			if err := e.Export(proto.Row{Sub: sub, Candle: proto.Candle{CloseTs: ts}}); err != nil {
+			if err := e.Export(proto.Row{Stream: st, Candle: proto.Candle{CloseTs: ts}}); err != nil {
 				t.Fatal(err)
 			}
 		}

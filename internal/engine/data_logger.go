@@ -196,7 +196,7 @@ func (e *DataLogger) consume(
 	streams := dp.Streams().All
 	ids := make([]string, len(streams))
 	for s, st := range streams {
-		ids[s] = st.Sub.ID()
+		ids[s] = st.ID()
 	}
 	updated := make([]string, 0, len(streams))
 	row := proto.Row{Features: make(map[string]any)} // the exported stream's, refilled per export
@@ -230,7 +230,7 @@ func (e *DataLogger) consume(
 				continue
 			}
 
-			row.Sub, row.Candle = st.Sub, c
+			row.Stream, row.Candle = st, c
 			fillFeatures(row.Features, fv, s, ids, byPair)
 			if err := e.exporter.Export(row); err != nil {
 				e.logger.Error(err, "exporter error")
@@ -285,7 +285,7 @@ func (e *DataLogger) Describe() proto.Manifest {
 	ids := func(index []int) []string {
 		out := make([]string, len(index))
 		for i, s := range index {
-			out[i] = e.streams.All[s].Sub.ID()
+			out[i] = e.streams.All[s].ID()
 		}
 		return out
 	}
@@ -294,12 +294,12 @@ func (e *DataLogger) Describe() proto.Manifest {
 	for i, s := range e.streams.All {
 		var source string
 		if s.Source >= 0 {
-			source = e.streams.All[s.Source].Sub.ID()
+			source = e.streams.All[s.Source].ID()
 		}
 		streams[i] = proto.StreamDescription{
-			ID:        s.Sub.ID(),
-			Symbol:    s.Sub.Symbol,
-			Timeframe: s.Sub.Timeframe,
+			ID:        s.ID(),
+			Symbol:    s.Symbol,
+			Timeframe: s.Timeframe,
 			Provider:  e.streams.Provider(i),
 			Kind:      s.Kind,
 			Source:    source,

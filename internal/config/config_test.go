@@ -120,13 +120,6 @@ func TestLoadRejectsTrailingContent(t *testing.T) {
 	}
 }
 
-func TestSubscriptionID(t *testing.T) {
-	s := proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "binance_csv"}
-	if got := s.ID(); got != "BTCUSDT:1h:binance_csv" {
-		t.Errorf("ID() = %q, want BTCUSDT:1h:binance_csv", got)
-	}
-}
-
 // TestRetiredBlocksRejected covers blocks the config no longer has: each is an unknown field.
 func TestRetiredBlocksRejected(t *testing.T) {
 	for block, field := range map[string]string{

@@ -191,12 +191,13 @@ pairs of one bar length, a rolling 1h with a direct 1h among them; an error coun
 different bar lengths and naming the first, and one for a _universe that is not a universe.
 */
 func TestSameBars(t *testing.T) {
-	st := proto.NewStreams([]proto.Subscription{
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p",
-			Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
+	st := proto.NewStreams([]proto.Stream{
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p"},
 		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
 		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "p"},
 		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
+	}, map[string]map[proto.Timeframe]proto.TimeframeDerivationSet{
+		"p": {proto.Timeframe5m: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
 	})
 	at := func(id string) int {
 		i, ok := st.Index(id)

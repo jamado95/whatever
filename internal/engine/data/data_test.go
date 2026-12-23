@@ -84,16 +84,36 @@ func (p *fakeProvider) Close() {
 	})
 }
 
-func sub(symbol string, tf proto.Timeframe, provider string, derive ...proto.Timeframe) proto.Subscription {
-	return proto.Subscription{Symbol: symbol, Timeframe: tf, Provider: provider,
-		Derive: proto.NewTimeframeDerivationSet(derive...)}
+// directStream is a direct stream and the windows it derives, for table.
+type directStream struct {
+	stream proto.Stream
+	derive proto.TimeframeDerivationSet
 }
 
-func testSubs() []proto.Subscription {
-	return []proto.Subscription{
-		sub("ETHUSDT", proto.Timeframe1d, "eth_1d"),
-		sub("BTCUSDT", proto.Timeframe1h, "btc_1h", proto.Timeframe1d),
-		sub("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h),
+func direct(symbol string, tf proto.Timeframe, provider string, derive ...proto.Timeframe) directStream {
+	return directStream{proto.Stream{Symbol: symbol, Timeframe: tf, Provider: provider},
+		proto.NewTimeframeDerivationSet(derive...)}
+}
+
+// table is the stream table over ds, each direct stream deriving its windows.
+func table(ds []directStream) *proto.Streams {
+	directs := make([]proto.Stream, len(ds))
+	derive := make(map[string]map[proto.Timeframe]proto.TimeframeDerivationSet)
+	for i, d := range ds {
+		directs[i] = d.stream
+		if derive[d.stream.Provider] == nil {
+			derive[d.stream.Provider] = make(map[proto.Timeframe]proto.TimeframeDerivationSet)
+		}
+		derive[d.stream.Provider][d.stream.Timeframe] |= d.derive
+	}
+	return proto.NewStreams(directs, derive)
+}
+
+func testDirects() []directStream {
+	return []directStream{
+		direct("ETHUSDT", proto.Timeframe1d, "eth_1d"),
+		direct("BTCUSDT", proto.Timeframe1h, "btc_1h", proto.Timeframe1d),
+		direct("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h),
 	}
 }
 
@@ -121,7 +141,7 @@ func fakes(st *proto.Streams) ([]*fakeProvider, []proto.DataProvider) {
 // startDataPipeline builds a layer over testSubs with fake providers fed by feed, and starts it.
 func startDataPipeline(t *testing.T, headroom int64, log *logger.Logger, feed func(*proto.Streams, []*fakeProvider)) (*DataPipeline, []*fakeProvider) {
 	t.Helper()
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	fs, provs := fakes(st)
 	feed(st, fs)
 	dp, err := newDataPipeline(st, provs, 20, headroom, log)
@@ -212,13 +232,13 @@ func model(buf *FrameBuffer, accepted map[int][]int64) []frame.View[proto.Candle
 }
 
 /*
-TestNew covers construction from the stream table and the provider map: a nil provider, one provider
-instance for two subscriptions and a provider outside the table's direct streams are errors; on a
+TestNew covers construction from the stream table and its providers by index: a nil provider, one
+provider instance for two streams and a count other than the direct streams' are errors; on a
 direct 1d stream, a lookback of 365 bars is accepted and 366 exceed the 365-day cap, an error naming
 the stream; the table is used as given; nothing runs.
 */
 func TestNew(t *testing.T) {
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	s5m := mustIndex(t, st, idBTC5m)
 
 	t.Run("a nil provider", func(t *testing.T) {
@@ -248,8 +268,8 @@ func TestNew(t *testing.T) {
 	})
 
 	t.Run("the 365-day cap", func(t *testing.T) {
-		daily := proto.NewStreams([]proto.Subscription{sub("BTCUSDT", proto.Timeframe1d, "btc_1d")})
-		id := daily.All[0].Sub.ID()
+		daily := table([]directStream{direct("BTCUSDT", proto.Timeframe1d, "btc_1d")})
+		id := daily.All[0].ID()
 		for _, c := range []struct {
 			lookback int
 			ok       bool
@@ -276,7 +296,7 @@ func TestNew(t *testing.T) {
 		}
 		for s, f := range fs {
 			if f.opens.Load()+f.closes.Load() != 0 {
-				t.Errorf("provider of %s opened or closed", st.All[s].Sub.ID())
+				t.Errorf("provider of %s opened or closed", st.All[s].ID())
 			}
 		}
 		if _, err := dp.Next(context.Background()); !errors.Is(err, ErrNotStarted) {
@@ -320,7 +340,7 @@ func TestDataPipelineRun(t *testing.T) {
 			want := expect(st, r, staged{fresh: accepted[s], ended: true},
 				func(x int64) proto.Candle { return bar(st, s, x) }, v.Col())
 			if g := readLeg(v, r); !sameLeg(g, want) {
-				t.Errorf("col d+%d, %s: %+v, want %+v", v.Col()-d, st.All[r].Sub.ID(), g, want)
+				t.Errorf("col d+%d, %s: %+v, want %+v", v.Col()-d, st.All[r].ID(), g, want)
 			}
 		}
 	})
@@ -425,7 +445,7 @@ already running included, even one whose align stage waits on ring capacity — 
 Close; a layer starts once, and not after Close.
 */
 func TestDataPipelineStart(t *testing.T) {
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	build := func(t *testing.T, fail func([]*fakeProvider)) (*DataPipeline, []*fakeProvider) {
 		fs, provs := fakes(st)
 		fail(fs)
@@ -542,7 +562,7 @@ ahead — meaningful under -race.
 */
 func TestDataPipelineSkew(t *testing.T) {
 	const d = day0
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	cols := map[int][]int64{
 		mustIndex(t, st, idBTC5m): span(d+1, d+2880, 1),
 		mustIndex(t, st, idBTC1h): span(d+12, d+2880, 12),
@@ -553,7 +573,7 @@ func TestDataPipelineSkew(t *testing.T) {
 		dp, _ := startDataPipeline(t, 4, quiet(), func(st *proto.Streams, fs []*fakeProvider) {
 			for s, cs := range cols {
 				fs[s].candles = bars(st, s, cs...)
-				fs[s].throttle = slices.Contains(slow, st.All[s].Sub.ID())
+				fs[s].throttle = slices.Contains(slow, st.All[s].ID())
 			}
 		})
 		dst := make([]proto.Candle, 0, 20)
@@ -577,7 +597,7 @@ the model's frames, and every leg, direct and derived, carries the last Fresh ca
 */
 func TestDataPipelineLongGap(t *testing.T) {
 	const d = day0
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	s5m, s1h, s1d := mustIndex(t, st, idBTC5m), mustIndex(t, st, idBTC1h), mustIndex(t, st, idETH1d)
 	cols := map[int][]int64{
 		s5m: slices.DeleteFunc(span(d, d+1440, 1), func(c int64) bool { return c >= d+100 && c < d+200 }),
@@ -589,7 +609,7 @@ func TestDataPipelineLongGap(t *testing.T) {
 		dp, _ := startDataPipeline(t, 4, quiet(), func(st *proto.Streams, fs []*fakeProvider) {
 			for s, cs := range cols {
 				fs[s].candles = bars(st, s, cs...)
-				fs[s].throttle = st.All[s].Sub.ID() == slow
+				fs[s].throttle = st.All[s].ID() == slow
 			}
 		})
 		got := nextAll(t, dp, func(v frame.View[proto.Candle]) {
@@ -601,7 +621,7 @@ func TestDataPipelineLongGap(t *testing.T) {
 				want := expect(st, s, staged{fresh: cols[src], ended: true},
 					func(x int64) proto.Candle { return bar(st, src, x) }, v.Col())
 				if g := readLeg(v, s); !sameLeg(g, want) {
-					t.Fatalf("slow %s, col d+%d, %s: %+v, want %+v", slow, v.Col()-d, stream.Sub.ID(), g, want)
+					t.Fatalf("slow %s, col d+%d, %s: %+v, want %+v", slow, v.Col()-d, stream.ID(), g, want)
 				}
 			}
 		})
@@ -621,15 +641,15 @@ derivation's match follows. Skipped without data/binance/BTCUSDT.
 func TestDataPipelineReference(t *testing.T) {
 	sample := datatest.Reference(t, proto.Timeframe5m, proto.Timeframe1h, proto.Timeframe1d)
 
-	subs := []proto.Subscription{
-		sub("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h, proto.Timeframe1d),
-		sub("BTCUSDT", proto.Timeframe1h, "btc_1h"),
-		sub("BTCUSDT", proto.Timeframe1d, "btc_1d"),
+	directs := []directStream{
+		direct("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h, proto.Timeframe1d),
+		direct("BTCUSDT", proto.Timeframe1h, "btc_1h"),
+		direct("BTCUSDT", proto.Timeframe1d, "btc_1d"),
 	}
-	st := proto.NewStreams(subs)
+	st := table(directs)
 	provs := make([]proto.DataProvider, st.Directs)
 	for i, s := range st.All[:st.Directs] {
-		provs[i] = sample.Provider(t, proto.Asset{Symbol: s.Sub.Symbol, Timeframe: s.Sub.Timeframe})
+		provs[i] = sample.Provider(t, proto.Asset{Symbol: s.Symbol, Timeframe: s.Timeframe})
 	}
 
 	dp, err := New(st, provs, 1, quiet())

@@ -247,7 +247,7 @@ func TestExpandUniverseOverAnotherTable(t *testing.T) {
 // TestExpandStages covers the check stages: a stage's errors arrive together and stop expansion, the
 // same on every call.
 func TestExpandStages(t *testing.T) {
-	btcID := testStreams().All[btc5m].Sub.ID()
+	btcID := testStreams().All[btc5m].ID()
 	bindErrSpecs := []feature.Spec{
 		spec("last", "", sign()), // an int variant of the type diff reads as float64
 		spec("diff", "btc", diff()),

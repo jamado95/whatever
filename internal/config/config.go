@@ -25,8 +25,8 @@ type Config struct {
 
 /*
 DataConfig is a data entry: a provider block and one direct stream per symbol × timeframe, each ID
-symbol:timeframe:name. The composition root builds each stream's subscription with
-proto.NewSubscription, and one provider instance per stream from the block.
+symbol:timeframe:name. The composition root builds its direct streams, passes them and its derive to
+proto.NewStreams, and builds one provider instance per direct stream from the block.
 */
 type DataConfig struct {
 	Name      string                                           `json:"name"`

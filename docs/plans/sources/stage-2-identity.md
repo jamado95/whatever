@@ -134,12 +134,16 @@ Closes the main plan's open items on derived stream IDs and the manifest stream'
 
 | Benchmark | Before step 1 | After step 2 |
 |---|---|---|
-| `BenchmarkReadiness/n=10` | 2519 ns/op, 0 allocs | *to record* |
-| `BenchmarkReadiness/n=100` | 42970 ns/op, 0 allocs | *to record* |
-| `BenchmarkReadiness/n=1000` | 513035 ns/op, 3 allocs | *to record* |
-| `BenchmarkAggregate/n=10` | 458.7 ns/op, 0 allocs | *to record* |
-| `BenchmarkAggregate/n=100` | 4722 ns/op, 0 allocs | *to record* |
-| `BenchmarkAggregate/n=1000` | 58174 ns/op, 0 allocs | *to record* |
+| `BenchmarkReadiness/n=10` | 2519 ns/op, 0 allocs | 2577 ns/op, 0 allocs |
+| `BenchmarkReadiness/n=100` | 42970 ns/op, 0 allocs | 43863 ns/op, 0 allocs |
+| `BenchmarkReadiness/n=1000` | 513035 ns/op, 3 allocs | 549677 ns/op, 3 allocs |
+| `BenchmarkAggregate/n=10` | 458.7 ns/op, 0 allocs | 458.7 ns/op, 0 allocs |
+| `BenchmarkAggregate/n=100` | 4722 ns/op, 0 allocs | 4754 ns/op, 0 allocs |
+| `BenchmarkAggregate/n=1000` | 58174 ns/op, 0 allocs | 61670 ns/op, 0 allocs |
+
+After step 2: medians of 5 runs. The n=1000 gap is the machine: run back to back, step 1 and step 2
+medians are within 2% (Readiness 533k and 538k, Aggregate 62.2k and 63.0k ns/op), each run's spread
+about ±3%.
 
 ## Step 1 — the provider lifecycle
 

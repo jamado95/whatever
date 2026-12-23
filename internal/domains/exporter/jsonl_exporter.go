@@ -135,9 +135,9 @@ func (e *JSONLExporter) Export(row proto.Row) error {
 		features = map[string]any{}
 	}
 	return e.encoder.Encode(rowRecord{
-		Stream:    row.Sub.ID(),
-		Symbol:    row.Sub.Symbol,
-		Timeframe: string(row.Sub.Timeframe),
+		Stream:    row.Stream.ID(),
+		Symbol:    row.Stream.Symbol,
+		Timeframe: string(row.Stream.Timeframe),
 		Timestamp: c.CloseTs,
 		Open:      c.Open,
 		High:      c.High,

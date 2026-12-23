@@ -230,10 +230,11 @@ prefixed with its universe, a joined error per part, and kept out of the map; an
 disabled-only empty universe is built.
 */
 func TestInstantiateUniverses(t *testing.T) {
-	btc := proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"}
-	eth := proto.Subscription{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "eth_1h"}
 	c := &components{
-		streams:   proto.NewStreams([]proto.Subscription{btc, eth}),
+		streams: proto.NewStreams([]proto.Stream{
+			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"},
+			{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "eth_1h"},
+		}, nil),
 		universes: make(map[string]proto.Universe),
 	}
 	// a type breaking the universe contract: its index not ascending
@@ -281,17 +282,16 @@ func TestInstantiateUniverses(t *testing.T) {
 	if names := slices.Sorted(maps.Keys(c.universes)); !slices.Equal(names, []string{"btc", "disabled_only", "unused"}) {
 		t.Errorf("resolved %v, want btc, disabled_only and unused", names)
 	}
-	if i, _ := c.streams.Index(btc.ID()); c.universes["btc"].Streams != c.streams || !slices.Equal(c.universes["btc"].Index, []int{i}) {
+	if i, _ := c.streams.Index("BTCUSDT:1h:btc_1h"); c.universes["btc"].Streams != c.streams || !slices.Equal(c.universes["btc"].Index, []int{i}) {
 		t.Errorf("btc = %+v, want stream %d over the components' table", c.universes["btc"], i)
 	}
 }
 
 /*
-TestInstantiateData covers building data entries: subscriptions in order, symbol by symbol across the
-timeframes, named by their entry, with derive per timeframe, the stream table and universes over
-them, and one provider instance per direct stream at its index. A subscription failing leaves no
-subscriptions, table, providers or universes; a provider failing is reported once per entry, which
-then has none.
+TestInstantiateData covers building data entries: their direct streams, named by their entry, and
+the windows each entry's derive gives them, in the stream table, the universes over it, and one
+provider instance per direct stream at its index. A provider failing is reported once per entry,
+which then has none.
 */
 func TestInstantiateData(t *testing.T) {
 	btcUniverse := []config.UniverseConfig{rulesUniverse("btc", map[string]any{"symbol": []string{"BTC*"}})}
@@ -309,46 +309,27 @@ func TestInstantiateData(t *testing.T) {
 			t.Fatalf("errors: %v", errs)
 		}
 
-		ids := make([]string, len(c.subscriptions))
-		for i, s := range c.subscriptions {
-			ids[i] = s.ID()
-			if want := map[proto.Timeframe]proto.TimeframeDerivationSet{proto.Timeframe5m: derive1h}[s.Timeframe]; s.Derive != want {
-				t.Errorf("%s: derive %v, want %v", s.ID(), s.Derive.List(), want.List())
-			}
+		if c.streams == nil {
+			t.Fatal("no stream table")
 		}
-		want := []string{"BTCUSDT:5m:a", "BTCUSDT:1h:a", "ETHUSDT:5m:a", "ETHUSDT:1h:a", "BTCUSDT:1d:b"}
-		if !slices.Equal(ids, want) {
-			t.Errorf("subscriptions %v, want %v", ids, want)
+		var ids []string
+		for _, s := range c.streams.All {
+			ids = append(ids, s.ID())
 		}
-		if c.streams == nil || len(c.streams.All) != 7 {
-			t.Fatalf("stream table %+v, want 7 streams", c.streams)
+		want := []string{"BTCUSDT:1d:b", "BTCUSDT:1h:a", "BTCUSDT:5m:a", "ETHUSDT:1h:a", "ETHUSDT:5m:a",
+			"BTCUSDT:1h:derived_BTCUSDT:5m:a", "ETHUSDT:1h:derived_ETHUSDT:5m:a"}
+		if !slices.Equal(ids, want) || c.streams.Directs != 5 {
+			t.Errorf("streams %v, %d direct; want %v, 5 direct", ids, c.streams.Directs, want)
 		}
 		instances := make(map[proto.DataProvider]bool)
 		for _, p := range c.providers {
 			instances[p] = true
 		}
-		if delete(instances, nil); len(c.providers) != c.streams.Directs || len(instances) != len(want) {
+		if delete(instances, nil); len(c.providers) != c.streams.Directs || len(instances) != c.streams.Directs {
 			t.Errorf("%d providers, %d distinct; want one instance per direct stream", len(c.providers), len(instances))
 		}
 		if _, ok := c.universes["btc"]; !ok {
 			t.Error("universe btc not resolved")
-		}
-	})
-
-	t.Run("a subscription failing", func(t *testing.T) {
-		bad := dataEntry("a", btc, proto.Timeframe1h)
-		bad.Derive = map[proto.Timeframe]proto.TimeframeDerivationSet{proto.Timeframe1h: proto.NewTimeframeDerivationSet(proto.Timeframe5m)}
-		c, errs := instantiate(&config.Config{
-			Data:      []config.DataConfig{bad, dataEntry("", btc, proto.Timeframe1h)},
-			Universes: btcUniverse,
-		}, testLogger())
-
-		wantErrs(t, errs,
-			`data[0] (a): derive "5m" of BTCUSDT:1h:a must be coarser than "1h"`,
-			"data[1]: missing required 'provider' field")
-		if c.subscriptions != nil || c.streams != nil || c.providers != nil || len(c.universes) != 0 {
-			t.Errorf("subscriptions %v, table %v, providers %v, universes %v; want none",
-				c.subscriptions, c.streams, c.providers, c.universes)
 		}
 	})
 
@@ -362,8 +343,8 @@ func TestInstantiateData(t *testing.T) {
 		wantErrs(t, errs,
 			`data[0] (a).provider: type "ghost" not registered`,
 			`data[1] (b).provider: 'file' is required`)
-		if len(c.subscriptions) != 4 || slices.ContainsFunc(c.providers, func(p proto.DataProvider) bool { return p != nil }) {
-			t.Errorf("%d subscriptions, providers %v; want 4 and none", len(c.subscriptions), c.providers)
+		if c.streams == nil || c.streams.Directs != 4 || slices.ContainsFunc(c.providers, func(p proto.DataProvider) bool { return p != nil }) {
+			t.Errorf("table %v, providers %v; want 4 direct streams and no provider", c.streams, c.providers)
 		}
 	})
 

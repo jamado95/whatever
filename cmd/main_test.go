@@ -41,7 +41,7 @@ func hasError(errs []error, substr string) bool {
 	return false
 }
 
-func TestBuildSingleSubscription(t *testing.T) {
+func TestBuildSingleStream(t *testing.T) {
 	cfg := &config.Config{
 		Data:   []config.DataConfig{dataEntry("binance", btc, proto.Timeframe1h)},
 		Engine: config.EngineConfig{Type: "data_logger"},
@@ -55,7 +55,7 @@ func TestBuildSingleSubscription(t *testing.T) {
 	}
 }
 
-func TestBuildMultiSubscription(t *testing.T) {
+func TestBuildMultiStream(t *testing.T) {
 	cfg := &config.Config{
 		Data:   []config.DataConfig{dataEntry("binance", btc, proto.Timeframe1m, proto.Timeframe1h)},
 		Engine: config.EngineConfig{Type: "data_logger"},
@@ -65,7 +65,7 @@ func TestBuildMultiSubscription(t *testing.T) {
 		t.Fatalf("build errors: %v", errs)
 	}
 	if eng == nil {
-		t.Fatal("expected a constructed engine for a multi-subscription config")
+		t.Fatal("expected a constructed engine for a multi-stream config")
 	}
 }
 

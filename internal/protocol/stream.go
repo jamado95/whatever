@@ -30,13 +30,23 @@ func (k *StreamKind) UnmarshalJSON(b []byte) error {
 	return fmt.Errorf("invalid stream kind %q, want one of [%s %s]", s, StreamDirect, StreamDerived)
 }
 
+// DerivedProviderPrefix marks a derived stream's Provider; data entry names may not use it.
+const DerivedProviderPrefix = "derived_"
+
 // Stream is one entry of the stream table; its index in Streams.All is its identity in every layer.
 type Stream struct {
-	Sub    Subscription // derived: symbol, window timeframe, Provider "derived_" + source ID
-	Kind   StreamKind
-	Period int64 // columns between updates: direct, timeframe / Stride; derived, its source's Period
-	Window int64 // updates per bar: direct 1; derived, source bars per window
-	Source int   // derived: index of its source stream; direct: -1
+	Symbol    string
+	Timeframe Timeframe // derived: the window
+	Provider  string    // direct: its data entry's name; derived: "derived_" + source ID
+	Kind      StreamKind
+	Period    int64 // columns between updates: direct, timeframe / Stride; derived, its source's Period
+	Window    int64 // updates per bar: direct 1; derived, source bars per window
+	Source    int   // derived: index of its source stream; direct: -1
+}
+
+// ID is the stream's canonical identity, "symbol:timeframe:provider": the name references use.
+func (s Stream) ID() string {
+	return s.Symbol + ":" + string(s.Timeframe) + ":" + s.Provider
 }
 
 // Streams is the stream table: direct streams first, then derived, each group sorted by ID. It is
@@ -49,47 +59,47 @@ type Streams struct {
 }
 
 /*
-NewStreams builds the stream table from direct subscriptions built by
-NewSubscription without errors: one stream per subscription and one per window in
-its Derive set. The grid stride is the finest direct timeframe. Nothing is
-validated here.
+NewStreams builds the stream table from the direct streams, each holding its symbol, timeframe and
+provider, and derive, each data entry's windows by provider, then by direct timeframe: one stream
+per direct stream, and one per window derive gives its provider at its timeframe. The grid stride is
+the finest direct timeframe. Nothing is validated here: config checks the data entries.
 */
-func NewStreams(subs []Subscription) *Streams {
+func NewStreams(directs []Stream, derive map[string]map[Timeframe]TimeframeDerivationSet) *Streams {
 	st := &Streams{index: make(map[string]int)}
-	for _, sub := range subs {
-		if ms := sub.Timeframe.TimeframeMs(); st.Stride == 0 || ms < st.Stride {
+	for _, d := range directs {
+		if ms := d.Timeframe.TimeframeMs(); st.Stride == 0 || ms < st.Stride {
 			st.Stride = ms
 		}
 	}
 
-	for _, sub := range subs {
+	for _, d := range directs {
 		st.All = append(st.All, Stream{
-			Sub:    sub,
-			Kind:   StreamDirect,
-			Period: sub.Timeframe.TimeframeMs() / st.Stride,
-			Window: 1,
-			Source: -1,
+			Symbol:    d.Symbol,
+			Timeframe: d.Timeframe,
+			Provider:  d.Provider,
+			Kind:      StreamDirect,
+			Period:    d.Timeframe.TimeframeMs() / st.Stride,
+			Window:    1,
+			Source:    -1,
 		})
 	}
 
-	byID := func(a, b Stream) int { return strings.Compare(a.Sub.ID(), b.Sub.ID()) }
+	byID := func(a, b Stream) int { return strings.Compare(a.ID(), b.ID()) }
 
 	slices.SortFunc(st.All, byID)
 	st.Directs = len(st.All)
 
 	var derived []Stream
 	for src, s := range st.All {
-		for _, tf := range s.Sub.Derive.List() {
+		for _, tf := range derive[s.Provider][s.Timeframe].List() {
 			derived = append(derived, Stream{
-				Sub: Subscription{
-					Symbol:    s.Sub.Symbol,
-					Timeframe: tf,
-					Provider:  DerivedProviderPrefix + s.Sub.ID(),
-				},
-				Kind:   StreamDerived,
-				Period: s.Period,
-				Window: tf.TimeframeMs() / s.Sub.Timeframe.TimeframeMs(),
-				Source: src,
+				Symbol:    s.Symbol,
+				Timeframe: tf,
+				Provider:  DerivedProviderPrefix + s.ID(),
+				Kind:      StreamDerived,
+				Period:    s.Period,
+				Window:    tf.TimeframeMs() / s.Timeframe.TimeframeMs(),
+				Source:    src,
 			})
 		}
 	}
@@ -97,7 +107,7 @@ func NewStreams(subs []Subscription) *Streams {
 	st.All = append(st.All, derived...)
 
 	for i, s := range st.All {
-		st.index[s.Sub.ID()] = i
+		st.index[s.ID()] = i
 	}
 	return st
 }
@@ -114,10 +124,10 @@ func (s *Streams) Index(id string) (int, bool) {
 	return i, ok
 }
 
-// Provider returns the provider instance feeding stream i: its own, or its source's when derived.
+// Provider returns the data entry feeding stream i: its own, or its source's when derived.
 func (s *Streams) Provider(i int) string {
 	if src := s.All[i].Source; src >= 0 {
-		return s.All[src].Sub.Provider
+		return s.All[src].Provider
 	}
-	return s.All[i].Sub.Provider
+	return s.All[i].Provider
 }

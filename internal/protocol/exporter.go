@@ -6,8 +6,8 @@ The engine fills and reuses it, so it is valid only during Export: an exporter c
 New sections, as strategy signals, are added as fields.
 */
 type Row struct {
-	Sub    Subscription // the stream's: its ID, symbol and timeframe
-	Candle Candle       // its update at the frame
+	Stream Stream // its ID, symbol and timeframe
+	Candle Candle // its update at the frame
 	// Features holds its results Fresh at the column, by composed ID. A pair result's value is a
 	// map[string]any from the other stream's ID to that pair's value.
 	Features map[string]any

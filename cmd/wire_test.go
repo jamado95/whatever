@@ -21,11 +21,9 @@ func (stubProvider) Open(proto.Asset) (<-chan proto.MarketData, <-chan error, er
 func (stubProvider) Close() {}
 
 func stubComponents() *components {
-	subs := []proto.Subscription{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"}}
 	return &components{
-		subscriptions: subs,
-		streams:       proto.NewStreams(subs),
-		providers:     []proto.DataProvider{stubProvider{}},
+		streams:   proto.NewStreams([]proto.Stream{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"}}, nil),
+		providers: []proto.DataProvider{stubProvider{}},
 	}
 }
 
@@ -141,11 +139,10 @@ func TestWireInjectsExporter(t *testing.T) {
 	}
 }
 
-// No stream table, as when a subscription failed to build, skips the engine: its error is already
-// reported.
+// No stream table, as for a config without direct streams, which Load rejects, skips the engine.
 func TestWireWithoutStreamTable(t *testing.T) {
 	c := stubComponents()
-	c.subscriptions, c.streams = nil, nil
+	c.streams = nil
 	eng, errs := wire(wireConfig(), c, testLogger())
 	if len(errs) != 0 {
 		t.Errorf("errors %v, want none", errs)

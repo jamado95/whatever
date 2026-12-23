@@ -52,7 +52,7 @@ func newFrameBuffer(streams *proto.Streams, lookback int, headroom int64) (*Fram
 		}
 		if span := bars * s.Period * s.Window * streams.Stride; span > maxHistoryMs {
 			return nil, fmt.Errorf("frame buffer: stream %s: %d bars of %s exceed the 365-day cap",
-				s.Sub.ID(), bars, s.Sub.Timeframe)
+				s.ID(), bars, s.Timeframe)
 		}
 
 		shapes[i] = frame.Shape{

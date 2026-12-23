@@ -14,12 +14,11 @@ import (
 
 // components holds every instantiated component, keyed the way wiring resolves them.
 type components struct {
-	subscriptions []proto.Subscription      // every data entry's, in order; nil when one failed
-	streams       *proto.Streams            // built once from the subscriptions; nil without them
-	providers     []proto.DataProvider      // one instance per direct stream, by its index; nil where none built
-	features      []feature.Spec            // the feature engine's variants, from reg.Features
-	universes     map[string]proto.Universe // the universes built without error, by name
-	exporter      proto.Exporter            // nil when absent or disabled
+	streams   *proto.Streams            // built once from the data entries; nil without direct streams
+	providers []proto.DataProvider      // one instance per direct stream, by its index; nil where none built
+	features  []feature.Spec            // the feature engine's variants, from reg.Features
+	universes map[string]proto.Universe // the universes built without error, by name
+	exporter  proto.Exporter            // nil when absent or disabled
 }
 
 // instantiate constructs every enabled component from the registries,
@@ -32,9 +31,8 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 		universes: make(map[string]proto.Universe),
 	}
 
-	// 0. Data entries: subscriptions, the stream table and their providers, then the universes built
-	// from the registry over the table; feature specs use only those built. A subscription failing to
-	// build leaves neither table nor providers: they would only restate its error.
+	// 0. Data entries: the stream table and its providers, then the universes built from the registry
+	// over the table; feature specs use only those built.
 	errs = append(errs, c.addData(cfg.Data, log)...)
 	if c.streams != nil {
 		for _, uc := range cfg.Universes {
@@ -58,18 +56,17 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 }
 
 /*
-addData builds each data entry of cfg, in order, prefixing its errors data[i] (name). Its
-subscriptions, symbol by symbol across its timeframes, are built with proto.NewSubscription, the
-entry's name as provider, into c.subscriptions; any of them failing leaves c.subscriptions, the
-stream table and the providers nil. A provider declared twice, equal in type, options, symbol and
-timeframe to one of an earlier entry, is an error naming both. Then the stream table is built, and
-addProviders builds each entry's providers at their streams' indices.
+addData builds each data entry of cfg, in order, prefixing its errors data[i] (name). Its direct
+streams, symbol by symbol across its timeframes with the entry's name as provider, and its derive,
+under its name, make the stream table. A provider declared twice, equal in type, options, symbol and
+timeframe to one of an earlier entry, is an error naming both. Then addProviders builds each entry's
+providers at their streams' indices.
 */
 func (c *components) addData(cfg []config.DataConfig, log *logger.Logger) []error {
 	var errs []error
-	var subs []proto.Subscription
-	entries := make([][]proto.Subscription, len(cfg)) // each entry's subscriptions
-	failed := false
+	var directs []proto.Stream
+	entries := make([][]proto.Stream, len(cfg)) // each entry's direct streams
+	derive := make(map[string]map[proto.Timeframe]proto.TimeframeDerivationSet, len(cfg))
 	declared := make(map[string]string) // provider type, options, symbol and timeframe → the entry declaring them
 
 	for i, dc := range cfg {
@@ -81,37 +78,27 @@ func (c *components) addData(cfg []config.DataConfig, log *logger.Logger) []erro
 			continue
 		}
 
-		var entry []proto.Subscription
 		for _, sym := range dc.Symbol {
 			for _, tf := range dc.Timeframe {
-				s, verrs := proto.NewSubscription(sym, tf, dc.Name, dc.Derive[tf])
-				for _, err := range verrs {
-					errs = append(errs, fmt.Errorf("%s: %w", at, err))
-				}
-				if len(verrs) > 0 {
-					failed = true
-					continue
-				}
-
 				key := fmt.Sprintf("%s %s %s %s", dc.Provider.Type, opts, sym, tf)
 				if prev, ok := declared[key]; ok {
 					errs = append(errs, fmt.Errorf("%s: %s %s is declared by %s too", at, sym, tf, prev))
 				} else {
 					declared[key] = at
 				}
-				entry = append(entry, s)
+				entries[i] = append(entries[i], proto.Stream{Symbol: sym, Timeframe: tf, Provider: dc.Name})
 			}
 		}
 
-		subs = append(subs, entry...)
-		entries[i] = entry
+		directs = append(directs, entries[i]...)
+		derive[dc.Name] = dc.Derive
 	}
 
-	if failed || len(subs) == 0 {
+	if len(directs) == 0 {
 		return errs
 	}
-	c.subscriptions = subs
-	c.streams = proto.NewStreams(subs)
+
+	c.streams = proto.NewStreams(directs, derive)
 	c.providers = make([]proto.DataProvider, c.streams.Directs)
 	for i, dc := range cfg {
 		if err := c.addProviders(config.DataPath(i, dc.Name), dc.Provider, entries[i], log); err != nil {
@@ -122,16 +109,16 @@ func (c *components) addData(cfg []config.DataConfig, log *logger.Logger) []erro
 }
 
 /*
-addProviders builds one provider of cfg per subscription of subs, each from a copy of its options,
-into c.providers at its stream's index. An unregistered type or a factory error is reported once,
-prefixed at.provider, and leaves the rest unbuilt.
+addProviders builds one provider of cfg per direct stream of directs, each from a copy of its
+options, into c.providers at the stream's index. An unregistered type or a factory error is reported
+once, prefixed at.provider, and leaves the rest unbuilt.
 */
-func (c *components) addProviders(at string, cfg config.ComponentConfig, subs []proto.Subscription, log *logger.Logger) error {
+func (c *components) addProviders(at string, cfg config.ComponentConfig, directs []proto.Stream, log *logger.Logger) error {
 	if !reg.Providers.Has(cfg.Type) {
 		return fmt.Errorf("%s.provider: type %q not registered", at, cfg.Type)
 	}
 
-	for _, s := range subs {
+	for _, s := range directs {
 		prov, err := reg.Providers.Create(cfg.Type, maps.Clone(cfg.Opts))
 		if err != nil {
 			return fmt.Errorf("%s.provider: %w", at, err)

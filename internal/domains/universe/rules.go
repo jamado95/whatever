@@ -121,8 +121,8 @@ func (r Rule) check(at string) []error {
 // matches reports whether stream i passes every filter r sets.
 func (r Rule) matches(st *proto.Streams, i int) bool {
 	s := st.All[i]
-	return globAny(r.Symbol, s.Sub.Symbol) &&
-		(len(r.Timeframe) == 0 || slices.Contains(r.Timeframe, s.Sub.Timeframe)) &&
+	return globAny(r.Symbol, s.Symbol) &&
+		(len(r.Timeframe) == 0 || slices.Contains(r.Timeframe, s.Timeframe)) &&
 		globAny(r.Data, st.Provider(i)) &&
 		(len(r.Kind) == 0 || slices.Contains(r.Kind, s.Kind))
 }

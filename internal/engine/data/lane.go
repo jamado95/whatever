@@ -36,9 +36,9 @@ func newLane(
 	st := buf.streams.All[s]
 	return &lane{
 		provider:  p,
-		asset:     proto.Asset{Symbol: st.Sub.Symbol, Timeframe: st.Sub.Timeframe},
-		id:        st.Sub.ID(),
-		log:       log.With("stream", st.Sub.ID()),
+		asset:     proto.Asset{Symbol: st.Symbol, Timeframe: st.Timeframe},
+		id:        st.ID(),
+		log:       log.With("stream", st.ID()),
 		normalise: newNormaliser(buf.streams, s, log),
 		align:     newAligner(buf, g, s),
 		closing:   closing,

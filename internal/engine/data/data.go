@@ -89,12 +89,12 @@ func newDataPipeline(
 	for i, s := range streams.All[:streams.Directs] {
 		p := providers[i]
 		if p == nil {
-			return nil, fmt.Errorf("data: stream %s has no provider", s.Sub.ID())
+			return nil, fmt.Errorf("data: stream %s has no provider", s.ID())
 		}
 		if other, shared := owner[p]; shared {
-			return nil, fmt.Errorf("data: streams %s and %s share one provider instance", other, s.Sub.ID())
+			return nil, fmt.Errorf("data: streams %s and %s share one provider instance", other, s.ID())
 		}
-		owner[p] = s.Sub.ID()
+		owner[p] = s.ID()
 		lanes = append(lanes, newLane(buf, gate, i, p, closing, log))
 	}
 

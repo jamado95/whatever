@@ -2,10 +2,10 @@ package proto
 
 // REVIEW
 type MonitorSubscription struct {
-	Subscription Subscription
-	Side         Side
-	Status       string
-	Timestamp    int64
+	Asset     Asset
+	Side      Side
+	Status    string
+	Timestamp int64
 }
 
 type Monitor interface {

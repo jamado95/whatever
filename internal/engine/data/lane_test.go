@@ -18,7 +18,7 @@ and is closed only once the context is cancelled.
 */
 func TestLane(t *testing.T) {
 	const d = day0
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	s1h, s5m, s1d := mustIndex(t, st, idBTC1h), mustIndex(t, st, idBTC5m), mustIndex(t, st, idETH1d)
 	fs, provs := fakes(st)
 
@@ -65,7 +65,7 @@ func TestLane(t *testing.T) {
 		if n, c := fs[s].opens.Load(), fs[s].closes.Load(); n != 1 || c != 0 {
 			t.Errorf("lane %d: provider opened %d and closed %d times, want 1 and 0", s, n, c)
 		}
-		if want := (proto.Asset{Symbol: st.All[s].Sub.Symbol, Timeframe: st.All[s].Sub.Timeframe}); fs[s].asset != want {
+		if want := (proto.Asset{Symbol: st.All[s].Symbol, Timeframe: st.All[s].Timeframe}); fs[s].asset != want {
 			t.Errorf("lane %d: provider opened with %+v, want %+v", s, fs[s].asset, want)
 		}
 	}
@@ -86,7 +86,7 @@ their end.
 */
 func TestLaneIndependent(t *testing.T) {
 	const d = day0
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	s1h, s5m, s1d := mustIndex(t, st, idBTC1h), mustIndex(t, st, idBTC5m), mustIndex(t, st, idETH1d)
 	fs, provs := fakes(st)
 	fs[s1h].candles = bars(st, s1h, span(d+12, d+12*1000, 12)...)
