@@ -4,7 +4,8 @@ import "encoding/json"
 
 /*
 ManifestVersion is the manifest format's version. It is bumped when a reader of the previous version
-would misread a manifest: a field removed, renamed or changing meaning. Added fields do not bump it.
+would misread a manifest: a field renamed or changing meaning. A field added or removed does not bump it:
+a reader needing a removed one fails, naming it.
 */
 const ManifestVersion = 1
 
@@ -26,16 +27,15 @@ func (m Manifest) Encode() ([]byte, error) {
 
 /*
 EngineDescription is what an engine built: its parsed options, its lookback and stride, the stream
-table, the universes and the features. Streams and features are named by ID, never by index.
+table and the features. Streams and features are named by ID, never by index.
 */
 type EngineDescription struct {
-	Type      string                         `json:"type"`
-	Options   any                            `json:"options"` // the engine's parsed options
-	Lookback  int                            `json:"lookback"`
-	StrideMs  int64                          `json:"stride_ms"`
-	Streams   []StreamDescription            `json:"streams"`   // in table order
-	Universes map[string]UniverseDescription `json:"universes"` // by name
-	Features  map[string]FeatureDescription  `json:"features"`  // by composed ID
+	Type     string                        `json:"type"`
+	Options  any                           `json:"options"` // the engine's parsed options
+	Lookback int                           `json:"lookback"`
+	StrideMs int64                         `json:"stride_ms"`
+	Streams  []StreamDescription           `json:"streams"`  // in table order
+	Features map[string]FeatureDescription `json:"features"` // by composed ID
 }
 
 // StreamDescription is one entry of the stream table.
@@ -50,19 +50,11 @@ type StreamDescription struct {
 	Window    int64      `json:"window"`
 }
 
-// UniverseDescription is a resolved universe: its streams and pairs, by stream ID.
-type UniverseDescription struct {
-	Name    string      `json:"name"`
-	Streams []string    `json:"streams"`
-	Pairs   [][2]string `json:"pairs"`
-}
-
 // FeatureDescription is one composed ID of the feature graph and where it runs.
 type FeatureDescription struct {
 	ID       string            `json:"id"` // composed
 	Type     string            `json:"type"`
 	Variant  string            `json:"variant"`
-	Universe string            `json:"universe"` // its spec's; "" runs on every stream
 	Pair     bool              `json:"pair"`
 	Lookback int               `json:"lookback"`
 	Value    ValueDescription  `json:"value"`

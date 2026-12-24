@@ -243,9 +243,21 @@ func init() {
 	}
 }
 
-// spec is f as a variant of typ on universe u, "" for none.
-func spec(typ, u string, f feature.Feature) feature.Spec {
-	return feature.Spec{Type: typ, Universe: u, Feature: f}
+// spec is f as a variant of typ at each coordinate, every stream of the test table without any.
+func spec(typ string, f feature.Feature, ats ...[2]int) feature.Spec {
+	if len(ats) == 0 {
+		ats = everyStream(testStreams())
+	}
+	return feature.Spec{Type: typ, Feature: f, At: ats}
+}
+
+// everyStream is the coordinate of each stream of st.
+func everyStream(st *proto.Streams) [][2]int {
+	ats := make([][2]int, len(st.All))
+	for i := range ats {
+		ats[i] = stream(i)
+	}
+	return ats
 }
 
 // variant is a feature type's options.

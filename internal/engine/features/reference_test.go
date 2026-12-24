@@ -31,14 +31,14 @@ type reference struct {
 		got any, state frame.State, want any, ok, equal bool)
 }
 
-// specOf builds a variant of typ from reg.Features as a spec without a universe.
-func specOf(t *testing.T, typ string, opts map[string]any) feature.Spec {
+// specOf builds a variant of typ from reg.Features as a spec at each coordinate.
+func specOf(t *testing.T, typ string, opts map[string]any, ats [][2]int) feature.Spec {
 	t.Helper()
 	f, err := reg.Features.Create(typ, opts)
 	if err != nil {
 		t.Fatalf("%s %v: %v", typ, opts, err)
 	}
-	return feature.Spec{Type: typ, Feature: f}
+	return feature.Spec{Type: typ, Feature: f, At: ats}
 }
 
 // returnsReference evaluates returns_<p> from the stream's last p+1 closes.
@@ -295,9 +295,10 @@ func TestFeaturesReference(t *testing.T) {
 		t.Fatalf("universe pairs %v, errors %v; want 7 pairs", u.Pairs, errs)
 	}
 
+	streams := everyStream(st)
 	var specs []feature.Spec
 	add := func(typ string, opts map[string]any) feature.Feature {
-		s := specOf(t, typ, opts)
+		s := specOf(t, typ, opts, streams)
 		specs = append(specs, s)
 		return s.Feature
 	}
@@ -323,12 +324,11 @@ func TestFeaturesReference(t *testing.T) {
 	add(feat.ZScoreID, period(50))
 	add(feat.ZScoreID, period(5))
 	for _, p := range []int{20, 100} {
-		s := specOf(t, feat.CorrID, map[string]any{"period": p, "_universe": u}) // as the composition root does
-		s.Universe = "same_bars"
-		specs = append(specs, s)
+		opts := map[string]any{"period": p, "_universe": u} // as the composition root does
+		specs = append(specs, specOf(t, feat.CorrID, opts, u.Pairs))
 	}
 
-	g, err := Expand(st, map[string]proto.Universe{"same_bars": u}, specs)
+	g, err := Expand(st, specs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,10 +345,6 @@ func TestFeaturesReference(t *testing.T) {
 		}
 	}
 
-	streams := make([][2]int, len(st.All))
-	for s := range streams {
-		streams[s] = [2]int{s, -1}
-	}
 	coords := func(r reference) [][2]int {
 		if r.pair {
 			return u.Pairs

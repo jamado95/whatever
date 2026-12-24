@@ -216,8 +216,8 @@ func frames(t *testing.T, b *lockedBuffer) []frameLog {
 }
 
 // newTestDataLogger builds the engine directly over the given providers, exporter (nil for none)
-// and feature specs, logging JSON at info level to the returned buffer. Its one universe, "all", holds
-// every stream and every pair.
+// and feature specs, logging JSON at info level to the returned buffer. A spec runs on every stream, or
+// every pair for a pair feature.
 func newTestDataLogger(t *testing.T, cfg DataLoggerOptions, exp proto.Exporter,
 	provs map[direct]*barProvider, specs ...feature.Spec) (*DataLogger, *lockedBuffer) {
 	t.Helper()
@@ -227,15 +227,21 @@ func newTestDataLogger(t *testing.T, cfg DataLoggerOptions, exp proto.Exporter,
 		i, _ := streams.Index(d.ID())
 		m[i] = p
 	}
-	all := proto.Universe{Streams: streams}
+	var every, pairs [][2]int
 	for i := range streams.All {
-		all.Index = append(all.Index, i)
+		every = append(every, [2]int{i, -1})
 		for j := i + 1; j < len(streams.All); j++ {
-			all.Pairs = append(all.Pairs, [2]int{i, j})
+			pairs = append(pairs, [2]int{i, j})
 		}
 	}
-	universes := map[string]proto.Universe{"all": all}
-	graph, err := features.Expand(streams, universes, specs)
+	placed := slices.Clone(specs)
+	for i, s := range placed {
+		placed[i].At = every
+		if s.Feature.Pair {
+			placed[i].At = pairs
+		}
+	}
+	graph, err := features.Expand(streams, placed)
 	if err != nil {
 		t.Fatalf("Expand: %v", err)
 	}
@@ -245,7 +251,6 @@ func newTestDataLogger(t *testing.T, cfg DataLoggerOptions, exp proto.Exporter,
 		id:        "test",
 		config:    testConfig,
 		streams:   streams,
-		universes: universes,
 		providers: m,
 		graph:     graph,
 		exporter:  exp,
@@ -306,7 +311,7 @@ var (
 	btc1d = direct{stream: proto.Stream{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1d, Provider: "p1d"}}
 )
 
-// sma3 is the port sma_3 as a spec on every stream.
+// sma3 is the port sma_3 as a spec, which newTestDataLogger places.
 func sma3(t *testing.T) feature.Spec {
 	t.Helper()
 	f, err := reg.Features.Create(feat.SMAID, map[string]any{"period": 3})
@@ -316,7 +321,7 @@ func sma3(t *testing.T) feature.Spec {
 	return feature.Spec{Type: feat.SMAID, Feature: f}
 }
 
-// returns1 is returns_1 as a spec on every stream.
+// returns1 is returns_1 as a spec, which newTestDataLogger places.
 func returns1(t *testing.T) feature.Spec {
 	t.Helper()
 	f, err := reg.Features.Create(feat.ReturnsID, map[string]any{"period": 1})
@@ -326,7 +331,8 @@ func returns1(t *testing.T) feature.Spec {
 	return feature.Spec{Type: feat.ReturnsID, Feature: f}
 }
 
-// spread is a pair feature, its ends' closes apart, as a spec on every pair; fired counts its values.
+// spread is a pair feature, its ends' closes apart, as a spec newTestDataLogger places; fired counts its
+// values.
 func spread(fired *int) feature.Spec {
 	bind := func(b *feature.Binder) func() (float64, bool) {
 		x, y := feature.PairCandles(b)
@@ -337,17 +343,18 @@ func spread(fired *int) feature.Spec {
 			return cx.Close - cy.Close, true
 		}
 	}
-	return feature.Spec{Type: "spread", Universe: "all",
+	return feature.Spec{Type: "spread",
 		Feature: feature.Feature{ID: "spread", Lookback: 1, Pair: true, Bind: bind}}
 }
 
 /*
 TestDataLoggerFactory covers construction through the registry: derivations and an exporter are
-accepted and the feature graph is expanded; a missing config, stream table, feature specs or universes, bad
+accepted and the feature graph is expanded; a missing config, stream table or feature specs, bad
 options and a variant configured twice are errors; no provider is opened.
 */
 func TestDataLoggerFactory(t *testing.T) {
 	spec := sma3(t)
+	spec.At = [][2]int{{0, -1}, {1, -1}}
 
 	p := &barProvider{}
 	opts := func(specs []feature.Spec, options map[string]any) map[string]any {
@@ -356,7 +363,6 @@ func TestDataLoggerFactory(t *testing.T) {
 			"_streams":   streamsOf(btc5mDerive1h),
 			"_providers": []proto.DataProvider{p},
 			"_features":  specs,
-			"_universes": map[string]proto.Universe{},
 		}
 		if options != nil {
 			o[config.OptionsKey] = options
@@ -389,7 +395,6 @@ func TestDataLoggerFactory(t *testing.T) {
 		"no config":        {without("_config"), ""},
 		"no stream table":  {without("_streams"), ""},
 		"no feature specs": {without("_features"), ""},
-		"no universes":     {without("_universes"), ""},
 		"negative limit":   {opts(nil, map[string]any{"limit": float64(-1)}), ""},
 		"invalid pacer":    {opts(nil, map[string]any{"pacer": map[string]any{"type": "fixedinterval"}}), ""},
 		"a variant twice":  {opts([]feature.Spec{spec, spec}, nil), "features: sma_3 is configured twice"},
@@ -595,7 +600,7 @@ func TestDataLoggerNoExporter(t *testing.T) {
 /*
 TestDataLoggerDescribe covers the manifest of what the engine built: version, options, lookback and
 stride; direct and derived streams in table order, a derived one's provider and source by ID; the
-universe's streams and pairs by ID; the features by composed ID; and the config it was built from.
+features by composed ID, with their streams or pairs by ID; and the config it was built from.
 */
 func TestDataLoggerDescribe(t *testing.T) {
 	const (
@@ -627,14 +632,11 @@ func TestDataLoggerDescribe(t *testing.T) {
 				{ID: r1h, Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p5m",
 					Kind: proto.StreamDerived, Source: d5m, Period: 1, Window: 12},
 			},
-			Universes: map[string]proto.UniverseDescription{
-				"all": {Name: "all", Streams: all, Pairs: pairs},
-			},
 			Features: map[string]proto.FeatureDescription{
 				"returns_1": {ID: "returns_1", Type: feat.ReturnsID, Variant: "returns_1", Lookback: 2,
 					Value:   proto.ValueDescription{Kind: "struct", Fields: []string{"simple", "log"}},
 					Streams: all},
-				"spread": {ID: "spread", Type: "spread", Variant: "spread", Universe: "all", Pair: true,
+				"spread": {ID: "spread", Type: "spread", Variant: "spread", Pair: true,
 					Lookback: 1, Value: proto.ValueDescription{Kind: "float"}, Pairs: pairs},
 			},
 		},

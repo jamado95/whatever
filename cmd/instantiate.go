@@ -192,11 +192,41 @@ func (c *components) withUniverse(name string, opts map[string]any) map[string]a
 	return out
 }
 
+// selected returns the streams and pairs of universe name, every stream and no pair without one. It is
+// false without a stream table or on a universe that failed to resolve, either already reported.
+func (c *components) selected(name string) (streams []int, pairs [][2]int, ok bool) {
+	if c.streams == nil {
+		return nil, nil, false
+	}
+	if name == "" {
+		streams = make([]int, len(c.streams.All))
+		for i := range streams {
+			streams[i] = i
+		}
+		return streams, nil, true
+	}
+	u, ok := c.universes[name]
+	return u.Index, u.Pairs, ok
+}
+
+// coordinates is a spec's At: pairs for a pair feature, otherwise streams.
+func coordinates(pair bool, streams []int, pairs [][2]int) [][2]int {
+	if pair {
+		return pairs
+	}
+	at := make([][2]int, len(streams))
+	for i, s := range streams {
+		at[i] = [2]int{s, -1}
+	}
+	return at
+}
+
 /*
 addFeature builds feature entry i, if enabled: its variants from reg.Features, each validated, as specs
-on the entry's universe. An entry without variants is one without options. On a resolved universe, each
-variant's options carry it (withUniverse). A spec on a universe that failed to resolve is dropped, its
-error already reported. Errors are prefixed features[i] (type), then .variants[j] for a variant given.
+on the streams or pairs of the entry's universe (selected). An entry without variants is one without
+options. On a resolved universe, each variant's options carry it (withUniverse). A pair feature without
+a pair to run on is an error, once per entry; where selected is false, variants are only checked. Errors
+are prefixed features[i] (type), then .variants[j] for a variant given.
 */
 func (c *components) addFeature(i int, cfg config.FeatureConfig, log *logger.Logger) []error {
 	if cfg.Disabled {
@@ -209,6 +239,8 @@ func (c *components) addFeature(i int, cfg config.FeatureConfig, log *logger.Log
 	}
 
 	var errs []error
+	streams, pairs, ok := c.selected(cfg.Universe)
+	noPair := false
 	variants := []map[string]any{nil}
 	if len(cfg.Variants) != 0 {
 		variants = cfg.Variants
@@ -227,13 +259,20 @@ func (c *components) addFeature(i int, cfg config.FeatureConfig, log *logger.Log
 			errs = append(errs, fmt.Errorf("%s: %w", vat, err))
 			continue
 		}
-		// a universe that failed to resolve is already reported
-		if _, ok := c.universes[cfg.Universe]; cfg.Universe != "" && !ok {
+		if !ok {
+			continue
+		}
+		if f.Pair && len(pairs) == 0 {
+			noPair = true
 			continue
 		}
 
-		c.features = append(c.features, feature.Spec{Type: cfg.Type, Universe: cfg.Universe, Feature: f})
+		c.features = append(c.features,
+			feature.Spec{Type: cfg.Type, Feature: f, At: coordinates(f.Pair, streams, pairs)})
 		log.Info(fmt.Sprintf("created feature: %s", f.ID))
+	}
+	if noPair {
+		errs = append(errs, fmt.Errorf("%s: a pair feature, but no pair is selected", at))
 	}
 
 	return errs

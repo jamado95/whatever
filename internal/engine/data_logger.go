@@ -42,11 +42,6 @@ func init() {
 			return nil, err
 		}
 
-		universes, err := config.Dep[map[string]proto.Universe](opts, "_universes")
-		if err != nil {
-			return nil, err
-		}
-
 		raw, err := config.Dep[json.RawMessage](opts, "_config")
 		if err != nil {
 			return nil, err
@@ -64,7 +59,7 @@ func init() {
 
 		// no I/O: expansion validates and binds the feature graph; its joined errors are returned
 		// unwrapped, so each is reported on its own
-		graph, err := features.Expand(streams, universes, specs)
+		graph, err := features.Expand(streams, specs)
 		if err != nil {
 			return nil, err
 		}
@@ -73,7 +68,6 @@ func init() {
 			id:        id,
 			config:    raw,
 			streams:   streams,
-			universes: universes,
 			providers: providers,
 			graph:     graph,
 			exporter:  exporter,
@@ -97,10 +91,9 @@ type DataLogger struct {
 	id        string
 	config    json.RawMessage // the config file as loaded; kept for Describe
 	streams   *proto.Streams
-	universes map[string]proto.Universe // by name; kept for Describe
-	providers []proto.DataProvider      // by direct stream index
-	graph     *features.Graph           // validated and bound by the factory
-	exporter  proto.Exporter            // nil: frames are logged only
+	providers []proto.DataProvider // by direct stream index
+	graph     *features.Graph      // validated and bound by the factory
+	exporter  proto.Exporter       // nil: frames are logged only
 	logger    *logger.Logger
 	cfg       DataLoggerOptions
 
@@ -278,18 +271,9 @@ func fillFeatures(dst map[string]any, fv feature.FeaturesView, s int, ids []stri
 
 /*
 Describe returns the manifest of what the factory built, with the config it was built from: the
-options, the lookback and stride, the stream table in order, the universes by name and the feature
-graph, streams by ID.
+options, the lookback and stride, the stream table in order and the feature graph, streams by ID.
 */
 func (e *DataLogger) Describe() proto.Manifest {
-	ids := func(index []int) []string {
-		out := make([]string, len(index))
-		for i, s := range index {
-			out[i] = e.streams.All[s].ID()
-		}
-		return out
-	}
-
 	streams := make([]proto.StreamDescription, len(e.streams.All))
 	for i, s := range e.streams.All {
 		var source string
@@ -308,26 +292,16 @@ func (e *DataLogger) Describe() proto.Manifest {
 		}
 	}
 
-	universes := make(map[string]proto.UniverseDescription, len(e.universes))
-	for name, u := range e.universes {
-		pairs := make([][2]string, len(u.Pairs))
-		for i, p := range u.Pairs {
-			pairs[i] = [2]string(ids(p[:]))
-		}
-		universes[name] = proto.UniverseDescription{Name: name, Streams: ids(u.Index), Pairs: pairs}
-	}
-
 	return proto.Manifest{
 		Version: proto.ManifestVersion,
 		Config:  e.config,
 		Engine: proto.EngineDescription{
-			Type:      DataLoggerID,
-			Options:   e.cfg,
-			Lookback:  e.graph.Lookback(),
-			StrideMs:  e.streams.Stride,
-			Streams:   streams,
-			Universes: universes,
-			Features:  e.graph.Describe(e.streams),
+			Type:     DataLoggerID,
+			Options:  e.cfg,
+			Lookback: e.graph.Lookback(),
+			StrideMs: e.streams.Stride,
+			Streams:  streams,
+			Features: e.graph.Describe(e.streams),
 		},
 	}
 }

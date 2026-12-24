@@ -13,16 +13,16 @@ import (
 
 /*
 Expand turns specs into a validated Graph over st. Each variant is composed with every variant of its
-dependency types and placed on its universe's streams, every stream without one, or its universe's
-pairs; its dependencies are pulled onto the streams it runs on, both ends for a pair. newGraph then
-sizes and binds them. Specs are assumed to have passed Feature.Validate.
+dependency types and placed at its spec's At; its dependencies are pulled onto the streams it runs on,
+both ends for a pair. newGraph then sizes and binds them. Specs are assumed to have passed
+Feature.Validate.
 
-Its checks run in stages: grouping, dependencies, cycles, placement, then newGraph's binding. The first
-stage with errors stops it, returning all of that stage's errors, joined; each stage relies on those
-before it.
+Its checks run in stages: grouping, dependencies, cycles, then newGraph's, coordinates included. The
+first stage with errors stops it, returning all of that stage's errors, joined; each stage relies on
+those before it.
 */
-func Expand(st *proto.Streams, universes map[string]proto.Universe, specs []feature.Spec) (*Graph, error) {
-	instances, err := expand(st, universes, specs)
+func Expand(st *proto.Streams, specs []feature.Spec) (*Graph, error) {
+	instances, err := expand(specs)
 	if err != nil {
 		return nil, err
 	}
@@ -30,7 +30,7 @@ func Expand(st *proto.Streams, universes map[string]proto.Universe, specs []feat
 }
 
 // expand returns the instances of specs, or the errors of its first check stage that finds any.
-func expand(st *proto.Streams, universes map[string]proto.Universe, specs []feature.Spec) ([]instance, error) {
+func expand(specs []feature.Spec) ([]instance, error) {
 	x := &expansion{
 		variants: make(map[string][]feature.Spec),
 		comps:    make(map[string][]*composition),
@@ -45,11 +45,7 @@ func expand(st *proto.Streams, universes map[string]proto.Universe, specs []feat
 		}
 	}
 
-	instances := x.place(st, universes)
-	if len(x.errs) > 0 {
-		return nil, errors.Join(x.errs...)
-	}
-	return instances, nil
+	return x.place(), nil
 }
 
 // expansion is Expand's state: the specs by type and the errors found.
@@ -63,11 +59,10 @@ type expansion struct {
 
 // composition is one composed ID: a variant over one composition of each of its dependency types.
 type composition struct {
-	id       string
-	feature  feature.Feature
-	typ      string         // its spec's
-	universe string         // its spec's
-	deps     []*composition // in the variant's Deps order
+	id      string
+	feature feature.Feature
+	typ     string         // its spec's
+	deps    []*composition // in the variant's Deps order
 }
 
 func (x *expansion) fail(format string, args ...any) {
@@ -178,11 +173,10 @@ func (x *expansion) compose(typ string) []*composition {
 				ids = append(ids, c.id)
 			}
 			comps = append(comps, &composition{
-				id:       strings.Join(ids, "-"),
-				feature:  s.Feature,
-				typ:      typ,
-				universe: s.Universe,
-				deps:     combo,
+				id:      strings.Join(ids, "-"),
+				feature: s.Feature,
+				typ:     typ,
+				deps:    combo,
 			})
 		}
 	}
@@ -191,11 +185,10 @@ func (x *expansion) compose(typ string) []*composition {
 }
 
 /*
-place returns every spec's compositions at its coordinates, each composition's dependencies pulled
-onto the streams it runs on, each composed ID once per coordinate. A spec with a wrong universe is
-reported and places nothing; expand then discards what was placed.
+place returns every spec's compositions at its At, each composition's dependencies pulled onto the
+streams it runs on, each composed ID once per coordinate.
 */
-func (x *expansion) place(st *proto.Streams, universes map[string]proto.Universe) []instance {
+func (x *expansion) place() []instance {
 	type placed struct {
 		id string
 		at [2]int
@@ -220,12 +213,11 @@ func (x *expansion) place(st *proto.Streams, universes map[string]proto.Universe
 		out = append(
 			out,
 			instance{
-				feature:  c.feature,
-				id:       c.id,
-				typ:      c.typ,
-				universe: c.universe,
-				at:       at,
-				deps:     deps,
+				feature: c.feature,
+				id:      c.id,
+				typ:     c.typ,
+				at:      at,
+				deps:    deps,
 			})
 
 		for _, d := range c.deps {
@@ -238,54 +230,14 @@ func (x *expansion) place(st *proto.Streams, universes map[string]proto.Universe
 	}
 
 	for _, s := range x.specs {
-		ats, err := coordinates(st, universes, s)
-		if err != nil {
-			x.errs = append(x.errs, err)
-			continue
-		}
 		for _, c := range x.compose(s.Type) {
 			if c.feature.ID != s.Feature.ID {
 				continue // another variant's
 			}
-			for _, at := range ats {
+			for _, at := range s.At {
 				put(c, at)
 			}
 		}
 	}
 	return out
-}
-
-// coordinates returns where s runs: its universe's pairs for a pair feature, otherwise its universe's
-// streams, or every stream without one.
-func coordinates(st *proto.Streams, universes map[string]proto.Universe, s feature.Spec) ([][2]int, error) {
-	id := s.Feature.ID
-	if s.Universe == "" {
-		if s.Feature.Pair {
-			return nil, fmt.Errorf("features: %s: a pair feature needs a universe", id)
-		}
-		ats := make([][2]int, len(st.All))
-		for i := range ats {
-			ats[i] = [2]int{i, -1}
-		}
-		return ats, nil
-	}
-
-	u, ok := universes[s.Universe]
-	if !ok {
-		return nil, fmt.Errorf("features: %s: unknown universe %q", id, s.Universe)
-	}
-	if u.Streams != st {
-		return nil, fmt.Errorf("features: %s: universe %q is over another stream table", id, s.Universe)
-	}
-	if s.Feature.Pair {
-		if len(u.Pairs) == 0 {
-			return nil, fmt.Errorf("features: %s: universe %q has no pairs", id, s.Universe)
-		}
-		return u.Pairs, nil
-	}
-	ats := make([][2]int, len(u.Index))
-	for i, s := range u.Index {
-		ats[i] = [2]int{s, -1}
-	}
-	return ats, nil
 }

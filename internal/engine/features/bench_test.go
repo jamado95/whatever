@@ -38,7 +38,7 @@ func BenchmarkStep(b *testing.B) {
 
 /*
 BenchmarkStepGraph measures BenchmarkStep's frame with graphVariants on every stream and
-corr_100-returns_1 over a universe of all n streams, paired as refs (each stream with streams 0 to 4,
+corr_100-returns_1 over all n streams, paired as refs (each stream with streams 0 to 4,
 5n−15 pairs) or all (n(n−1)/2 pairs). ns/pair is the time per frame divided by the pairs.
 */
 func BenchmarkStepGraph(b *testing.B) {
@@ -47,7 +47,6 @@ func BenchmarkStepGraph(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	specs = append(specs, feature.Spec{Type: feat.CorrID, Universe: "bench", Feature: corr})
 
 	for _, layout := range []struct {
 		name  string
@@ -59,13 +58,15 @@ func BenchmarkStepGraph(b *testing.B) {
 	} {
 		for _, n := range layout.ns {
 			b.Run(fmt.Sprintf("%s/n=%d", layout.name, n), func(b *testing.B) {
-				benchFrames(b, n, specs, layout.pairs(n), "corr_100-returns_1")
+				pairs := layout.pairs(n)
+				placed := append(slices.Clone(specs), feature.Spec{Type: feat.CorrID, Feature: corr, At: pairs})
+				benchFrames(b, n, placed, pairs, "corr_100-returns_1")
 			})
 		}
 	}
 }
 
-// benchSpecs builds variants from reg.Features as specs without a universe.
+// benchSpecs builds variants from reg.Features as specs yet to be placed.
 func benchSpecs(b *testing.B, variants []variant) []feature.Spec {
 	specs := make([]feature.Spec, len(variants))
 	for i, v := range variants {
@@ -91,10 +92,10 @@ func benchPairs(n, refs int) [][2]int {
 
 /*
 benchFrames measures a frame with n direct 5m streams running specs, all of them updated at every
-column, on universe "bench" of every stream and pairs when there are any. It warms up for twice the
-longest lookback and fails unless every stream result, and pairID on every pair, is then Fresh. Each
-iteration puts every stream's next Fresh candle, then steps the column. ns/stream is the time per
-frame divided by n, and ns/pair by the pairs.
+column: a spec without coordinates runs on every stream. pairs, when there are any, are those pairID
+runs on. It warms up for twice the longest lookback and fails unless every stream result, and pairID on
+every pair, is then Fresh. Each iteration puts every stream's next Fresh candle, then steps the column.
+ns/stream is the time per frame divided by n, and ns/pair by the pairs.
 */
 func benchFrames(b *testing.B, n int, specs []feature.Spec, pairs [][2]int, pairID string) {
 	directs := make([]proto.Stream, n)
@@ -102,15 +103,13 @@ func benchFrames(b *testing.B, n int, specs []feature.Spec, pairs [][2]int, pair
 		directs[i] = proto.Stream{Symbol: fmt.Sprintf("S%04d", i), Timeframe: proto.Timeframe5m, Provider: "bench"}
 	}
 	st := proto.NewStreams(directs, nil)
-	var universes map[string]proto.Universe
-	if len(pairs) > 0 {
-		u := proto.Universe{Streams: st, Index: make([]int, n), Pairs: pairs}
-		for i := range u.Index {
-			u.Index[i] = i
+	specs = slices.Clone(specs)
+	for i := range specs {
+		if specs[i].At == nil {
+			specs[i].At = everyStream(st)
 		}
-		universes = map[string]proto.Universe{"bench": u}
 	}
-	g, err := Expand(st, universes, specs)
+	g, err := Expand(st, specs)
 	if err != nil {
 		b.Fatal(err)
 	}

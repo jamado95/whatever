@@ -178,34 +178,11 @@
         "window": 12
       }
     ],
-    "universes": {
-      "btc_5m": {
-        "name": "btc_5m",
-        "streams": [
-          "BTCUSDT:5m:btc"
-        ],
-        "pairs": []
-      },
-      "pairs_5m": {
-        "name": "pairs_5m",
-        "streams": [
-          "BTCUSDT:5m:btc",
-          "ETHUSDT:5m:eth"
-        ],
-        "pairs": [
-          [
-            "BTCUSDT:5m:btc",
-            "ETHUSDT:5m:eth"
-          ]
-        ]
-      }
-    },
     "features": {
       "corr_100-returns_1": {
         "id": "corr_100-returns_1",
         "type": "corr",
         "variant": "corr_100",
-        "universe": "pairs_5m",
         "pair": true,
         "lookback": 100,
         "value": {
@@ -225,7 +202,6 @@
         "id": "engulfing_candle",
         "type": "engulfing_candle",
         "variant": "engulfing_candle",
-        "universe": "",
         "pair": false,
         "lookback": 2,
         "value": {
@@ -242,7 +218,6 @@
         "id": "returns_1",
         "type": "returns",
         "variant": "returns_1",
-        "universe": "",
         "pair": false,
         "lookback": 2,
         "value": {
@@ -263,7 +238,6 @@
         "id": "rsi_14",
         "type": "rsi",
         "variant": "rsi_14",
-        "universe": "btc_5m",
         "pair": false,
         "lookback": 15,
         "value": {
@@ -280,7 +254,6 @@
         "id": "zscore_50-rsi_14",
         "type": "zscore",
         "variant": "zscore_50",
-        "universe": "",
         "pair": false,
         "lookback": 50,
         "value": {

@@ -74,8 +74,8 @@ func TestWireSplitsEngineErrors(t *testing.T) {
 	}
 }
 
-// TestWireInjectsSpecs covers the feature engine's inputs: the components' specs reach the engine's
-// options as _features, and their universes as _universes.
+// TestWireInjectsSpecs covers the feature engine's input: the components' specs reach the engine's
+// options as _features.
 func TestWireInjectsSpecs(t *testing.T) {
 	var opts map[string]any
 	reg.Engines.Register("recording_test", func(o map[string]any) (reg.Runnable, error) {
@@ -84,8 +84,7 @@ func TestWireInjectsSpecs(t *testing.T) {
 	})
 
 	c := stubComponents()
-	c.features = []feature.Spec{{Type: "rsi", Universe: "btc", Feature: feature.Feature{ID: "rsi_14"}}}
-	c.universes = map[string]proto.Universe{"btc": {Streams: c.streams, Index: []int{0}}}
+	c.features = []feature.Spec{{Type: "rsi", Feature: feature.Feature{ID: "rsi_14"}, At: [][2]int{{0, -1}}}}
 	cfg := wireConfig()
 	cfg.Engine.Type = "recording_test"
 
@@ -94,9 +93,6 @@ func TestWireInjectsSpecs(t *testing.T) {
 	}
 	if !reflect.DeepEqual(opts["_features"], c.features) {
 		t.Errorf("_features = %v, want %v", opts["_features"], c.features)
-	}
-	if !reflect.DeepEqual(opts["_universes"], c.universes) {
-		t.Errorf("_universes = %v, want %v", opts["_universes"], c.universes)
 	}
 }
 

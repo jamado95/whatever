@@ -290,9 +290,9 @@ func TestGraphErrors(t *testing.T) {
 }
 
 /*
-TestGraphDescribe covers each composed ID's description: its spec's type and universe, a dependency
-pulled beyond its own universe keeping its own, a dependency chain, a pair feature with its pairs, int
-and struct values, and coordinates by stream ID in table order.
+TestGraphDescribe covers each composed ID's description: its spec's type, a dependency pulled
+beyond its own streams, a dependency chain, a pair feature with its pairs, int and struct values, and
+coordinates by stream ID in table order.
 */
 func TestGraphDescribe(t *testing.T) {
 	const (
@@ -306,12 +306,12 @@ func TestGraphDescribe(t *testing.T) {
 		t.Fatal(err)
 	}
 	g, err := expandTest([]feature.Spec{
-		spec("last", "eth", last()),
-		spec("diff", "", diff()),
-		spec("ddiff", "btc", ddiff()),
-		spec("sign", "d1h", sign()),
-		spec("pdiff", "pairs", pdiff()),
-		spec(feat.ReturnsID, "btc", returns),
+		spec("last", last(), stream(eth5m)),
+		spec("diff", diff()),
+		spec("ddiff", ddiff(), stream(btc5m)),
+		spec("sign", sign(), stream(direct1h)),
+		spec("pdiff", pdiff(), testPairs...),
+		spec(feat.ReturnsID, returns, stream(btc5m)),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -320,18 +320,18 @@ func TestGraphDescribe(t *testing.T) {
 	float := proto.ValueDescription{Kind: "float"}
 	every := []string{d1h, btc, eth, r1h}
 	want := map[string]proto.FeatureDescription{
-		"last": {ID: "last", Type: "last", Variant: "last", Universe: "eth", Lookback: 1, Value: float,
+		"last": {ID: "last", Type: "last", Variant: "last", Lookback: 1, Value: float,
 			Streams: every},
 		"diff-last": {ID: "diff-last", Type: "diff", Variant: "diff", Lookback: 2, Value: float,
 			Deps: map[string]string{"last": "last"}, Streams: every},
-		"ddiff-diff-last": {ID: "ddiff-diff-last", Type: "ddiff", Variant: "ddiff", Universe: "btc",
+		"ddiff-diff-last": {ID: "ddiff-diff-last", Type: "ddiff", Variant: "ddiff",
 			Lookback: 2, Value: float, Deps: map[string]string{"diff": "diff-last"}, Streams: []string{btc}},
-		"sign": {ID: "sign", Type: "sign", Variant: "sign", Universe: "d1h", Lookback: 1,
+		"sign": {ID: "sign", Type: "sign", Variant: "sign", Lookback: 1,
 			Value: proto.ValueDescription{Kind: "int"}, Streams: []string{d1h}},
-		"pdiff-last": {ID: "pdiff-last", Type: "pdiff", Variant: "pdiff", Universe: "pairs", Pair: true,
+		"pdiff-last": {ID: "pdiff-last", Type: "pdiff", Variant: "pdiff", Pair: true,
 			Lookback: 1, Value: float, Deps: map[string]string{"last": "last"},
 			Pairs: [][2]string{{d1h, r1h}, {btc, eth}}},
-		"returns_1": {ID: "returns_1", Type: feat.ReturnsID, Variant: "returns_1", Universe: "btc",
+		"returns_1": {ID: "returns_1", Type: feat.ReturnsID, Variant: "returns_1",
 			Lookback: 2, Value: proto.ValueDescription{Kind: "struct", Fields: []string{"simple", "log"}},
 			Streams: []string{btc}},
 	}

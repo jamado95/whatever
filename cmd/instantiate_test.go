@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -119,9 +120,10 @@ func TestInstantiateExporter(t *testing.T) {
 
 /*
 TestInstantiateSpecs covers the feature engine's variants: one spec per enabled variant with its type
-and universe, none for a disabled entry, none on a universe that failed to resolve; an unregistered
-type, a variant failing Validate and bad options are reported, once each, by their entry, two entries of
-one type apart.
+and where it runs, its universe's streams, every stream without one, or its universe's pairs; none for a
+disabled entry, none on a universe that failed to resolve. An unregistered type, a variant failing
+Validate and bad options are reported, once each, by their entry, two entries of one type apart; a pair
+feature without a pair once per entry.
 */
 func TestInstantiateSpecs(t *testing.T) {
 	reg.Features.Register("dash_test", func(map[string]any) (feature.Feature, error) {
@@ -129,10 +131,11 @@ func TestInstantiateSpecs(t *testing.T) {
 	})
 
 	cfg := &config.Config{
-		Data: []config.DataConfig{dataEntry("p", btc, proto.Timeframe1h)},
+		Data: []config.DataConfig{dataEntry("p", []string{"BTCUSDT", "ETHUSDT"}, proto.Timeframe1h)},
 		Universes: []config.UniverseConfig{
 			rulesUniverse("btc", map[string]any{"symbol": []string{"BTC*"}}),
 			rulesUniverse("typo", map[string]any{"references": []string{"BTCUSDT:1h:ghost"}}),
+			rulesUniverse("pairs", map[string]any{"pairs": "*"}),
 		},
 		Features: []config.FeatureConfig{
 			{Type: "rsi", Universe: "btc", Variants: []map[string]any{{"period": 14}, {"period": 21}}},
@@ -144,18 +147,15 @@ func TestInstantiateSpecs(t *testing.T) {
 			{Type: "sma", Variants: []map[string]any{{"period": 20}, {"periodd": 50}}},
 			{Type: "sma", Variants: []map[string]any{{"periodd": 50}}},
 			{Type: "sma"},
+			{Type: "corr", Universe: "pairs", Variants: []map[string]any{{"period": 20}}},
+			{Type: "corr", Universe: "btc", Variants: []map[string]any{{"period": 50}, {"period": 100}}},
+			{Type: "corr", Variants: []map[string]any{{"period": 30}}},
 		},
 	}
 	c, errs := instantiate(cfg, testLogger())
 
-	got := make([]string, len(c.features))
-	for i, s := range c.features {
-		got[i] = s.Type + " " + s.Feature.ID + " " + s.Universe
-	}
-	want := []string{"rsi rsi_14 btc", "rsi rsi_21 btc", "engulfing_candle engulfing_candle ", "sma sma_20 "}
-	if !slices.Equal(got, want) {
-		t.Errorf("specs %q, want %q", got, want)
-	}
+	wantSpecs(t, c, "rsi rsi_14 [[0 -1]]", "rsi rsi_21 [[0 -1]]",
+		"engulfing_candle engulfing_candle [[0 -1] [1 -1]]", "sma sma_20 [[0 -1] [1 -1]]", "corr corr_20 [[0 1]]")
 	if _, ok := c.universes["typo"]; ok {
 		t.Error("a universe that failed to resolve is in the map")
 	}
@@ -166,10 +166,25 @@ func TestInstantiateSpecs(t *testing.T) {
 		`features[6] (sma).variants[1]: json: unknown field "periodd"`: 1,
 		`features[7] (sma).variants[0]: json: unknown field "periodd"`: 1,
 		`features[8] (sma): 'period' is required`:                      1,
+		`features[10] (corr): a pair feature, but no pair is selected`: 1,
+		`features[11] (corr): a pair feature, but no pair is selected`: 1,
+		`no pair is selected`: 2,
 	} {
 		if got := countErrors(errs, want); got != n {
 			t.Errorf("%d errors with %q, want %d; got: %v", got, want, n, errs)
 		}
+	}
+}
+
+// wantSpecs fails unless c's specs are exactly want, in order, each as its type, ID and coordinates.
+func wantSpecs(t *testing.T, c *components, want ...string) {
+	t.Helper()
+	got := make([]string, len(c.features))
+	for i, s := range c.features {
+		got[i] = fmt.Sprintf("%s %s %v", s.Type, s.Feature.ID, s.At)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("specs %q, want %q", got, want)
 	}
 }
 
@@ -240,13 +255,8 @@ func TestInstantiateUniverseDep(t *testing.T) {
 	if n := countErrors(errs, want); n != 1 || len(errs) != 2 {
 		t.Errorf("%d errors with %q, want 1 beside typo's; got: %v", n, want, errs)
 	}
-	var specs []string
-	for _, s := range c.features {
-		specs = append(specs, s.Feature.ID+" "+s.Universe)
-	}
-	if want := []string{"universe_dep_all all", "universe_dep_none ", "corr_20 hourly"}; !slices.Equal(specs, want) {
-		t.Errorf("specs %q, want %q", specs, want)
-	}
+	wantSpecs(t, c, "universe_dep_test universe_dep_all [[0 -1] [1 -1] [2 -1]]",
+		"universe_dep_test universe_dep_none [[0 -1] [1 -1] [2 -1]]", "corr corr_20 [[0 2]]")
 }
 
 // rulesUniverse is a rules universe entry, as Load decodes it.
@@ -322,7 +332,8 @@ func TestInstantiateUniverses(t *testing.T) {
 TestInstantiateData covers building data entries: the direct streams their filters choose, named by
 their entry, and the windows each entry's derive gives them, in the stream table, the universes over it,
 and one provider instance per direct stream at its index. A glob without an asset at some timeframe is a
-warning. An entry failing, once per cause, leaves no table, no provider and no universe error.
+warning. An entry failing, once per cause, leaves no table, no provider, no universe error and no
+missing pair.
 */
 func TestInstantiateData(t *testing.T) {
 	btcUniverse := []config.UniverseConfig{rulesUniverse("btc", map[string]any{"symbol": []string{"BTC*"}})}
@@ -392,7 +403,7 @@ func TestInstantiateData(t *testing.T) {
 				dataEntry("c", []string{"ETHUSDT"}, proto.Timeframe1h),
 			},
 			Universes: []config.UniverseConfig{rulesUniverse("solo", map[string]any{"references": []string{"BTCUSDT:1h:b"}})},
-			Features:  []config.FeatureConfig{{Type: "ghost"}},
+			Features:  []config.FeatureConfig{{Type: "ghost"}, {Type: "corr", Variants: []map[string]any{{"period": 20}}}},
 		}, testLogger())
 
 		wantErrs(t, errs,

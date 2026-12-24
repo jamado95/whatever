@@ -24,7 +24,6 @@ func wire(cfg *config.Config, c *components, log *logger.Logger) (reg.Runnable, 
 	engineOpts := cfg.Engine.Opts()
 	engineOpts["_config"] = json.RawMessage(cfg.Raw) // for the engine's manifest
 	engineOpts["_features"] = c.features
-	engineOpts["_universes"] = c.universes
 
 	engineOpts["_streams"] = c.streams
 	engineOpts["_providers"] = c.providers
