@@ -57,9 +57,10 @@ func run(args []string, log *logger.Logger) int {
 		return 1
 	}
 
-	// Construction is side-effect free — no factory performs I/O, which is what
-	// makes building everything a genuine dry run. Errors are collected rather
-	// than fatal so that one pass reports every problem in the file.
+	// Building checks that the setup can run: it lists each provider's assets and
+	// asks the exporter whether it can write. It writes nothing, so a dry run stops
+	// after it. Errors are collected rather than fatal so that one pass reports
+	// every independent problem.
 	eng, errs := build(cfg, log)
 	if len(errs) > 0 {
 		reportErrors(log, *configPath, errs)

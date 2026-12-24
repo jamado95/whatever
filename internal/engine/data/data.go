@@ -42,20 +42,20 @@ type DataPipeline struct {
 
 	started, closed bool
 	cancel          context.CancelFunc              // the run context's; nil until Start
-	closing         *sync.WaitGroup                 // the started providers, until closed
+	closing         *sync.WaitGroup                 // the opened providers, until closed
 	views           <-chan frame.View[proto.Candle] // nil until Start
-	errsDone        <-chan struct{}                 // closed once every running provider's error channel has closed
+	errsDone        []<-chan struct{}               // per opened provider, closed once its error channel has closed
 }
 
 /*
-New builds the data layer over the stream table and provider instances keyed by their direct
-subscription, each already initialised for it, and instantiates its stages. Every direct stream
-needs its own provider, and every provider a direct stream of the table. lookback is the longest
-read in bars, the same for every stream. It performs no I/O and starts nothing; Start runs the layer.
+New builds the data layer over the stream table and one provider instance per direct stream, by its
+index, and instantiates its stages; each lane opens its provider when the layer starts. lookback is
+the longest read in bars, the same for every stream. It performs no I/O and starts nothing; Start
+runs the layer.
 */
 func New(
 	streams *proto.Streams,
-	providers map[proto.Subscription]proto.DataProvider,
+	providers []proto.DataProvider,
 	lookback int,
 	log *logger.Logger,
 ) (*DataPipeline, error) {
@@ -65,15 +65,13 @@ func New(
 // newDataPipeline is New with the rings' headroom in columns.
 func newDataPipeline(
 	streams *proto.Streams,
-	providers map[proto.Subscription]proto.DataProvider,
+	providers []proto.DataProvider,
 	lookback int,
 	headroom int64,
 	log *logger.Logger,
 ) (*DataPipeline, error) {
-	for sub := range providers {
-		if i, ok := streams.Index(sub.ID()); !ok || i >= streams.Directs {
-			return nil, fmt.Errorf("data: subscription %q is not a direct stream of the table", sub.ID())
-		}
+	if len(providers) != streams.Directs {
+		return nil, fmt.Errorf("data: %d providers for %d direct streams", len(providers), streams.Directs)
 	}
 
 	buf, err := newFrameBuffer(streams, lookback, headroom)
@@ -87,18 +85,16 @@ func newDataPipeline(
 	lanes := make([]*lane, 0, streams.Directs)
 	closing := new(sync.WaitGroup)
 
-	// a map holds one provider per subscription, but not one subscription per provider
 	owner := make(map[proto.DataProvider]string, streams.Directs)
 	for i, s := range streams.All[:streams.Directs] {
-		p := providers[s.Sub]
+		p := providers[i]
 		if p == nil {
-			return nil, fmt.Errorf("data: subscription %q has a nil provider", s.Sub.ID())
+			return nil, fmt.Errorf("data: stream %s has no provider", s.ID())
 		}
 		if other, shared := owner[p]; shared {
-			return nil, fmt.Errorf("data: subscriptions %q and %q share one provider instance",
-				other, s.Sub.ID())
+			return nil, fmt.Errorf("data: streams %s and %s share one provider instance", other, s.ID())
 		}
-		owner[p] = s.Sub.ID()
+		owner[p] = s.ID()
 		lanes = append(lanes, newLane(buf, gate, i, p, closing, log))
 	}
 
@@ -117,11 +113,12 @@ func newDataPipeline(
 func (dp *DataPipeline) Streams() *proto.Streams { return dp.streams }
 
 /*
-Start runs each lane under the layer's run context — its provider, then its stages — and joins their
-evaluates into readiness; provider errors are logged. A provider failing to start frees the gate —
-readiness releases nothing while a lane never started, so Close would have no frame to consume — then
-closes the layer, the lanes already running included, and Start returns its error. A layer runs
-once: Start again is an error, and after Close it returns ErrClosed.
+Start runs each lane under the layer's run context, in stream-table order — it opens its provider,
+then runs its stages — and joins their evaluates into readiness; each provider's errors are logged
+with its stream. A provider failing to open frees the gate — readiness releases nothing while a lane
+never started, so Close would have no frame to consume — then closes the layer, the lanes already
+running included, and Start returns its error. A layer runs once: Start again is an error, and after
+Close it returns ErrClosed.
 */
 func (dp *DataPipeline) Start() error {
 	switch {
@@ -134,18 +131,17 @@ func (dp *DataPipeline) Start() error {
 	dp.cancel, dp.started = cancel, true
 
 	evals := make([]<-chan evaluate, 0, len(dp.lanes))
-	errs := make([]<-chan error, 0, len(dp.lanes))
 	var failed error
 	for _, ln := range dp.lanes {
 		ev, er, err := ln.run(ctx)
 		if err != nil {
-			failed = fmt.Errorf("data: provider of %s: start: %w", ln.Subscription().ID(), err)
+			failed = fmt.Errorf("data: stream %s: open: %w", ln.id, err)
 			break
 		}
-		evals, errs = append(evals, ev), append(errs, er)
+		evals = append(evals, ev)
+		dp.errsDone = append(dp.errsDone, pipe.Forward(er, func(err error) { ln.log.Error(err, "provider error") }))
 	}
 
-	dp.errsDone = pipe.Forward(pipe.FanIn(errs...), func(err error) { dp.log.Error(err, "provider error") })
 	dp.views = dp.ready.run(pipe.FanIn(evals...))
 
 	// Close and drain the lanes already running
@@ -217,5 +213,7 @@ func (dp *DataPipeline) Close() {
 	}
 
 	dp.closing.Wait()
-	<-dp.errsDone
+	for _, done := range dp.errsDone {
+		<-done
+	}
 }

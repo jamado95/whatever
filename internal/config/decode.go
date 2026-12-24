@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"path"
 	"strings"
 	"time"
 )
@@ -109,6 +110,14 @@ func OptDep[T any](opts map[string]any, key string) (T, bool, error) {
 		return zero, false, fmt.Errorf("dependency %q is %T, want %T", key, v, zero)
 	}
 	return dep, true, nil
+}
+
+// CheckGlob returns an error, prefixed at, for a glob path.Match cannot read.
+func CheckGlob(at, glob string) error {
+	if _, err := path.Match(glob, ""); err != nil {
+		return fmt.Errorf("%s: invalid glob %q", at, glob)
+	}
+	return nil
 }
 
 // Duration is a time.Duration that decodes from a Go duration string such as

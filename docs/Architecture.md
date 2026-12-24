@@ -23,7 +23,8 @@ Core Architecture
   - internal/engine/data: the data layer — `DataPipeline` is the data layer's pipeline over
     the stream table the composition root injects: FrameBuffer (a `frame.Buffer[proto.Candle]`),
     per-stream lanes (provider, normalise, align), readiness joined with pipe.FanIn, and rolling
-    aggregation; API `New` (the stream table, providers initialised by the engine), `Start`, `Next`
+    aggregation; API `New` (the stream table and one provider per direct stream, which its lanes
+    open), `Start`, `Next`
     (frames as `frame.View`s), `Close`, as built per `docs/plans/data-layer-v2`
   - internal/engine/data/datatest: samples the reference dataset, per symbol and timeframe, for
     reference tests
@@ -39,13 +40,14 @@ Core Architecture
 - internal/flow: data-flow primitives — pipe (generic combinators, `FanIn`), timing (`Pacer`: a frame's
   release, unpaced or at a fixed interval)
 - internal/protocol: the types layers exchange, each with its own invariants: domain interfaces,
-  the stream table (`Streams`: one entry per direct subscription and derived window, built once by
-  the composition root; a stream's index in it is its index in every layer), and universes
+  the stream table (`Streams`: one entry per direct stream and derived window, each holding its
+  identity — symbol, timeframe and data entry — built once by the composition root; a stream's index
+  in it is its index in every layer), and universes
   (`Universe`: a set of streams and pairs over the stream table — `Streams`, the table by pointer;
   `Index`, its streams' indices; `Pairs` — filled by a universe type, checked by `Validate`), the
-  exporter's contract (`Exporter`, exporting a `Row` per stream update — its subscription, candle
-  and feature results, pair results keyed by the other stream's ID; `Manifest`, the run's manifest
-  handed to it before the run), and the run manifest
+  exporter's contract (`Exporter`, exporting a `Row` per stream update — its stream, candle
+  and feature results, pair results keyed by the other stream's ID; `Check`, whether it can write,
+  asked when it is built; `Manifest`, the run's manifest handed to it before the run), and the run manifest
   (`Manifest`: the config as loaded and the engine's description, plain data naming streams and
   features by ID; `docs/plans/ui/stage-0a-describe.md`)
   - internal/protocol/frame: generic rings and buffers, and the read-only views pinned at a frame
@@ -64,8 +66,9 @@ Core Architecture
     Holds no buffer of its own: results live in the feature engine, whose
     buffers a `FeaturesView` pins
 - internal/registry: registers all internal component factories; `Runnable` is an engine: `Run`,
-  `Close`, and `Describe`, its manifest; `Features` holds the feature
-  contract's factories by base ID; `Universes` holds the universe types; `Exporters` the exporters
+  `Close`, and `Describe`, its manifest; `Providers` holds, per provider type, the factories of its
+  provider and of its `ProviderAssetIndex`, both required; `Features` holds the feature contract's
+  factories by base ID; `Universes` holds the universe types; `Exporters` the exporters
 
 Design Rules
 - Domains contain business logic only
@@ -76,11 +79,14 @@ Design Rules
   invariants (`Validate`, validating `UnmarshalJSON`). Implementations live in domains, which fill
   in protocol values rather than embed protocol types
 - A value type is built by its constructor, `NewX`, returning the value with its `Validate` errors.
-  Config parses the file; the composition root builds every block from it: value types
-  (subscriptions) by their constructors, components by registry factories, validating the protocol
-  value a factory returns (`feature.Feature`, `Universe`). It injects resolved instances as `_`
-  options (`config.DepPrefix`): the stream table into universe factories as `_streams`, and a feature
-  entry's resolved universe into its factory as `_universe`
+  Config parses the file; the composition root builds every block from it: the stream table from
+  each data entry's direct streams, those of the assets its provider type's index lists
+  (`ProviderAssetIndex.List`) that its filters match (`config.DataConfig.Directs`), and its `derive`
+  (`proto.NewStreams`); components by registry factories (one provider instance per direct stream, from
+  its entry's provider block), validating the protocol value a factory returns (`feature.Feature`,
+  `Universe`). It injects resolved instances as `_` options (`config.DepPrefix`): the stream table into
+  universe factories as `_streams`, and a feature entry's resolved universe into its factory as
+  `_universe`
 - `cmd` and `config` reach the core only through protocol and the registry; the core imports
   `config` only for the factory helpers
 - `internal/protocol` and its subpackages import nothing outside `internal/protocol`
@@ -88,8 +94,11 @@ Design Rules
   - Pipeline stages follow `pipe.Stage`: a stage owns its goroutine and closes its output when its
     input closes. Channel hops only where parallelism or blocking needs them; steps
     within one goroutine are plain function calls.
-- Factories must not perform I/O. Construction is inert; all I/O belongs in `Init()`. This is what
-  makes `--validate-only` a genuine dry run.
+- Factories must not perform I/O. Construction is inert; a component's I/O belongs in `Init()`, a
+  provider's in `Open`. What a setup needs to run is checked by the composition root as it builds, on
+  every run and dry run (`--validate-only`, `--describe`): it asks each data entry's
+  `ProviderAssetIndex` for its `List()` and the exporter for its `Check()`, which may do I/O but write
+  nothing.
 - Each component declares a config struct beside its factory and decodes into it with
   `config.Decode`. That struct is the component's config schema: unknown keys, wrong types and
   invalid enum values are startup errors. See `docs/discussions/config.md`.

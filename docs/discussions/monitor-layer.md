@@ -18,10 +18,10 @@ marker on the one type it defines:
 
 ```go
 type MonitorSubscription struct {
-	Subscription Subscription
-	Side         Side
-	Status       string
-	Timestamp    int64
+	Asset     Asset
+	Side      Side
+	Status    string
+	Timestamp int64
 }
 
 type Monitor interface {

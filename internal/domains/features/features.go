@@ -107,7 +107,7 @@ func sameBars(opts map[string]any) error {
 		return nil
 	}
 
-	a, b := u.Streams.All[first[0]].Sub, u.Streams.All[first[1]].Sub
+	a, b := u.Streams.All[first[0]], u.Streams.All[first[1]]
 	return fmt.Errorf("pairs must share a bar length, but %d of %d do not; the first: %s (%s) and %s (%s)",
 		n, len(u.Pairs), a.ID(), a.Timeframe, b.ID(), b.Timeframe)
 }

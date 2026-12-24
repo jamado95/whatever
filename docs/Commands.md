@@ -35,14 +35,14 @@ below only choose *which* file and *whether to run it*. Ctrl-C shuts down cleanl
 | Flag | Description |
 |---|---|
 | `--config <path>` | Config file to load. Default `configs/data_logger.json`. |
-| `--validate-only` | Construct every enabled component, report any config errors, then exit without running the engine. |
+| `--validate-only` | Construct every enabled component, checking that its data exists and its exporter can write, report any config errors, then exit without running the engine. |
 | `--describe <path>` | As `--validate-only`, then write the config's manifest to `<path>`, creating its directory: the config as loaded and what the engine builds from it — streams, universes, features by composed ID (`configs/README.md` § Engine). An invalid config writes nothing. Takes precedence over `--validate-only`. |
 
 ```bash
 # Run against an alternative config
 make run CONFIG=configs/my_config.json
 
-# Check a config without connecting to a data source or writing exports
+# Check a config, its data and its export directory, without running it
 make validate
 ./whatever --config configs/generated-042.json --validate-only
 
@@ -85,8 +85,23 @@ configs/data_logger.json: failed to parse config: invalid timeframe "1hr", want 
 ```
 
 A single run reports every independent problem it finds, not just the first. Components disabled
-with `"disabled": true` are not validated. Because no component performs I/O when constructed,
-`--validate-only` is a genuine dry run — nothing is fetched and no files are written.
+with `"disabled": true` are not validated.
+
+Building a config also checks that it can run, whether by `--validate-only`, `--describe` or a run:
+
+- each data entry's provider lists the symbols and timeframes it has, and the entry's filters must
+  match some; `binance_csv` lists the files matching its `file`, without reading them;
+- the exporter's `output_dir`, or its nearest existing parent, must be writable.
+
+Neither check writes anything. A symbol with no data at some of its entry's timeframes is a warning, and those
+streams are skipped:
+
+```
+data[0] (binance).symbol[0]: "BTCUSDT" matches no asset at [15m], skipped
+```
+
+A data entry's error holds back the universes and the engine: without that entry's streams, references
+to them would be reported as errors too. Universe errors surface on the next run.
 
 If a component the engine depends on fails to build, the engine is not constructed — building it
 would fail for a reason already reported. The run says so, and errors inside the engine's `options`
@@ -96,7 +111,7 @@ block surface on the next run, once the dependency is fixed.
 
 | Command | Description |
 |---|---|
-| `make test` | Run the Go test suite — covers `cmd`, `internal/config`, `internal/engine`, `internal/engine/data`, `internal/engine/features`, `internal/protocol`, `internal/protocol/feature`, `internal/protocol/frame`, `internal/flow/timing`, `internal/domains/features` and providers; the remaining packages report "no test files". |
+| `make test` | Run the Go test suite — covers `cmd`, `internal/config`, `internal/engine`, `internal/engine/data`, `internal/engine/features`, `internal/protocol`, `internal/protocol/feature`, `internal/protocol/frame`, `internal/registry`, `internal/flow/timing`, `internal/domains/features` and providers; the remaining packages report "no test files". |
 | `make fmt` | Format all Go sources and fix imports with `goimports -w`. |
 | `make tidy` | Prune and sync `go.mod` / `go.sum`. |
 | `make lint` | Run `staticcheck` over every package. |

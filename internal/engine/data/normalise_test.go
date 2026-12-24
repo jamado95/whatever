@@ -28,7 +28,7 @@ func bar(st *proto.Streams, s int, col int64) proto.Candle {
 	closeTs := col*st.Stride - 1
 	p := float64(col)
 	return proto.Candle{
-		OpenTs: closeTs + 1 - st.All[s].Sub.Timeframe.TimeframeMs(), CloseTs: closeTs,
+		OpenTs: closeTs + 1 - st.All[s].Timeframe.TimeframeMs(), CloseTs: closeTs,
 		Open: p, High: p + 2, Low: p - 2, Close: p + 1, Volume: 1,
 	}
 }
@@ -63,7 +63,7 @@ column, an identical duplicate, and a column not beyond the last accepted one. R
 reason, and a dropped candle moves nothing.
 */
 func TestNormaliseAccept(t *testing.T) {
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	s5m, s1h := mustIndex(t, st, idBTC5m), mustIndex(t, st, idBTC1h)
 	const col = day0 + 7
 
@@ -101,7 +101,7 @@ func TestNormaliseAccept(t *testing.T) {
 	})
 
 	t.Run("span", func(t *testing.T) {
-		tf := st.All[s5m].Sub.Timeframe.TimeframeMs()
+		tf := st.All[s5m].Timeframe.TimeframeMs()
 		for _, tc := range []struct {
 			name string
 			span int64
@@ -167,7 +167,7 @@ TestNormaliseRun covers the stage: accepted candles in input order, then a close
 marker; drop counters; and logging, which warns once per rule and summarises when the input ends.
 */
 func TestNormaliseRun(t *testing.T) {
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	s5m, s1h := mustIndex(t, st, idBTC5m), mustIndex(t, st, idBTC1h)
 	item := func(s int, col int64) laneItem { return laneItem{col: col, c: bar(st, s, col)} }
 

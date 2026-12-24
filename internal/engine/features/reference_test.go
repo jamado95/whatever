@@ -265,16 +265,16 @@ func TestFeaturesReference(t *testing.T) {
 	sample := datatest.ReferenceOf(t, []string{"BTCUSDT", "ETHUSDT"},
 		proto.Timeframe5m, proto.Timeframe1h, proto.Timeframe1d)
 
-	derived := proto.NewTimeframeDerivationSet(proto.Timeframe1h, proto.Timeframe1d)
-	subs := []proto.Subscription{
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m", Derive: derived},
+	derived := map[proto.Timeframe]proto.TimeframeDerivationSet{
+		proto.Timeframe5m: proto.NewTimeframeDerivationSet(proto.Timeframe1h, proto.Timeframe1d)}
+	st := proto.NewStreams([]proto.Stream{
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m"},
 		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"},
 		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1d, Provider: "btc_1d"},
-		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "eth_5m", Derive: derived},
+		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "eth_5m"},
 		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "eth_1h"},
 		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1d, Provider: "eth_1d"},
-	}
-	st := proto.NewStreams(subs)
+	}, map[string]map[proto.Timeframe]proto.TimeframeDerivationSet{"btc_5m": derived, "eth_5m": derived})
 
 	// every pair of one bar length below a day: the two 5m streams, and the six of the four 1h-bar streams
 	u := proto.Universe{Streams: st}
@@ -357,14 +357,14 @@ func TestFeaturesReference(t *testing.T) {
 	}
 	name := func(at [2]int) string {
 		if at[1] < 0 {
-			return st.All[at[0]].Sub.ID()
+			return st.All[at[0]].ID()
 		}
-		return st.All[at[0]].Sub.ID() + " / " + st.All[at[1]].Sub.ID()
+		return st.All[at[0]].ID() + " / " + st.All[at[1]].ID()
 	}
 
-	provs := make(map[proto.Subscription]proto.DataProvider, len(subs))
-	for _, s := range subs {
-		provs[s] = sample.Provider(t, s)
+	provs := make([]proto.DataProvider, st.Directs)
+	for i := range provs {
+		provs[i] = sample.Provider(t)
 	}
 	dp, err := data.New(st, provs, g.Lookback(), quietLog())
 	if err != nil {

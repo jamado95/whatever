@@ -256,8 +256,8 @@ gap longer than a day that empties the 1d window, and an end before the last col
 */
 func TestAggregateModel(t *testing.T) {
 	const d = day0
-	f := newFixtureWith(t, []proto.Subscription{
-		sub("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h, proto.Timeframe1d),
+	f := newFixtureWith(t, []directStream{
+		direct("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h, proto.Timeframe1d),
 	}, 20, 4)
 	s, r1h, r1d := f.idx(idBTC5m), f.idx(idRoll1h), f.idx(idRoll1dOf5m)
 
@@ -286,7 +286,7 @@ func TestAggregateModel(t *testing.T) {
 			v := f.buf.view(col, false)
 			for _, r := range []int{r1h, r1d} {
 				if got, want := readLeg(v, r), expect(f.st, r, l, cs, col); !sameLeg(got, want) {
-					t.Fatalf("col d+%d, %s: %+v,\nwant %+v", col-d, f.st.All[r].Sub.ID(), got, want)
+					t.Fatalf("col d+%d, %s: %+v,\nwant %+v", col-d, f.st.All[r].ID(), got, want)
 				}
 			}
 		})
@@ -294,8 +294,8 @@ func TestAggregateModel(t *testing.T) {
 
 // TestAggregateAllocations covers the hot path: step allocates nothing.
 func TestAggregateAllocations(t *testing.T) {
-	f := newFixtureWith(t, []proto.Subscription{
-		sub("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h, proto.Timeframe1d),
+	f := newFixtureWith(t, []directStream{
+		direct("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h, proto.Timeframe1d),
 	}, 20, 4)
 	s := f.idx(idBTC5m)
 	agg := newAggregator(f.buf)
@@ -320,11 +320,11 @@ ns/derivation is the time per column divided by n.
 func BenchmarkAggregate(b *testing.B) {
 	for _, n := range []int{10, 100, 1000} {
 		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
-			subs := make([]proto.Subscription, n)
-			for i := range subs {
-				subs[i] = sub(fmt.Sprintf("S%04d", i), proto.Timeframe1m, "bench", proto.Timeframe1h)
+			directs := make([]directStream, n)
+			for i := range directs {
+				directs[i] = direct(fmt.Sprintf("S%04d", i), proto.Timeframe1m, "bench", proto.Timeframe1h)
 			}
-			buf, err := newFrameBuffer(proto.NewStreams(subs), 1, defaultHeadroom)
+			buf, err := newFrameBuffer(table(directs), 1, defaultHeadroom)
 			if err != nil {
 				b.Fatal(err)
 			}

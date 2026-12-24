@@ -17,9 +17,10 @@ Implemented 2026-07-26 — see Solution for the executed plan.
 ### Path from file to component
 
 `internal/config.Load` decodes the file with `DisallowUnknownFields`, then `cmd/main.go` walks the
-blocks, builds each subscription with `proto.NewSubscription`, constructs each enabled component from
-its registry, and injects the resolved instances into the engine's option map under `_`-prefixed
-keys. Each factory decodes its own slice of the map into
+blocks, expands each data entry into direct streams, builds the stream table from them and each
+entry's `derive`, then one provider instance per direct stream, constructs each enabled component
+from its registry, and injects the resolved instances into the engine's option map under
+`_`-prefixed keys. Each factory decodes its own slice of the map into
 a struct it declares itself.
 
 ```
@@ -63,21 +64,23 @@ its own tuning. Nesting the latter under `options` keeps the two key sets disjoi
 validated strictly by exactly one reader. This mirrors the feature block, where `type`/`disabled`/
 `variants` belong to `config` and the variant maps belong to the factory.
 
-`subscription` sits at top level rather than in the engine block because it is shared by the
-provider (`Init`) and the exporter (export filenames), and is not engine tuning. It reaches the
-engine as an injected `_subscription` dependency.
+`data` sits at top level rather than in the engine block because it declares the streams every
+layer shares, and is not engine tuning. It reaches the engine as the injected `_streams` and
+`_providers`.
 
 ### Dry run
 
 `--validate-only` constructs every enabled component and exits before `Run`. It needs no separate
-validation machinery because `main.go` already builds everything before running anything, and no
-factory performs I/O. Errors are accumulated rather than fatal, so one pass reports every
-independent problem: `Load` collects its validation errors, and `build` collects construction
-errors, subscriptions and every universe error among them: shape, options and resolution over the
-stream table. `Load`'s errors stop the run, so `build`'s surface on the next one. A subscription
-failing to build holds back the stream table, the universes and the engine, which would only restate
-it. Feature expansion, in the engine's factory, works
-the same way in stages: the first check stage with errors stops it ([[features]] § Feature layer).
+validation machinery because `main.go` already builds everything before running anything. Factories
+are inert; building also lists each data entry's assets and asks the exporter for its `Check`, which do
+I/O but write nothing ([[sources]]), so a dry run, `--describe` and a run make the same checks. Errors
+are accumulated rather than fatal, so one pass reports every independent problem: `Load` collects its
+validation errors, and `build` collects construction errors, data entries and every universe error
+among them: shape, options and resolution over the stream table. `Load`'s errors stop the run, so
+`build`'s surface on the next one. An error in a data entry holds back the stream table, and with it
+the universes and the engine: a table missing its streams would make references to them errors too.
+Feature expansion, in the engine's factory, works the same way in stages: the first check stage with
+errors stops it ([[features]] § Feature layer).
 
 ## Decisions
 
@@ -89,8 +92,9 @@ the same way in stages: the first check stage with errors stops it ([[features]]
 - **Schemas live with their component, not in a central table.** Preserves locality and avoids a
   table that can drift out of agreement with the factory. Rules out validating a component's options
   without constructing it.
-- **Factories must not perform I/O.** Long true in practice, now load-bearing: it is what makes
-  `--validate-only` a genuine dry run.
+- **Factories must not perform I/O.** The composition root does the I/O a build needs, through
+  `ProviderAssetIndex.List` and `Exporter.Check`, which write nothing, so a component can be built
+  without touching its data, as tests do.
 - **Channel capacity is not config.** Capacity belongs to whoever owns the channel, so each owner
   carries its own default rather than exposing `bufferSize`.
 - **Feature IDs encode every identity-bearing field**, defaults included (`ema_20_s2`), built from
@@ -101,18 +105,21 @@ the same way in stages: the first check stage with errors stops it ([[features]]
 - **Config parses; the composition root builds** (agreed 2026-11-18, executed by
   [`docs/plans/config-instances.md`](../plans/config-instances.md)). Every block decodes into a
   config type, and `cmd/instantiate` builds what reaches the code from it:
-  - A value type by its protocol constructor: each `SubscriptionConfig` by `proto.NewSubscription`.
-  - A component by its registry factory, returning a protocol value: providers,
-    features, the exporter, the engine, and now universes. A value with a `Validate` is validated
-    on return (`feature.Feature`, `proto.Universe`).
-  - The stream table from the built subscriptions: it is derived, not a block.
+  - Each data entry's direct streams, its provider's assets that its filters match, its name as
+    provider. The filter is config's, pure (`DataConfig.Directs`).
+  - A component by its registry factory, returning a protocol value: providers, one per direct
+    stream, features, the exporter, the engine, and now universes. A value with a `Validate` is
+    validated on return (`feature.Feature`, `proto.Universe`).
+  - The stream table from the direct streams and each entry's `derive`: it is derived, not a
+    block.
 
   Config checks the file's own keys: required fields it reads, names given in the file unique,
   references between blocks by name. Identity derived from a built value is checked where it is
-  built: a duplicate subscription in `addSubscriptions`, as a duplicate feature variant in `Expand`.
-- **A subscription failing to build holds back what is built over it**: the stream table, the
-  universes, the subscription reference checks, and the engine. They would only restate
-  its error as unmatched names. A subscription naming a missing provider is still built.
+  built: a provider declared twice in `addData`, as a duplicate feature variant in `Expand`.
+- **A `data` block replaces `providers` and `subscriptions`** ([[sources]]): an entry is a unique
+  `name`, a provider block, `symbol` and `timeframe` filters and `derive` per direct timeframe. `Load`
+  checks names, the provider's type, the lists, globs and `derive`; the composition root builds one
+  provider instance per direct stream from the block.
 - **Universes are components.** An entry is `name`, `type` and the type's options: `name` required,
   unique, referenced by features; `type` required, `rules` the one registered. Config checks names,
   the type's presence and feature references. The factory decodes its options strictly, validates
@@ -138,20 +145,30 @@ Executed implementation plans:
   `SubscriptionConfig` and built by the composition root with `proto.NewSubscription`; universes as
   `reg.Universes` components, the `rules` type in `internal/domains/universe`, returning a
   `proto.Universe` that `addUniverse` validates. Executed 2026-11-18.
+- [`docs/plans/sources/stage-1-data.md`](../plans/sources/stage-1-data.md) — the `data` block in place
+  of `providers` and `subscriptions`; one provider instance per stream. Executed 2026-12-22.
+- [`docs/plans/sources/stage-2-identity.md`](../plans/sources/stage-2-identity.md) — direct streams
+  built from each data entry, without subscriptions, and the stream table from them and each entry's
+  `derive`; `Load`'s checks the only ones on a data entry. Executed 2026-12-23.
+- [`docs/plans/sources/stage-3-assets.md`](../plans/sources/stage-3-assets.md) — each data entry's
+  streams from its provider's assets, symbol globs included; the exporter checked when built.
+  Executed 2026-12-24.
+- [`docs/plans/sources/stage-3b-asset-index.md`](../plans/sources/stage-3b-asset-index.md) — a data
+  entry's assets listed by its provider type's `ProviderAssetIndex`, which decodes the same options as
+  the provider. Executed 2026-12-24.
 
 As implemented:
 
 | Piece | Location |
 |---|---|
-| `Decode`, `DecodeOptions`, `Dep`, `OptDep`, `Duration`, `Validator` | `internal/config/decode.go` |
-| File shape (`SubscriptionConfig` and `UniverseConfig` among it), strict `Load`, `EngineConfig.Opts()` | `internal/config/config.go` |
+| `Decode`, `DecodeOptions`, `Dep`, `OptDep`, `CheckGlob`, `Duration`, `Validator` | `internal/config/decode.go` |
+| File shape (`DataConfig` and `UniverseConfig` among it), strict `Load`, `EngineConfig.Opts()` | `internal/config/config.go` |
 | The `rules` universe type: `RulesConfig`, `Rule`, `Pairs`, their `Validate` and `resolve`, `newRules` | `internal/domains/universe/rules.go` |
 | Universe names, a universe's type present, feature → universe references, `universePath` | `internal/config/config.go` |
-| `NewSubscription`; `Subscription.Validate`: required fields, a known timeframe, derived windows named by the subscription's ID | `internal/protocol/subscription.go` |
-| Provider names, the path prefixes | `internal/config/config.go` |
-| Building each subscription, duplicate subscriptions, `addSubscriptions` | `cmd/instantiate.go` |
+| Data entries' names, lists and `derive`, their streams from a provider's assets (`DataConfig.Directs`), `DataPath`, the path prefixes | `internal/config/config.go` |
+| Listing each data entry's assets, the stream table and the providers, a provider declared twice, `addData` | `cmd/instantiate.go` |
 | Building each universe from `reg.Universes` over the stream table, `addUniverse`; `parts` | `cmd/instantiate.go`, `cmd/main.go` |
-| `Timeframe.UnmarshalJSON` | `internal/protocol/provider.go` |
+| `Timeframe.UnmarshalJSON` | `internal/protocol/timeframe.go` |
 | `PacerType`, `PacerConfig`, `newPacer` | `internal/engine/pacer.go` |
 | Per-component config structs | beside each factory |
 | `--config`, `--validate-only`, error accumulation | `cmd/main.go` |
@@ -164,7 +181,7 @@ Resolved by this work: silent ticker fallback, triplicated engine parsers, untyp
 | Mode | Was | Now |
 |---|---|---|
 | A. Enum falls back | `tickerType, _ := ticker["type"].(string)`, else realtime — in all three engines | `UnmarshalJSON` rejects any unrecognised token (`PacerType` since `docs/plans/v1-retirement.md`); no fallback path exists |
-| B. Discarded assertion → zero | `symbol, _ := sub["symbol"].(string)`; `file`; `output_dir` | Required fields error via `Validate()`; `Timeframe` validates its value set |
+| B. Discarded assertion → zero | `symbol, _ := sub["symbol"].(string)`; `file`; `output_dir` | Required fields error at `Load` or in their component's config struct; `Timeframe` validates its value set |
 | C. Assertion that can never succeed | `opts["startTime"].(int64)` against a `float64` — the window was *always* 0 | `encoding/json` widens into the declared `int64`; regression test in `binance_historical_test.go` |
 | D. Optional block skipped whole | misspelling `ticker` skipped every field inside it | A misspelt block (`pacers`) is an unknown key and errors |
 | E. Unknown key accepted | `ema.smoothing` did nothing; `bufferSize` was parsed and never read | Unknown keys error; `smoothing` is now a real field, `bufferSize` removed from config entirely |
@@ -196,7 +213,7 @@ Resolved by this work: silent ticker fallback, triplicated engine parsers, untyp
   (`docs/plans/features-layer-v2/stage-5-expansion.md`):
   - **`universes` block, and `universe` per feature** — named components of a universe type; the
     `rules` type builds stream and pair sets from self-contained rules (references, explicit pairs,
-    `*`) with filters on symbol, timeframe, provider and kind. See [features § Universes](features.md#universes); example config in
+    `*`) with filters on symbol, timeframe, data entry and kind. See [features § Universes](features.md#universes); example config in
     [features § Solution — Universes](features.md#universes-1).
   - **Universes are components** — `Load` checks their names, each type's presence and feature
     references (`universes[i] (name):`); the composition root builds the table once in
@@ -207,14 +224,15 @@ Resolved by this work: silent ticker fallback, triplicated engine parsers, untyp
     `universe "name":`. `docs/plans/config-instances.md` step 2 ([[protocol]]). See
     [features § Feature layer](features.md#feature-layer).
   - **Rules name streams by their stream IDs**, derived ones included, so a name matches at most one
-    stream and subscriptions need no new rule. Lookup is the only check on a name. See
+    stream and derived streams need no new rule. Lookup is the only check on a name. See
     [features § Universes](features.md#universes).
   - **`validate()` collects every error**; `Load` returns them joined and `main` logs one per line,
     as it does `build`'s.
 - **Config instances implemented** — [`docs/plans/config-instances.md`](../plans/config-instances.md):
   subscriptions built by the composition root with `proto.NewSubscription`; universes as
   `reg.Universes` components, returning a `proto.Universe` that holds its stream table and that
-  `addUniverse` validates. See § Decisions and [[protocol]] § Decisions.
+  `addUniverse` validates. See § Decisions and [[protocol]] § Decisions. Subscriptions went in
+  sources stage 2 ([[sources]]).
 - **Composition is never in config**, agreed in [[features]] and planned in
   `docs/plans/features-layer-v2/main.md`. Dependencies come from each configured variant's `Deps`,
   which validation reads without binding; a dependency type with no configured variant is an error.
@@ -225,4 +243,4 @@ Resolved by this work: silent ticker fallback, triplicated engine parsers, untyp
 
 - `internal/config/`, `cmd/main.go`, `cmd/instantiate.go`, `configs/data_logger.json`
 - `docs/Commands.md` § Config validation, `docs/Architecture.md` § Design Rules
-- Related: [[engine]], [[data-layer]], [[features]], [[strategy-layer]]
+- Related: [[engine]], [[data-layer]], [[features]], [[strategy-layer]], [[sources]]

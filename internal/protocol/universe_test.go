@@ -11,7 +11,7 @@ self-pair, a reversed pair, unsorted or duplicate pairs and a pair end outside t
 reported.
 */
 func TestUniverseValidate(t *testing.T) {
-	st := NewStreams(testSubs())
+	st := testStreams()
 	cases := []struct {
 		name string
 		u    Universe

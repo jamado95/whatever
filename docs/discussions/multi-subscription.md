@@ -29,10 +29,10 @@ them with the v1 engines. §4 and §5 are kept for the reasoning the data layer 
 
 | Site | Shape |
 |---|---|
-| `proto.Subscription` | `{Symbol, Timeframe, Provider, Derive}`; `ID()` = `symbol:timeframe:provider`. The stream table (`proto.Streams`) holds one entry per subscription and derived window. |
+| `proto.Subscription` | `{Symbol, Timeframe, Provider, Derive}`; `ID()` = `symbol:timeframe:provider`, `Provider` its data entry's name. The stream table (`proto.Streams`) holds one entry per subscription and derived window. |
 | `proto.MarketData` | `{Subscription, Candle, ReceivedAt}`. `Candle.CloseTs` is the venue's close time verbatim — for Binance **ms, 1ms before the boundary**. `Timeframe` exposes `TimeframeS()` and `TimeframeMs()`. |
-| `config.Config.Subscriptions` | Top-level list; required fields, unique `ID()`, provider reference resolved at the composition root. |
-| Provider instances | Keyed by instance `name`; each sub is injected the instance its `provider` names (`_providers map[Subscription]DataProvider`). Subs naming the same block **share one instance** and `Init` overwrites its sub — the per-sub materialisation decided in §3 is not implemented. The default config sidesteps it with one block per sub; `data.New` rejects one instance under two subscriptions until it is. |
+| `config.Config.Data` | Top-level data entries: a name, a provider block, `symbol` × `timeframe`, `derive` per timeframe ([[sources]]). |
+| Provider instances | One per subscription, built from its data entry's provider block (§3), injected as `_providers map[Subscription]DataProvider`. |
 | `data_logger` | Runs on the data layer (`internal/engine/data`): per-stream lanes, readiness, rolling derivations, an engine-side pacer and the feature engine; one row exported per stream update ([[data-layer-v2]]). |
 | `pipe.FanIn` | Merges the lanes' outputs in arrival order into readiness. |
 | Strategies | No contract ([[strategy-layer]]). |
@@ -62,11 +62,11 @@ keeps one candle copy per stream and runs pair features on its graph ([[features
 - **A stream is identified by `(provider, symbol, timeframe)`.** `proto.Subscription` carries all
   three; a derived stream's ID names its source. Consumers index the stream table. No separate
   `StreamKey` type.
-- **One subscription per provider instance** for increment 1 (a provider block is a template
-  materialised once per sub, §3); increment 2's multiplexing venues may take many subs per instance
-  via `Init([]Subscription)`.
+- **One subscription per provider instance** for increment 1 (a data entry's provider block is a
+  template materialised once per stream, §3); increment 2's multiplexing venues may take many subs
+  per instance via `Init([]Subscription)`.
 - **Feature state is per-stream, not per-engine.** Forced by the shared-window blocker.
-- **Config scope** — top-level subscription list (§3).
+- **Config scope** — top-level `data` entries (§3, [[sources]]).
 
 ## Solution
 
@@ -99,39 +99,30 @@ feature chain → strategy — sharing only the singleton risk manager and the e
 
 Superseded as the first increment by the seam (§5), but still the shape `RiskManager` fan-in faces.
 
-### 3. Scope of subscriptions in config — decided
+### 3. Scope of subscriptions in config — superseded by [[sources]]
 
-**Decided.** Subscriptions are a **top-level list**, siblings of providers, features and universes,
-each naming the provider that serves it:
+A top-level `data` block replaced the `providers` and `subscriptions` lists
+(`docs/plans/sources/stage-1-data.md`):
 
 ```json
-"providers":     [ { "type": "binance_csv", "name": "binance" } ],
-"subscriptions": [ { "symbol": "BTCUSDT", "timeframe": "1m", "provider": "binance" },
-                   { "symbol": "BTCUSDT", "timeframe": "1h", "provider": "binance" } ]
+"data": [{ "name": "binance",
+           "provider": { "type": "binance_csv", "file": "./data/binance/{symbol}/{symbol}-{timeframe}-2024-01.csv" },
+           "symbol": ["BTCUSDT"], "timeframe": ["1m", "1h"] }]
 ```
 
-The load-bearing choices:
-
-- **No name; identity from fields.** A subscription is `{symbol, timeframe, provider}`; its `ID()` —
-  the canonical `symbol:timeframe:provider` — is the reference handle, and the `(symbol, timeframe,
-  provider)` tuple must be unique across the list. The config subscription *is* `proto.Subscription`.
-- **Each sub names its provider.** Providers have an instance `name` (default = `type`); the
-  reference resolves in the composition root.
-- **A provider block is a config template.** Increment 1 materialises one provider instance per
-  subscription bound to it (→ N instances), leaving `Init(sub)` untouched — *not yet
-  implemented*, see State of the code. Increment 2's multiplexing venue (`Init([]Subscription)`,
-  [[data-layer]]) can collapse many subs onto one instance without changing the config model.
+- **Identity from fields:** a direct stream's ID is `symbol:timeframe:name`; unique entry names keep
+  stream IDs unique.
+- **The provider block is a template**, as this section decided: the composition root builds one
+  instance per stream from it, and `binance_csv` fills `{symbol}` and `{timeframe}` in its `file`.
+  Multiplexing venues ([[data-layer]]) remain open in [[sources]].
 - **Features: per-stream sets through universes** ([[features]] § Universes).
-- **Strategy→sub assignment** was composition-root level, a strategy block listing subscription IDs;
-  it went with the strategy contract (`docs/plans/v1-retirement.md`, [[strategy-layer]]).
+- **Strategy→sub assignment** went with the strategy contract (`docs/plans/v1-retirement.md`,
+  [[strategy-layer]]).
 
-**Validation split:** every cross-reference (sub→provider, feature→universe) resolves in
-the composition root / `--validate-only`, no I/O. Only *capability* validation (does the venue carry
-this symbol at this timeframe) stays at `Init`. Strict decoding from [[config]] applies unchanged.
-
-Rejected: **per-provider** and **per-engine** scoping (no earlier validation, since a provider cannot
-check symbols without I/O); **named-map with by-name references** (same validation benefit, more
-indirection).
+**Validation:** every cross-reference resolves in the composition root, on `--validate-only` and every
+run. So does capability (does the provider have this symbol at this timeframe): a data entry's streams
+are its provider's assets that its filters match (`docs/plans/sources/stage-3-assets.md`). Strict
+decoding from [[config]] applies unchanged.
 
 ### 4. Active synchronisation versus free flow
 

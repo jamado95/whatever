@@ -22,42 +22,34 @@ import (
 // fakeBuffer is a fake provider's output capacity, matching binance_csv.
 const fakeBuffer = 100
 
-// fakeProvider is a DataProvider over a candle slice: once started it sends its errors, then its
+// fakeProvider is a DataProvider over a candle slice: once opened it sends its errors, then its
 // candles, from a goroutine that stops on Close.
 type fakeProvider struct {
 	candles   []proto.Candle
 	errs      []error
 	throttle  bool          // pause every 50 candles
-	delay     time.Duration // Start waits this long first
-	startErr  error
-	sub       proto.Subscription
+	delay     time.Duration // Open waits this long first
+	openErr   error
+	asset     proto.Asset // the one Open received
 	data      chan proto.MarketData
 	errc      chan error
 	done      chan struct{}
 	sent      atomic.Int64 // candles delivered to data
-	starts    atomic.Int32
+	opens     atomic.Int32
 	closes    atomic.Int32
 	closeOnce sync.Once
 }
 
 func (p *fakeProvider) ID() string { return "fake" }
 
-func (p *fakeProvider) Subscription() proto.Subscription { return p.sub }
-
-func (p *fakeProvider) Init(sub proto.Subscription) error {
-	p.sub = sub
-	p.data, p.errc, p.done = make(chan proto.MarketData, fakeBuffer), make(chan error, 10), make(chan struct{})
-	return nil
-}
-
-func (p *fakeProvider) Streams() (<-chan proto.MarketData, <-chan error) { return p.data, p.errc }
-
-func (p *fakeProvider) Start() error {
-	p.starts.Add(1)
+func (p *fakeProvider) Open(a proto.Asset) (<-chan proto.MarketData, <-chan error, error) {
+	p.opens.Add(1)
 	time.Sleep(p.delay)
-	if p.startErr != nil {
-		return p.startErr
+	if p.openErr != nil {
+		return nil, nil, p.openErr
 	}
+	p.asset = a
+	p.data, p.errc, p.done = make(chan proto.MarketData, fakeBuffer), make(chan error, 10), make(chan struct{})
 	go func() {
 		defer close(p.data)
 		defer close(p.errc)
@@ -73,14 +65,14 @@ func (p *fakeProvider) Start() error {
 				time.Sleep(time.Millisecond)
 			}
 			select {
-			case p.data <- proto.MarketData{Subscription: p.sub, Candle: c}:
+			case p.data <- proto.MarketData{Candle: c}:
 				p.sent.Add(1)
 			case <-p.done:
 				return
 			}
 		}
 	}()
-	return nil
+	return p.data, p.errc, nil
 }
 
 func (p *fakeProvider) Close() {
@@ -92,16 +84,36 @@ func (p *fakeProvider) Close() {
 	})
 }
 
-func sub(symbol string, tf proto.Timeframe, provider string, derive ...proto.Timeframe) proto.Subscription {
-	return proto.Subscription{Symbol: symbol, Timeframe: tf, Provider: provider,
-		Derive: proto.NewTimeframeDerivationSet(derive...)}
+// directStream is a direct stream and the windows it derives, for table.
+type directStream struct {
+	stream proto.Stream
+	derive proto.TimeframeDerivationSet
 }
 
-func testSubs() []proto.Subscription {
-	return []proto.Subscription{
-		sub("ETHUSDT", proto.Timeframe1d, "eth_1d"),
-		sub("BTCUSDT", proto.Timeframe1h, "btc_1h", proto.Timeframe1d),
-		sub("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h),
+func direct(symbol string, tf proto.Timeframe, provider string, derive ...proto.Timeframe) directStream {
+	return directStream{proto.Stream{Symbol: symbol, Timeframe: tf, Provider: provider},
+		proto.NewTimeframeDerivationSet(derive...)}
+}
+
+// table is the stream table over ds, each direct stream deriving its windows.
+func table(ds []directStream) *proto.Streams {
+	directs := make([]proto.Stream, len(ds))
+	derive := make(map[string]map[proto.Timeframe]proto.TimeframeDerivationSet)
+	for i, d := range ds {
+		directs[i] = d.stream
+		if derive[d.stream.Provider] == nil {
+			derive[d.stream.Provider] = make(map[proto.Timeframe]proto.TimeframeDerivationSet)
+		}
+		derive[d.stream.Provider][d.stream.Timeframe] |= d.derive
+	}
+	return proto.NewStreams(directs, derive)
+}
+
+func testDirects() []directStream {
+	return []directStream{
+		direct("ETHUSDT", proto.Timeframe1d, "eth_1d"),
+		direct("BTCUSDT", proto.Timeframe1h, "btc_1h", proto.Timeframe1d),
+		direct("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h),
 	}
 }
 
@@ -114,23 +126,22 @@ func mustIndex(t *testing.T, st *proto.Streams, id string) int {
 	return i
 }
 
-// fakes returns one fake provider per direct stream of st, initialised for its subscription, by
-// stream index and keyed by subscription.
-func fakes(st *proto.Streams) ([]*fakeProvider, map[proto.Subscription]proto.DataProvider) {
+// fakes returns one fake provider per direct stream of st, by stream index, as fakes and as
+// providers.
+func fakes(st *proto.Streams) ([]*fakeProvider, []proto.DataProvider) {
 	fs := make([]*fakeProvider, st.Directs)
-	m := make(map[proto.Subscription]proto.DataProvider, st.Directs)
+	ps := make([]proto.DataProvider, st.Directs)
 	for s := range fs {
 		fs[s] = &fakeProvider{}
-		_ = fs[s].Init(st.All[s].Sub)
-		m[st.All[s].Sub] = fs[s]
+		ps[s] = fs[s]
 	}
-	return fs, m
+	return fs, ps
 }
 
 // startDataPipeline builds a layer over testSubs with fake providers fed by feed, and starts it.
 func startDataPipeline(t *testing.T, headroom int64, log *logger.Logger, feed func(*proto.Streams, []*fakeProvider)) (*DataPipeline, []*fakeProvider) {
 	t.Helper()
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	fs, provs := fakes(st)
 	feed(st, fs)
 	dp, err := newDataPipeline(st, provs, 20, headroom, log)
@@ -221,45 +232,44 @@ func model(buf *FrameBuffer, accepted map[int][]int64) []frame.View[proto.Candle
 }
 
 /*
-TestNew covers construction from the stream table and the provider map: a nil provider, one provider
-instance for two subscriptions and a provider outside the table's direct streams are errors; on a
+TestNew covers construction from the stream table and its providers by index: a nil provider, one
+provider instance for two streams and a count other than the direct streams' are errors; on a
 direct 1d stream, a lookback of 365 bars is accepted and 366 exceed the 365-day cap, an error naming
 the stream; the table is used as given; nothing runs.
 */
 func TestNew(t *testing.T) {
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	s5m := mustIndex(t, st, idBTC5m)
 
 	t.Run("a nil provider", func(t *testing.T) {
 		_, provs := fakes(st)
-		provs[st.All[s5m].Sub] = nil
+		provs[s5m] = nil
 		if _, err := New(st, provs, 20, quiet()); err == nil || !strings.Contains(err.Error(), idBTC5m) {
 			t.Fatalf("err = %v, want one naming %s", err, idBTC5m)
 		}
 	})
 
-	t.Run("one provider instance for two subscriptions", func(t *testing.T) {
+	t.Run("one provider instance for two streams", func(t *testing.T) {
 		fs, provs := fakes(st)
-		provs[st.All[s5m].Sub] = fs[mustIndex(t, st, idBTC1h)]
-		if _, err := New(st, provs, 20, quiet()); err == nil || !strings.Contains(err.Error(), idBTC5m) {
-			t.Fatalf("err = %v, want one naming %s", err, idBTC5m)
+		provs[s5m] = fs[mustIndex(t, st, idBTC1h)]
+		if _, err := New(st, provs, 20, quiet()); err == nil ||
+			!strings.Contains(err.Error(), idBTC5m) || !strings.Contains(err.Error(), idBTC1h) {
+			t.Fatalf("err = %v, want one naming %s and %s", err, idBTC1h, idBTC5m)
 		}
 	})
 
-	t.Run("a provider outside the table's direct streams", func(t *testing.T) {
-		derived := st.All[mustIndex(t, st, "BTCUSDT:1h:derived_BTCUSDT:5m:btc_5m")].Sub
-		for _, s := range []proto.Subscription{sub("SOLUSDT", proto.Timeframe1h, "sol_1h"), derived} {
-			_, provs := fakes(st)
-			provs[s] = &fakeProvider{}
-			if _, err := New(st, provs, 20, quiet()); err == nil || !strings.Contains(err.Error(), s.ID()) {
-				t.Errorf("err = %v, want one naming %s", err, s.ID())
+	t.Run("not one provider per direct stream", func(t *testing.T) {
+		_, provs := fakes(st)
+		for _, ps := range [][]proto.DataProvider{provs[:st.Directs-1], append(provs, &fakeProvider{})} {
+			if _, err := New(st, ps, 20, quiet()); err == nil {
+				t.Errorf("%d providers for %d direct streams accepted", len(ps), st.Directs)
 			}
 		}
 	})
 
 	t.Run("the 365-day cap", func(t *testing.T) {
-		daily := proto.NewStreams([]proto.Subscription{sub("BTCUSDT", proto.Timeframe1d, "btc_1d")})
-		id := daily.All[0].Sub.ID()
+		daily := table([]directStream{direct("BTCUSDT", proto.Timeframe1d, "btc_1d")})
+		id := daily.All[0].ID()
 		for _, c := range []struct {
 			lookback int
 			ok       bool
@@ -285,8 +295,8 @@ func TestNew(t *testing.T) {
 			t.Error("Streams() is not the table New was given")
 		}
 		for s, f := range fs {
-			if f.starts.Load()+f.closes.Load() != 0 {
-				t.Errorf("provider of %s started or closed", st.All[s].Sub.ID())
+			if f.opens.Load()+f.closes.Load() != 0 {
+				t.Errorf("provider of %s opened or closed", st.All[s].ID())
 			}
 		}
 		if _, err := dp.Next(context.Background()); !errors.Is(err, ErrNotStarted) {
@@ -330,7 +340,7 @@ func TestDataPipelineRun(t *testing.T) {
 			want := expect(st, r, staged{fresh: accepted[s], ended: true},
 				func(x int64) proto.Candle { return bar(st, s, x) }, v.Col())
 			if g := readLeg(v, r); !sameLeg(g, want) {
-				t.Errorf("col d+%d, %s: %+v, want %+v", v.Col()-d, st.All[r].Sub.ID(), g, want)
+				t.Errorf("col d+%d, %s: %+v, want %+v", v.Col()-d, st.All[r].ID(), g, want)
 			}
 		}
 	})
@@ -391,10 +401,12 @@ func TestDataPipelineClose(t *testing.T) {
 			if _, ok := <-dp.views; ok {
 				t.Error("event channel not drained")
 			}
-			select {
-			case <-dp.errsDone:
-			default:
-				t.Error("error channels not drained")
+			for s, done := range dp.errsDone {
+				select {
+				case <-done:
+				default:
+					t.Errorf("provider %d: error channel not drained", s)
+				}
 			}
 			if _, err := dp.Next(context.Background()); !errors.Is(err, ErrClosed) {
 				t.Errorf("Next after Close = %v; want ErrClosed", err)
@@ -433,7 +445,7 @@ already running included, even one whose align stage waits on ring capacity — 
 Close; a layer starts once, and not after Close.
 */
 func TestDataPipelineStart(t *testing.T) {
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	build := func(t *testing.T, fail func([]*fakeProvider)) (*DataPipeline, []*fakeProvider) {
 		fs, provs := fakes(st)
 		fail(fs)
@@ -446,8 +458,8 @@ func TestDataPipelineStart(t *testing.T) {
 	// direct streams in table order: BTCUSDT 1h, BTCUSDT 5m, ETHUSDT 1d
 	s1h, s5m, s1d := mustIndex(t, st, idBTC1h), mustIndex(t, st, idBTC5m), mustIndex(t, st, idETH1d)
 
-	t.Run("a Start failure", func(t *testing.T) {
-		dp, fs := build(t, func(fs []*fakeProvider) { fs[s5m].startErr = errors.New("refused") })
+	t.Run("an Open failure", func(t *testing.T) {
+		dp, fs := build(t, func(fs []*fakeProvider) { fs[s5m].openErr = errors.New("refused") })
 		if err := dp.Start(); err == nil || !strings.Contains(err.Error(), idBTC5m) {
 			t.Fatalf("Start = %v, want an error naming %s", err, idBTC5m)
 		}
@@ -457,8 +469,8 @@ func TestDataPipelineStart(t *testing.T) {
 		if !slices.Equal(closes, want) {
 			t.Fatalf("provider closes %v, want %v", closes, want)
 		}
-		if n := fs[s1d].starts.Load(); n != 0 {
-			t.Errorf("1d provider started %d times, want 0", n)
+		if n := fs[s1d].opens.Load(); n != 0 {
+			t.Errorf("1d provider opened %d times, want 0", n)
 		}
 		if _, err := dp.Next(context.Background()); !errors.Is(err, ErrClosed) {
 			t.Errorf("Next = %v, want ErrClosed", err)
@@ -472,11 +484,11 @@ func TestDataPipelineStart(t *testing.T) {
 		}
 	})
 
-	t.Run("a Start failure after a lane fills its ring", func(t *testing.T) {
+	t.Run("an Open failure after a lane fills its ring", func(t *testing.T) {
 		// readiness releases nothing while a lane never started, so only Close frees the 1h lane
 		dp, fs := build(t, func(fs []*fakeProvider) {
 			fs[s1h].candles = bars(st, s1h, span(day0, day0+12*1000, 12)...)
-			fs[s5m].startErr, fs[s5m].delay = errors.New("refused"), 100*time.Millisecond
+			fs[s5m].openErr, fs[s5m].delay = errors.New("refused"), 100*time.Millisecond
 		})
 		within(t, "Start", func() {
 			if err := dp.Start(); err == nil {
@@ -516,7 +528,7 @@ func (b *lockedBuffer) Write(p []byte) (int, error) {
 }
 
 // TestDataPipelineProviderErrors covers provider errors: more than a provider's buffer holds are
-// drained and each is logged, and the run completes.
+// drained and each is logged with its stream, and the run completes.
 func TestDataPipelineProviderErrors(t *testing.T) {
 	const n = 25
 	var out lockedBuffer
@@ -535,6 +547,11 @@ func TestDataPipelineProviderErrors(t *testing.T) {
 	if got := strings.Count(out.buf.String(), "bad record"); got != n {
 		t.Errorf("logged %d provider errors, want %d", got, n)
 	}
+	for line := range strings.Lines(out.buf.String()) {
+		if strings.Contains(line, "bad record") && !strings.Contains(line, `"stream":"`+idBTC5m+`"`) {
+			t.Fatalf("provider error without its stream: %s", line)
+		}
+	}
 }
 
 /*
@@ -545,7 +562,7 @@ ahead — meaningful under -race.
 */
 func TestDataPipelineSkew(t *testing.T) {
 	const d = day0
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	cols := map[int][]int64{
 		mustIndex(t, st, idBTC5m): span(d+1, d+2880, 1),
 		mustIndex(t, st, idBTC1h): span(d+12, d+2880, 12),
@@ -556,7 +573,7 @@ func TestDataPipelineSkew(t *testing.T) {
 		dp, _ := startDataPipeline(t, 4, quiet(), func(st *proto.Streams, fs []*fakeProvider) {
 			for s, cs := range cols {
 				fs[s].candles = bars(st, s, cs...)
-				fs[s].throttle = slices.Contains(slow, st.All[s].Sub.ID())
+				fs[s].throttle = slices.Contains(slow, st.All[s].ID())
 			}
 		})
 		dst := make([]proto.Candle, 0, 20)
@@ -580,7 +597,7 @@ the model's frames, and every leg, direct and derived, carries the last Fresh ca
 */
 func TestDataPipelineLongGap(t *testing.T) {
 	const d = day0
-	st := proto.NewStreams(testSubs())
+	st := table(testDirects())
 	s5m, s1h, s1d := mustIndex(t, st, idBTC5m), mustIndex(t, st, idBTC1h), mustIndex(t, st, idETH1d)
 	cols := map[int][]int64{
 		s5m: slices.DeleteFunc(span(d, d+1440, 1), func(c int64) bool { return c >= d+100 && c < d+200 }),
@@ -592,7 +609,7 @@ func TestDataPipelineLongGap(t *testing.T) {
 		dp, _ := startDataPipeline(t, 4, quiet(), func(st *proto.Streams, fs []*fakeProvider) {
 			for s, cs := range cols {
 				fs[s].candles = bars(st, s, cs...)
-				fs[s].throttle = st.All[s].Sub.ID() == slow
+				fs[s].throttle = st.All[s].ID() == slow
 			}
 		})
 		got := nextAll(t, dp, func(v frame.View[proto.Candle]) {
@@ -604,7 +621,7 @@ func TestDataPipelineLongGap(t *testing.T) {
 				want := expect(st, s, staged{fresh: cols[src], ended: true},
 					func(x int64) proto.Candle { return bar(st, src, x) }, v.Col())
 				if g := readLeg(v, s); !sameLeg(g, want) {
-					t.Fatalf("slow %s, col d+%d, %s: %+v, want %+v", slow, v.Col()-d, stream.Sub.ID(), g, want)
+					t.Fatalf("slow %s, col d+%d, %s: %+v, want %+v", slow, v.Col()-d, stream.ID(), g, want)
 				}
 			}
 		})
@@ -624,17 +641,18 @@ derivation's match follows. Skipped without data/binance/BTCUSDT.
 func TestDataPipelineReference(t *testing.T) {
 	sample := datatest.Reference(t, proto.Timeframe5m, proto.Timeframe1h, proto.Timeframe1d)
 
-	subs := []proto.Subscription{
-		sub("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h, proto.Timeframe1d),
-		sub("BTCUSDT", proto.Timeframe1h, "btc_1h"),
-		sub("BTCUSDT", proto.Timeframe1d, "btc_1d"),
+	directs := []directStream{
+		direct("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1h, proto.Timeframe1d),
+		direct("BTCUSDT", proto.Timeframe1h, "btc_1h"),
+		direct("BTCUSDT", proto.Timeframe1d, "btc_1d"),
 	}
-	provs := make(map[proto.Subscription]proto.DataProvider, len(subs))
-	for _, s := range subs {
-		provs[s] = sample.Provider(t, s)
+	st := table(directs)
+	provs := make([]proto.DataProvider, st.Directs)
+	for i := range provs {
+		provs[i] = sample.Provider(t)
 	}
 
-	dp, err := New(proto.NewStreams(subs), provs, 1, quiet())
+	dp, err := New(st, provs, 1, quiet())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -643,7 +661,6 @@ func TestDataPipelineReference(t *testing.T) {
 	}
 	defer dp.Close()
 
-	st := dp.Streams()
 	pairs := []struct {
 		direct, rolling string
 		seen            int

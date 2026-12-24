@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"strings"
 	"testing"
 
 	reg "whatever/internal/registry"
@@ -61,8 +62,15 @@ func TestBinanceCSVRequiresFile(t *testing.T) {
 		t.Fatal("expected an error when 'file' is absent, got nil")
 	}
 
+	for _, file := range []string{"./data/x.csv", "./data/{symbol}.csv", "./data/{timeframe}.csv"} {
+		_, err := reg.Providers.Create(BinanceCSVID, map[string]any{"file": file})
+		if err == nil || !strings.Contains(err.Error(), "must name {symbol} and {timeframe}") {
+			t.Errorf("%s: error %v, want one naming both placeholders", file, err)
+		}
+	}
+
 	if _, err := reg.Providers.Create(BinanceCSVID, map[string]any{
-		"file": "./data/x.csv",
+		"file": "./data/{symbol}-{timeframe}.csv",
 	}); err != nil {
 		t.Fatalf("Create: %v", err)
 	}

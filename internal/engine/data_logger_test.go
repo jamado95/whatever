@@ -28,44 +28,28 @@ import (
 // day0 is 2024-01-01 00:00 UTC in Unix ms.
 const day0 = int64(1704067200000)
 
-// barProvider is a DataProvider over a candle slice: once started it sends its candles, each after
+// barProvider is a DataProvider over a candle slice: once opened it sends its candles, each after
 // delay, from a goroutine that stops on Close.
 type barProvider struct {
 	candles   []proto.Candle
 	delay     time.Duration
-	initErr   error
-	startErr  error
-	sub       proto.Subscription
+	openErr   error
 	data      chan proto.MarketData
 	errs      chan error
 	done      chan struct{}
-	inits     atomic.Int32
-	starts    atomic.Int32
+	opens     atomic.Int32
 	closes    atomic.Int32
 	closeOnce sync.Once
 }
 
 func (p *barProvider) ID() string { return "bars" }
 
-func (p *barProvider) Subscription() proto.Subscription { return p.sub }
-
-func (p *barProvider) Init(sub proto.Subscription) error {
-	p.inits.Add(1)
-	if p.initErr != nil {
-		return p.initErr
+func (p *barProvider) Open(proto.Asset) (<-chan proto.MarketData, <-chan error, error) {
+	p.opens.Add(1)
+	if p.openErr != nil {
+		return nil, nil, p.openErr
 	}
-	p.sub = sub
 	p.data, p.errs, p.done = make(chan proto.MarketData, 100), make(chan error, 1), make(chan struct{})
-	return nil
-}
-
-func (p *barProvider) Streams() (<-chan proto.MarketData, <-chan error) { return p.data, p.errs }
-
-func (p *barProvider) Start() error {
-	p.starts.Add(1)
-	if p.startErr != nil {
-		return p.startErr
-	}
 	go func() {
 		defer close(p.data)
 		defer close(p.errs)
@@ -74,13 +58,13 @@ func (p *barProvider) Start() error {
 				time.Sleep(p.delay)
 			}
 			select {
-			case p.data <- proto.MarketData{Subscription: p.sub, Candle: c}:
+			case p.data <- proto.MarketData{Candle: c}:
 			case <-p.done:
 				return
 			}
 		}
 	}()
-	return nil
+	return p.data, p.errs, nil
 }
 
 func (p *barProvider) Close() {
@@ -120,6 +104,7 @@ func col(closeTs int64) int64 { return (closeTs + fiveMinMs - 1) / fiveMinMs }
 
 // record is one export: its row's stream and candle, and a copy of its features.
 type record struct {
+	stream   string // the row's stream ID
 	md       proto.MarketData
 	features map[string]any
 }
@@ -137,6 +122,8 @@ type recordingExporter struct {
 
 func (x *recordingExporter) ID() string { return "recording" }
 
+func (x *recordingExporter) Check() error { return nil }
+
 func (x *recordingExporter) Manifest(m proto.Manifest) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
@@ -153,8 +140,8 @@ func (x *recordingExporter) Init() error {
 func (x *recordingExporter) Export(row proto.Row) error {
 	x.mu.Lock()
 	defer x.mu.Unlock()
-	md := proto.MarketData{Subscription: row.Sub, Candle: row.Candle}
-	x.records = append(x.records, record{md: md, features: cloneFeatures(row.Features)})
+	md := proto.MarketData{Candle: row.Candle}
+	x.records = append(x.records, record{stream: row.Stream.ID(), md: md, features: cloneFeatures(row.Features)})
 	return nil
 }
 
@@ -182,7 +169,7 @@ func (x *recordingExporter) byStream(id string) []record {
 	defer x.mu.Unlock()
 	var rs []record
 	for _, r := range x.records {
-		if r.md.Subscription.ID() == id {
+		if r.stream == id {
 			rs = append(rs, r)
 		}
 	}
@@ -232,15 +219,14 @@ func frames(t *testing.T, b *lockedBuffer) []frameLog {
 // and feature specs, logging JSON at info level to the returned buffer. Its one universe, "all", holds
 // every stream and every pair.
 func newTestDataLogger(t *testing.T, cfg DataLoggerOptions, exp proto.Exporter,
-	provs map[proto.Subscription]*barProvider, specs ...feature.Spec) (*DataLogger, *lockedBuffer) {
+	provs map[direct]*barProvider, specs ...feature.Spec) (*DataLogger, *lockedBuffer) {
 	t.Helper()
-	m := make(map[proto.Subscription]proto.DataProvider, len(provs))
-	subs := make([]proto.Subscription, 0, len(provs))
-	for sub, p := range provs {
-		m[sub] = p
-		subs = append(subs, sub)
+	streams := streamsOf(slices.Collect(maps.Keys(provs))...)
+	m := make([]proto.DataProvider, streams.Directs)
+	for d, p := range provs {
+		i, _ := streams.Index(d.ID())
+		m[i] = p
 	}
-	streams := proto.NewStreams(subs)
 	all := proto.Universe{Streams: streams}
 	for i := range streams.All {
 		all.Index = append(all.Index, i)
@@ -290,12 +276,34 @@ func fixedPacer(d time.Duration) *PacerConfig {
 	return &PacerConfig{Type: Fixed, Interval: config.Duration(d)}
 }
 
+// direct is a direct stream and the windows it derives, keying a test engine's providers.
+type direct struct {
+	stream proto.Stream
+	derive proto.TimeframeDerivationSet
+}
+
+func (d direct) ID() string { return d.stream.ID() }
+
+// streamsOf is the stream table over ds, each direct stream deriving its windows.
+func streamsOf(ds ...direct) *proto.Streams {
+	directs := make([]proto.Stream, len(ds))
+	derive := make(map[string]map[proto.Timeframe]proto.TimeframeDerivationSet)
+	for i, d := range ds {
+		directs[i] = d.stream
+		if derive[d.stream.Provider] == nil {
+			derive[d.stream.Provider] = make(map[proto.Timeframe]proto.TimeframeDerivationSet)
+		}
+		derive[d.stream.Provider][d.stream.Timeframe] |= d.derive
+	}
+	return proto.NewStreams(directs, derive)
+}
+
 var (
-	sub5mDerive1h = proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p5m",
-		Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h)}
-	sub5m = proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p5m"}
-	sub1h = proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p1h"}
-	sub1d = proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1d, Provider: "p1d"}
+	btc5mDerive1h = direct{proto.Stream{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p5m"},
+		proto.NewTimeframeDerivationSet(proto.Timeframe1h)}
+	btc5m = direct{stream: proto.Stream{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p5m"}}
+	btc1h = direct{stream: proto.Stream{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p1h"}}
+	btc1d = direct{stream: proto.Stream{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1d, Provider: "p1d"}}
 )
 
 // sma3 is the port sma_3 as a spec on every stream.
@@ -336,7 +344,7 @@ func spread(fired *int) feature.Spec {
 /*
 TestDataLoggerFactory covers construction through the registry: derivations and an exporter are
 accepted and the feature graph is expanded; a missing config, stream table, feature specs or universes, bad
-options and a variant configured twice are errors; no provider is initialised.
+options and a variant configured twice are errors; no provider is opened.
 */
 func TestDataLoggerFactory(t *testing.T) {
 	spec := sma3(t)
@@ -345,8 +353,8 @@ func TestDataLoggerFactory(t *testing.T) {
 	opts := func(specs []feature.Spec, options map[string]any) map[string]any {
 		o := map[string]any{
 			"_config":    testConfig,
-			"_streams":   proto.NewStreams([]proto.Subscription{sub5mDerive1h}),
-			"_providers": map[proto.Subscription]proto.DataProvider{sub5mDerive1h: p},
+			"_streams":   streamsOf(btc5mDerive1h),
+			"_providers": []proto.DataProvider{p},
 			"_features":  specs,
 			"_universes": map[string]proto.Universe{},
 		}
@@ -358,7 +366,7 @@ func TestDataLoggerFactory(t *testing.T) {
 
 	eng, err := reg.Engines.Create(DataLoggerID, opts([]feature.Spec{spec}, nil))
 	if err != nil {
-		t.Fatalf("derived subscription: %v", err)
+		t.Fatalf("derived stream: %v", err)
 	}
 	if lb := eng.(*DataLogger).graph.Lookback(); lb != 3 {
 		t.Errorf("graph lookback %d, want 3", lb)
@@ -391,15 +399,15 @@ func TestDataLoggerFactory(t *testing.T) {
 			t.Errorf("%s: error %v, want %q", name, err, c.want)
 		}
 	}
-	if n := p.inits.Load(); n != 0 {
-		t.Errorf("provider initialised %d times by the factory, want 0", n)
+	if n := p.opens.Load(); n != 0 {
+		t.Errorf("provider opened %d times by the factory, want 0", n)
 	}
 }
 
 /*
 TestDataLoggerExports covers a day of BTCUSDT 5m deriving 1h beside a direct 1h, the 5m bar
 closing at 10:00 missing, with sma_3: every stream update is exported once under its own
-subscription, in column order; each column is one frame, the 10:00 one Partial without the 5m and
+stream, in column order; each column is one frame, the 10:00 one Partial without the 5m and
 rolling legs; sma_3 reads each stream's own history — the rolling one stepped by 12 columns — and
 returns_1 is exported as its struct. A pair feature runs beside them, on every pair: each value it
 fires lands in both ends' rows, keyed by the other stream's ID — the 5m with the rolling 1h at every
@@ -411,9 +419,9 @@ func TestDataLoggerExports(t *testing.T) {
 	gapCol := col(day0 + 10*60*60*1000)
 
 	exp, fired := &recordingExporter{}, 0
-	e, out := newTestDataLogger(t, DataLoggerOptions{}, exp, map[proto.Subscription]*barProvider{
-		sub5mDerive1h: {candles: b5m},
-		sub1h:         {candles: bars(proto.Timeframe1h, day0, 24)},
+	e, out := newTestDataLogger(t, DataLoggerOptions{}, exp, map[direct]*barProvider{
+		btc5mDerive1h: {candles: b5m},
+		btc1h:         {candles: bars(proto.Timeframe1h, day0, 24)},
 	}, sma3(t), returns1(t), spread(&fired))
 	if err := runWithin(t, e, context.Background(), 10*time.Second); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -423,7 +431,7 @@ func TestDataLoggerExports(t *testing.T) {
 		t.Errorf("manifest %v before Init %v, want Describe's before Init", exp.manifest != nil, exp.beforeInit)
 	}
 
-	id5m, id1h := sub5mDerive1h.ID(), sub1h.ID()
+	id5m, id1h := btc5mDerive1h.ID(), btc1h.ID()
 	idRolling := "BTCUSDT:1h:derived_" + id5m
 	r5m, r1h, rRolling := exp.byStream(id5m), exp.byStream(id1h), exp.byStream(idRolling)
 	if len(r5m) != 287 || len(rRolling) != 287 || len(r1h) != 24 {
@@ -465,7 +473,7 @@ func TestDataLoggerExports(t *testing.T) {
 	// spread: the ends' closes apart, lower stream index first, in both ends' rows
 	index := make(map[string]int)
 	for i, st := range e.streams.All {
-		index[st.Sub.ID()] = i
+		index[st.ID()] = i
 	}
 	type at struct {
 		id  string
@@ -473,7 +481,7 @@ func TestDataLoggerExports(t *testing.T) {
 	}
 	closes := make(map[at]float64, len(exp.records))
 	for _, r := range exp.records {
-		closes[at{r.md.Subscription.ID(), col(r.md.Candle.CloseTs)}] = r.md.Candle.Close
+		closes[at{r.stream, col(r.md.Candle.CloseTs)}] = r.md.Candle.Close
 	}
 	hours := make(map[int64]bool, len(r1h))
 	for _, r := range r1h {
@@ -481,7 +489,7 @@ func TestDataLoggerExports(t *testing.T) {
 	}
 	entries := 0
 	for _, r := range exp.records {
-		self, c := r.md.Subscription.ID(), col(r.md.Candle.CloseTs)
+		self, c := r.stream, col(r.md.Candle.CloseTs)
 		others, _ := r.features["spread"].(map[string]any)
 		for other, x := range others {
 			entries++
@@ -573,8 +581,8 @@ func TestDataLoggerExports(t *testing.T) {
 // TestDataLoggerNoExporter covers a run without an exporter: the features still run at every frame.
 func TestDataLoggerNoExporter(t *testing.T) {
 	fired := 0
-	e, out := newTestDataLogger(t, DataLoggerOptions{}, nil, map[proto.Subscription]*barProvider{
-		sub5mDerive1h: {candles: bars(proto.Timeframe5m, day0, 24)},
+	e, out := newTestDataLogger(t, DataLoggerOptions{}, nil, map[direct]*barProvider{
+		btc5mDerive1h: {candles: bars(proto.Timeframe5m, day0, 24)},
 	}, spread(&fired))
 	if err := runWithin(t, e, context.Background(), 10*time.Second); err != nil {
 		t.Fatalf("Run: %v", err)
@@ -597,8 +605,8 @@ func TestDataLoggerDescribe(t *testing.T) {
 	)
 	fired := 0
 	opts := DataLoggerOptions{Limit: 5, Pacer: fixedPacer(time.Millisecond)}
-	e, _ := newTestDataLogger(t, opts, nil, map[proto.Subscription]*barProvider{
-		sub5mDerive1h: {}, sub1d: {},
+	e, _ := newTestDataLogger(t, opts, nil, map[direct]*barProvider{
+		btc5mDerive1h: {}, btc1d: {},
 	}, returns1(t), spread(&fired))
 
 	all := []string{d1d, d5m, r1h}
@@ -654,10 +662,10 @@ once.
 */
 func TestDataLoggerFixedPacerSkew(t *testing.T) {
 	const hourMs, dayMs = 60 * 60 * 1000, 24 * 60 * 60 * 1000
-	provs := map[proto.Subscription]*barProvider{
-		sub5m: {candles: bars(proto.Timeframe5m, day0-fiveMinMs, 577), delay: 100 * time.Microsecond},
-		sub1h: {candles: bars(proto.Timeframe1h, day0-hourMs, 49)},
-		sub1d: {candles: bars(proto.Timeframe1d, day0-dayMs, 3)},
+	provs := map[direct]*barProvider{
+		btc5m: {candles: bars(proto.Timeframe5m, day0-fiveMinMs, 577), delay: 100 * time.Microsecond},
+		btc1h: {candles: bars(proto.Timeframe1h, day0-hourMs, 49)},
+		btc1d: {candles: bars(proto.Timeframe1d, day0-dayMs, 3)},
 	}
 	exp := &recordingExporter{}
 	e, out := newTestDataLogger(t, DataLoggerOptions{Pacer: fixedPacer(time.Millisecond)}, exp, provs)
@@ -675,15 +683,15 @@ func TestDataLoggerFixedPacerSkew(t *testing.T) {
 				col(day0)+int64(i))
 		}
 	}
-	for sub, p := range provs {
-		rs := exp.byStream(sub.ID())
+	for d, p := range provs {
+		rs := exp.byStream(d.ID())
 		if len(rs) != len(p.candles) {
-			t.Errorf("%s: %d exports, want %d", sub.ID(), len(rs), len(p.candles))
+			t.Errorf("%s: %d exports, want %d", d.ID(), len(rs), len(p.candles))
 			continue
 		}
 		for i, r := range rs {
 			if r.md.Candle != p.candles[i] {
-				t.Errorf("%s: export %d = %+v, want %+v", sub.ID(), i, r.md.Candle, p.candles[i])
+				t.Errorf("%s: export %d = %+v, want %+v", d.ID(), i, r.md.Candle, p.candles[i])
 				break
 			}
 		}
@@ -693,9 +701,9 @@ func TestDataLoggerFixedPacerSkew(t *testing.T) {
 // TestDataLoggerLimit covers limit: the run stops promptly after exactly limit frames, exporting
 // only their updates, with every provider and the exporter closed once.
 func TestDataLoggerLimit(t *testing.T) {
-	provs := map[proto.Subscription]*barProvider{
-		sub5m: {candles: bars(proto.Timeframe5m, day0, 288)},
-		sub1h: {candles: bars(proto.Timeframe1h, day0, 24)},
+	provs := map[direct]*barProvider{
+		btc5m: {candles: bars(proto.Timeframe5m, day0, 288)},
+		btc1h: {candles: bars(proto.Timeframe1h, day0, 24)},
 	}
 	exp := &recordingExporter{}
 	e, out := newTestDataLogger(t, DataLoggerOptions{Limit: 10, Pacer: fixedPacer(5 * time.Millisecond)},
@@ -715,9 +723,9 @@ func TestDataLoggerLimit(t *testing.T) {
 	if len(exp.records) != updates {
 		t.Errorf("%d exports, want %d — the updates of the logged frames", len(exp.records), updates)
 	}
-	for sub, p := range provs {
+	for d, p := range provs {
 		if n := p.closes.Load(); n != 1 {
-			t.Errorf("%s closed %d times, want 1", sub.ID(), n)
+			t.Errorf("%s closed %d times, want 1", d.ID(), n)
 		}
 	}
 	if exp.inits != 1 || exp.closes != 1 {
@@ -728,8 +736,8 @@ func TestDataLoggerLimit(t *testing.T) {
 // TestDataLoggerStop covers stopping a run: cancelling ctx, Close from another goroutine, and
 // Close before Run.
 func TestDataLoggerStop(t *testing.T) {
-	long := func() map[proto.Subscription]*barProvider {
-		return map[proto.Subscription]*barProvider{sub5m: {candles: bars(proto.Timeframe5m, day0, 30*288)}}
+	long := func() map[direct]*barProvider {
+		return map[direct]*barProvider{btc5m: {candles: bars(proto.Timeframe5m, day0, 30*288)}}
 	}
 	cfg := DataLoggerOptions{Pacer: fixedPacer(10 * time.Millisecond)}
 
@@ -741,7 +749,7 @@ func TestDataLoggerStop(t *testing.T) {
 		if err := runWithin(t, e, ctx, time.Second); err != nil {
 			t.Fatalf("Run = %v, want nil", err)
 		}
-		if n := provs[sub5m].closes.Load(); n != 1 {
+		if n := provs[btc5m].closes.Load(); n != 1 {
 			t.Errorf("provider closed %d times, want 1", n)
 		}
 		if exp.closes != 1 {
@@ -764,7 +772,7 @@ func TestDataLoggerStop(t *testing.T) {
 			t.Fatal("Close did not return within 1s")
 		}
 		// Close returns once Run's cleanup is done
-		if n := provs[sub5m].closes.Load(); n != 1 {
+		if n := provs[btc5m].closes.Load(); n != 1 {
 			t.Errorf("provider closed %d times, want 1", n)
 		}
 		if exp.closes != 1 {
@@ -788,8 +796,8 @@ func TestDataLoggerStop(t *testing.T) {
 		if err := runWithin(t, e, context.Background(), time.Second); err != nil {
 			t.Fatalf("Run = %v, want nil", err)
 		}
-		if n := provs[sub5m].inits.Load(); n != 0 {
-			t.Errorf("provider initialised %d times, want 0", n)
+		if n := provs[btc5m].opens.Load(); n != 0 {
+			t.Errorf("provider opened %d times, want 0", n)
 		}
 	})
 }
@@ -797,10 +805,10 @@ func TestDataLoggerStop(t *testing.T) {
 // TestDataLoggerFailures covers exporter and provider failures before the first frame.
 func TestDataLoggerFailures(t *testing.T) {
 	refused := errors.New("refused")
-	two := func() map[proto.Subscription]*barProvider {
-		return map[proto.Subscription]*barProvider{
-			sub5m: {candles: bars(proto.Timeframe5m, day0, 12)},
-			sub1h: {candles: bars(proto.Timeframe1h, day0, 1)},
+	two := func() map[direct]*barProvider {
+		return map[direct]*barProvider{
+			btc5m: {candles: bars(proto.Timeframe5m, day0, 12)},
+			btc1h: {candles: bars(proto.Timeframe1h, day0, 1)},
 		}
 	}
 
@@ -810,44 +818,26 @@ func TestDataLoggerFailures(t *testing.T) {
 		if err := runWithin(t, e, context.Background(), time.Second); !errors.Is(err, refused) {
 			t.Fatalf("Run = %v, want the exporter's error", err)
 		}
-		for sub, p := range provs {
-			if n := p.inits.Load(); n != 0 {
-				t.Errorf("%s initialised %d times, want 0", sub.ID(), n)
+		for d, p := range provs {
+			if n := p.opens.Load(); n != 0 {
+				t.Errorf("%s opened %d times, want 0", d.ID(), n)
 			}
 		}
 	})
 
-	t.Run("provider init", func(t *testing.T) {
+	t.Run("provider open", func(t *testing.T) {
 		provs, exp := two(), &recordingExporter{}
-		provs[sub1h].initErr = refused
+		provs[btc5m].openErr = refused // its lane opens after the 1h lane's
 		e, _ := newTestDataLogger(t, DataLoggerOptions{}, exp, provs)
 		err := runWithin(t, e, context.Background(), time.Second)
-		if !errors.Is(err, refused) || !strings.Contains(err.Error(), sub1h.ID()) {
-			t.Fatalf("Run = %v, want an init error naming %s", err, sub1h.ID())
+		if !errors.Is(err, refused) || !strings.Contains(err.Error(), btc5m.ID()) {
+			t.Fatalf("Run = %v, want an open error naming %s", err, btc5m.ID())
 		}
-		for sub, p := range provs {
-			if n := p.starts.Load(); n != 0 {
-				t.Errorf("%s started %d times, want 0", sub.ID(), n)
-			}
-		}
-		if exp.closes != 1 {
-			t.Errorf("exporter closed %d times, want 1", exp.closes)
-		}
-	})
-
-	t.Run("provider start", func(t *testing.T) {
-		provs, exp := two(), &recordingExporter{}
-		provs[sub5m].startErr = refused // its lane starts after the 1h lane's
-		e, _ := newTestDataLogger(t, DataLoggerOptions{}, exp, provs)
-		err := runWithin(t, e, context.Background(), time.Second)
-		if !errors.Is(err, refused) || !strings.Contains(err.Error(), sub5m.ID()) {
-			t.Fatalf("Run = %v, want a start error naming %s", err, sub5m.ID())
-		}
-		if n := provs[sub1h].closes.Load(); n != 1 {
+		if n := provs[btc1h].closes.Load(); n != 1 {
 			t.Errorf("1h provider closed %d times, want 1", n)
 		}
-		if n := provs[sub5m].closes.Load(); n != 0 {
-			t.Errorf("5m provider closed %d times, want 0 — it never started", n)
+		if n := provs[btc5m].closes.Load(); n != 0 {
+			t.Errorf("5m provider closed %d times, want 0 — it never opened", n)
 		}
 		if exp.closes != 1 {
 			t.Errorf("exporter closed %d times, want 1", exp.closes)

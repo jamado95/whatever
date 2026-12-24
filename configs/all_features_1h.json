@@ -1,0 +1,86 @@
+{
+  "data": [
+    {
+      "name": "binance",
+      "provider": {"type": "binance_csv", "file": "./data/binance/{symbol}/{symbol}-{timeframe}-2026-01.csv"},
+      "symbol": ["*USDT"],
+      "timeframe": ["1h"]
+    }
+  ],
+  "features": [
+    {"type": "engulfing_candle"},
+    {
+      "type": "sma",
+      "variants": [
+        {"period": 20},
+        {"period": 50},
+        {"period": 100}
+      ]
+    },
+    {
+      "type": "ema",
+      "variants": [
+        {"period": 20},
+        {"period": 50},
+        {"period": 100}
+      ]
+    },
+    {
+      "type": "rsi",
+      "variants": [
+        {"period": 14},
+        {"period": 21}
+      ]
+    },
+    {
+      "type": "vwap",
+      "variants": [
+        {"period": 20},
+        {"period": 50}
+      ]
+    },
+    {
+      "type": "returns",
+      "variants": [
+        {"period": 1}
+      ]
+    },
+    {
+      "type": "zscore",
+      "variants": [
+        {"period": 50}
+      ]
+    },
+    {
+      "type": "corr",
+      "universe": "usdt_vs_btcusdt",
+      "variants": [
+        {"period": 100}
+      ]
+    }
+  ],
+  "universes": [
+    {
+      "name": "binance_usdt",
+      "type": "rules",
+      "rules": [
+        {"symbol": ["*USDT"]}
+      ]
+    },
+    {
+      "name": "usdt_vs_btcusdt",
+      "type": "rules",
+      "rules": [
+        {"references": ["BTCUSDT:1h:binance"], "symbol": ["*USDT"]}
+      ]
+    }
+  ],
+  "engine": {
+    "type": "data_logger",
+    "exporter": {"type": "jsonl", "output_dir": "data/exports"},
+    "options": {
+      "pacer": {"type": "unpaced"},
+      "limit": 0
+    }
+  }
+}

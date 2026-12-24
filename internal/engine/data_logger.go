@@ -5,9 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
-	"slices"
-	"strings"
 	"sync"
 
 	"whatever/internal/config"
@@ -35,7 +32,7 @@ func init() {
 			return nil, err
 		}
 
-		providers, err := config.Dep[map[proto.Subscription]proto.DataProvider](opts, "_providers")
+		providers, err := config.Dep[[]proto.DataProvider](opts, "_providers")
 		if err != nil {
 			return nil, err
 		}
@@ -90,19 +87,20 @@ func init() {
 /*
 DataLogger runs the data layer in replay and exports every stream update as a row with its
 features, pair results included. Its factory expands the feature graph. Run hands the exporter its
-manifest (Describe) and initialises it, then each provider with its subscription, then builds the data layer and the feature engine and starts the former; each
-frame is paced and stepped by the feature engine, every stream updated at its column is exported as a
-row, and the frame is logged. The run ends with the data, at limit frames, or when ctx is done or Close is called; the data
-layer is then closed, then the exporter. It runs once, as its graph does.
+manifest (Describe) and initialises it, then builds the data layer and the feature engine and starts
+the former, which opens the providers; each frame is paced and stepped by the feature engine, every
+stream updated at its column is exported as a row, and the frame is logged. The run ends with the
+data, at limit frames, or when ctx is done or Close is called; the data layer is then closed, then the
+exporter. It runs once, as its graph does.
 */
 type DataLogger struct {
 	id        string
 	config    json.RawMessage // the config file as loaded; kept for Describe
 	streams   *proto.Streams
 	universes map[string]proto.Universe // by name; kept for Describe
-	providers map[proto.Subscription]proto.DataProvider
-	graph     *features.Graph // validated and bound by the factory
-	exporter  proto.Exporter  // nil: frames are logged only
+	providers []proto.DataProvider      // by direct stream index
+	graph     *features.Graph           // validated and bound by the factory
+	exporter  proto.Exporter            // nil: frames are logged only
 	logger    *logger.Logger
 	cfg       DataLoggerOptions
 
@@ -161,16 +159,6 @@ func (e *DataLogger) Run(ctx context.Context) error {
 		}()
 	}
 
-	// in ID order, so the first failure reported is deterministic
-	subs := slices.SortedFunc(maps.Keys(e.providers), func(a, b proto.Subscription) int {
-		return strings.Compare(a.ID(), b.ID())
-	})
-	for _, sub := range subs {
-		if err := e.providers[sub].Init(sub); err != nil {
-			return fmt.Errorf("provider of %s: init: %w", sub.ID(), err)
-		}
-	}
-
 	dp, err := data.New(e.streams, e.providers, e.graph.Lookback(), e.logger)
 	if err != nil {
 		return err
@@ -208,7 +196,7 @@ func (e *DataLogger) consume(
 	streams := dp.Streams().All
 	ids := make([]string, len(streams))
 	for s, st := range streams {
-		ids[s] = st.Sub.ID()
+		ids[s] = st.ID()
 	}
 	updated := make([]string, 0, len(streams))
 	row := proto.Row{Features: make(map[string]any)} // the exported stream's, refilled per export
@@ -242,7 +230,7 @@ func (e *DataLogger) consume(
 				continue
 			}
 
-			row.Sub, row.Candle = st.Sub, c
+			row.Stream, row.Candle = st, c
 			fillFeatures(row.Features, fv, s, ids, byPair)
 			if err := e.exporter.Export(row); err != nil {
 				e.logger.Error(err, "exporter error")
@@ -297,7 +285,7 @@ func (e *DataLogger) Describe() proto.Manifest {
 	ids := func(index []int) []string {
 		out := make([]string, len(index))
 		for i, s := range index {
-			out[i] = e.streams.All[s].Sub.ID()
+			out[i] = e.streams.All[s].ID()
 		}
 		return out
 	}
@@ -306,12 +294,12 @@ func (e *DataLogger) Describe() proto.Manifest {
 	for i, s := range e.streams.All {
 		var source string
 		if s.Source >= 0 {
-			source = e.streams.All[s.Source].Sub.ID()
+			source = e.streams.All[s.Source].ID()
 		}
 		streams[i] = proto.StreamDescription{
-			ID:        s.Sub.ID(),
-			Symbol:    s.Sub.Symbol,
-			Timeframe: s.Sub.Timeframe,
+			ID:        s.ID(),
+			Symbol:    s.Symbol,
+			Timeframe: s.Timeframe,
 			Provider:  e.streams.Provider(i),
 			Kind:      s.Kind,
 			Source:    source,

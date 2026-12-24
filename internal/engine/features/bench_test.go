@@ -97,11 +97,11 @@ iteration puts every stream's next Fresh candle, then steps the column. ns/strea
 frame divided by n, and ns/pair by the pairs.
 */
 func benchFrames(b *testing.B, n int, specs []feature.Spec, pairs [][2]int, pairID string) {
-	subs := make([]proto.Subscription, n)
-	for i := range subs {
-		subs[i] = proto.Subscription{Symbol: fmt.Sprintf("S%04d", i), Timeframe: proto.Timeframe5m, Provider: "bench"}
+	directs := make([]proto.Stream, n)
+	for i := range directs {
+		directs[i] = proto.Stream{Symbol: fmt.Sprintf("S%04d", i), Timeframe: proto.Timeframe5m, Provider: "bench"}
 	}
-	st := proto.NewStreams(subs)
+	st := proto.NewStreams(directs, nil)
 	var universes map[string]proto.Universe
 	if len(pairs) > 0 {
 		u := proto.Universe{Streams: st, Index: make([]int, n), Pairs: pairs}

@@ -309,11 +309,12 @@ const (
 
 // testStreams is BTCUSDT 5m deriving 1h, BTCUSDT 1h and ETHUSDT 5m.
 func testStreams() *proto.Streams {
-	return proto.NewStreams([]proto.Subscription{
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m",
-			Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
+	return proto.NewStreams([]proto.Stream{
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m"},
 		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"},
 		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "eth_5m"},
+	}, map[string]map[proto.Timeframe]proto.TimeframeDerivationSet{
+		"btc_5m": {proto.Timeframe5m: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
 	})
 }
 

@@ -126,7 +126,7 @@ func TestAlign(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newFixtureWith(t, testSubs(), 20, 400)
+			f := newFixtureWith(t, testDirects(), 20, 400)
 			s := f.idx(tt.id)
 			got := settled(newAligner(f.buf, newGate(), s).run(feedLane(items(s, tt.cols...))))
 

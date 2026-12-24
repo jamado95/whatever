@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 
@@ -13,12 +14,11 @@ import (
 
 // components holds every instantiated component, keyed the way wiring resolves them.
 type components struct {
-	subscriptions []proto.Subscription          // built and unique, as configured; nil when one failed
-	streams       *proto.Streams                // built once from the subscriptions; nil without them
-	providers     map[string]proto.DataProvider // by config name
-	features      []feature.Spec                // the feature engine's variants, from reg.Features
-	universes     map[string]proto.Universe     // the universes built without error, by name
-	exporter      proto.Exporter                // nil when absent or disabled
+	streams   *proto.Streams            // built once from the data entries; nil when one failed, or without any
+	providers []proto.DataProvider      // one instance per direct stream, by its index; nil without streams
+	features  []feature.Spec            // the feature engine's variants, from reg.Features
+	universes map[string]proto.Universe // the universes built without error, by name
+	exporter  proto.Exporter            // nil when absent or disabled
 }
 
 // instantiate constructs every enabled component from the registries,
@@ -29,35 +29,25 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 	var errs []error
 	c := &components{
 		universes: make(map[string]proto.Universe),
-		providers: make(map[string]proto.DataProvider),
 	}
 
-	// 0. Subscriptions, then the stream table and the universes built from the registry over it;
-	// feature specs use only those built. A subscription failing to build leaves neither: they would
-	// only restate its error.
-	errs = append(errs, c.addSubscriptions(cfg.Subscriptions)...)
-	if c.subscriptions != nil {
-		c.streams = proto.NewStreams(c.subscriptions)
+	// 0. Data entries: the stream table and its providers, then, given a table, the universes built from
+	// the registry over it; feature specs use only those built.
+	errs = append(errs, c.addData(cfg.Data, log)...)
+	if c.streams != nil {
 		for _, uc := range cfg.Universes {
 			errs = append(errs, c.addUniverse(uc, cfg.Features)...)
 		}
 	}
 
-	// 1. Providers
-	for _, pc := range cfg.Providers {
-		if err := c.addProvider(pc, log); err != nil {
-			errs = append(errs, err)
-		}
-	}
-
-	// 2. Feature specs: the feature engine's variants
+	// 1. Feature specs: the feature engine's variants
 	for _, fc := range cfg.Features {
 		if ferrs := c.addFeature(fc, log); len(ferrs) != 0 {
 			errs = append(errs, ferrs...)
 		}
 	}
 
-	// 3. Exporter (optional)
+	// 2. Exporter (optional)
 	if err := c.addExporter(cfg.Engine, log); err != nil {
 		errs = append(errs, err)
 	}
@@ -66,37 +56,84 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 }
 
 /*
-addSubscriptions builds each entry of cfg with proto.NewSubscription into c.subscriptions, in order.
-An invalid entry and a duplicate of an earlier one are errors, prefixed subscriptions[i]; an invalid
-entry is not checked for duplicates, but a later valid copy of it is. Any error leaves
-c.subscriptions nil.
+addData builds each data entry of cfg, in order, prefixing its errors data[i] (name). It lists the
+entry's assets from its provider type's index, which may do I/O, and takes the direct streams its filters
+choose, logging their warnings. A provider declared twice, equal in type, options, symbol and timeframe
+to one of an earlier entry, is an error naming both. Without an error in any entry, the direct streams
+and each entry's derive, under its name, make the stream table, and each direct stream gets its own
+provider instance, at its index. With one, there is neither: streams missing from a table would make
+references to them errors too.
 */
-func (c *components) addSubscriptions(cfg []config.SubscriptionConfig) []error {
+func (c *components) addData(cfg []config.DataConfig, log *logger.Logger) []error {
 	var errs []error
-	subs := make([]proto.Subscription, 0, len(cfg))
-	seen := make(map[string]bool, len(cfg))
+	var directs []proto.Stream
+	derive := make(map[string]map[proto.Timeframe]proto.TimeframeDerivationSet, len(cfg))
+	blocks := make(map[string]config.ComponentConfig, len(cfg)) // each entry's provider block, by its name
+	declared := make(map[string]string)                         // provider type, options, symbol and timeframe → the entry declaring them
 
-	for i, sc := range cfg {
-		s, verrs := proto.NewSubscription(sc.Symbol, sc.Timeframe, sc.Provider, sc.Derive)
-		at := fmt.Sprintf("subscriptions[%d]", i)
-		for _, err := range verrs {
-			errs = append(errs, fmt.Errorf("%s: %w", at, err))
+	for i, dc := range cfg {
+		at := config.DataPath(i, dc.Name)
+		// map keys marshal sorted, so equal options encode equally
+		opts, err := json.Marshal(dc.Provider.Opts)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s.provider: %w", at, err))
+			continue
 		}
 
-		switch {
-		case len(verrs) > 0:
-		case seen[s.ID()]:
-			errs = append(errs, fmt.Errorf("%s: duplicate subscription %q", at, s.ID()))
-		default:
-			subs = append(subs, s)
+		if !reg.Providers.Has(dc.Provider.Type) {
+			errs = append(errs, fmt.Errorf("%s.provider: type %q not registered", at, dc.Provider.Type))
+			continue
 		}
-		seen[s.ID()] = true
+
+		provAssetIdx, err := reg.Providers.CreateAssetIndex(dc.Provider.Type, maps.Clone(dc.Provider.Opts))
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s.provider: %w", at, err))
+			continue
+		}
+
+		assets, err := provAssetIdx.List()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s.provider: %w", at, err))
+			continue
+		}
+
+		entry, warnings, derrs := dc.Directs(at, assets)
+		for _, w := range warnings {
+			log.Warn(w)
+		}
+		errs = append(errs, derrs...)
+
+		for _, s := range entry {
+			key := fmt.Sprintf("%s %s %s %s", dc.Provider.Type, opts, s.Symbol, s.Timeframe)
+			if prev, ok := declared[key]; ok {
+				errs = append(errs, fmt.Errorf("%s: %s %s is declared by %s too", at, s.Symbol, s.Timeframe, prev))
+			} else {
+				declared[key] = at
+			}
+		}
+
+		directs = append(directs, entry...)
+		derive[dc.Name] = dc.Derive
+		blocks[dc.Name] = dc.Provider
 	}
 
-	if len(errs) == 0 {
-		c.subscriptions = subs
+	if len(errs) > 0 || len(directs) == 0 {
+		return errs
 	}
-	return errs
+
+	streams := proto.NewStreams(directs, derive)
+	providers := make([]proto.DataProvider, streams.Directs)
+	for i, s := range streams.All[:streams.Directs] {
+		block := blocks[s.Provider]
+		prov, err := reg.Providers.Create(block.Type, maps.Clone(block.Opts))
+		if err != nil {
+			return []error{fmt.Errorf("provider of stream %s: %w", s.ID(), err)}
+		}
+		providers[i] = prov
+		log.Info(fmt.Sprintf("created provider: %s for %s", block.Type, s.ID()))
+	}
+	c.streams, c.providers = streams, providers
+	return nil
 }
 
 /*
@@ -157,26 +194,6 @@ func (c *components) withUniverse(name string, opts map[string]any) map[string]a
 	return out
 }
 
-// addProvider builds an enabled provider, keyed by its instance name.
-func (c *components) addProvider(cfg config.ComponentConfig, log *logger.Logger) error {
-	if cfg.Disabled {
-		log.Info(fmt.Sprintf("skipping disabled provider: %s", cfg.Type))
-		return nil
-	}
-	if !reg.Providers.Has(cfg.Type) {
-		return fmt.Errorf("provider %q not registered", cfg.Type)
-	}
-
-	prov, err := reg.Providers.Create(cfg.Type, cfg.Opts)
-	if err != nil {
-		return fmt.Errorf("provider %q: %w", cfg.Type, err)
-	}
-
-	c.providers[cfg.Name] = prov
-	log.Info(fmt.Sprintf("created provider: %s", cfg.Name))
-	return nil
-}
-
 /*
 addFeature builds an enabled entry's variants from reg.Features, each validated, as specs on the
 entry's universe. An entry without variants is one without options. On a resolved universe, each
@@ -220,8 +237,8 @@ func (c *components) addFeature(cfg config.FeatureConfig, log *logger.Logger) []
 }
 
 /*
-addExporter builds the engine's exporter from reg.Exporters into c.exporter. A missing or disabled
-exporter block is not an error: the engine treats it as optional, and it stays nil.
+addExporter builds the engine's exporter from reg.Exporters into c.exporter once its Check passes. A
+missing or disabled exporter block is not an error: the engine treats it as optional, and it stays nil.
 */
 func (c *components) addExporter(cfg config.EngineConfig, log *logger.Logger) error {
 	if cfg.Exporter == nil {
@@ -251,6 +268,9 @@ func (c *components) addExporter(cfg config.EngineConfig, log *logger.Logger) er
 	opts["_engine"] = cfg.Type
 
 	exporter, err := reg.Exporters.Create(exporterType, opts)
+	if err == nil {
+		err = exporter.Check()
+	}
 	if err != nil {
 		return fmt.Errorf("exporter %q: %w", exporterType, err)
 	}

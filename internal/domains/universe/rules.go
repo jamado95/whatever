@@ -53,7 +53,7 @@ type RulesConfig struct {
 type Rule struct {
 	Symbol     []string           `json:"symbol"` // globs
 	Timeframe  []proto.Timeframe  `json:"timeframe"`
-	Provider   []string           `json:"provider"` // globs over provider instance names
+	Data       []string           `json:"data"` // globs over data entry names
 	Kind       []proto.StreamKind `json:"kind"`
 	References []string           `json:"references"` // stream IDs
 	Pairs      *Pairs             `json:"pairs"`
@@ -87,10 +87,10 @@ func (r Rule) check(at string) []error {
 	}
 
 	for i, g := range r.Symbol {
-		add(checkGlob(fmt.Sprintf("%s.symbol[%d]", at, i), g))
+		add(config.CheckGlob(fmt.Sprintf("%s.symbol[%d]", at, i), g))
 	}
-	for i, g := range r.Provider {
-		add(checkGlob(fmt.Sprintf("%s.provider[%d]", at, i), g))
+	for i, g := range r.Data {
+		add(config.CheckGlob(fmt.Sprintf("%s.data[%d]", at, i), g))
 	}
 
 	if !r.Pairs.explicit() {
@@ -99,7 +99,7 @@ func (r Rule) check(at string) []error {
 	if len(r.Pairs.List) == 0 {
 		add(fmt.Errorf("%s.pairs: empty list", at))
 	}
-	if r.Symbol != nil || r.Timeframe != nil || r.Provider != nil || r.Kind != nil {
+	if r.Symbol != nil || r.Timeframe != nil || r.Data != nil || r.Kind != nil {
 		add(fmt.Errorf("%s: explicit pairs take no filter", at))
 	}
 	for i, p := range r.Pairs.List {
@@ -121,9 +121,9 @@ func (r Rule) check(at string) []error {
 // matches reports whether stream i passes every filter r sets.
 func (r Rule) matches(st *proto.Streams, i int) bool {
 	s := st.All[i]
-	return globAny(r.Symbol, s.Sub.Symbol) &&
-		(len(r.Timeframe) == 0 || slices.Contains(r.Timeframe, s.Sub.Timeframe)) &&
-		globAny(r.Provider, st.Provider(i)) &&
+	return globAny(r.Symbol, s.Symbol) &&
+		(len(r.Timeframe) == 0 || slices.Contains(r.Timeframe, s.Timeframe)) &&
+		globAny(r.Data, st.Provider(i)) &&
 		(len(r.Kind) == 0 || slices.Contains(r.Kind, s.Kind))
 }
 
@@ -290,11 +290,4 @@ func globAny(globs []string, name string) bool {
 	}
 
 	return false
-}
-
-func checkGlob(at, g string) error {
-	if _, err := path.Match(g, ""); err != nil {
-		return fmt.Errorf("%s: invalid glob %q", at, g)
-	}
-	return nil
 }

@@ -14,19 +14,16 @@ import (
 
 type stubProvider struct{}
 
-func (stubProvider) ID() string                                       { return "stub" }
-func (stubProvider) Subscription() proto.Subscription                 { return proto.Subscription{} }
-func (stubProvider) Init(proto.Subscription) error                    { return nil }
-func (stubProvider) Streams() (<-chan proto.MarketData, <-chan error) { return nil, nil }
-func (stubProvider) Start() error                                     { return nil }
-func (stubProvider) Close()                                           {}
+func (stubProvider) ID() string { return "stub" }
+func (stubProvider) Open(proto.Asset) (<-chan proto.MarketData, <-chan error, error) {
+	return nil, nil, nil
+}
+func (stubProvider) Close() {}
 
 func stubComponents() *components {
-	subs := []proto.Subscription{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"}}
 	return &components{
-		subscriptions: subs,
-		streams:       proto.NewStreams(subs),
-		providers:     map[string]proto.DataProvider{"p": stubProvider{}},
+		streams:   proto.NewStreams([]proto.Stream{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"}}, nil),
+		providers: []proto.DataProvider{stubProvider{}},
 	}
 }
 
@@ -43,19 +40,6 @@ func TestWireResolved(t *testing.T) {
 	}
 	if eng == nil {
 		t.Fatal("expected a constructed engine")
-	}
-}
-
-func TestWireUnresolvedSubscriptionProvider(t *testing.T) {
-	c := stubComponents()
-	c.subscriptions[0].Provider = "ghost"
-
-	eng, errs := wire(wireConfig(), c, testLogger())
-	if !hasError(errs, `references provider "ghost"`) {
-		t.Fatalf("expected an unresolved-provider error, got: %v", errs)
-	}
-	if eng != nil {
-		t.Fatal("expected no engine")
 	}
 }
 
@@ -141,11 +125,10 @@ func TestWireInjectsExporter(t *testing.T) {
 	}
 }
 
-// A subscription that failed to build skips the reference checks and the engine: its error is already
-// reported.
-func TestWireWithoutSubscriptions(t *testing.T) {
+// No stream table skips the engine: the failed data entry's error is already reported.
+func TestWireWithoutStreamTable(t *testing.T) {
 	c := stubComponents()
-	c.subscriptions = nil
+	c.streams = nil
 	eng, errs := wire(wireConfig(), c, testLogger())
 	if len(errs) != 0 {
 		t.Errorf("errors %v, want none", errs)
