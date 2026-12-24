@@ -2,10 +2,13 @@ package exporter
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"sync"
+	"syscall"
 
 	"whatever/internal/config"
 	proto "whatever/internal/protocol"
@@ -81,6 +84,33 @@ type rowRecord struct {
 
 func (e *JSONLExporter) ID() string {
 	return JSONLExporterID
+}
+
+// createIn is access(2)'s mode for creating files in a directory: W_OK and X_OK.
+const createIn = 0x2 | 0x1
+
+/*
+Check returns an error if Init could not create its files: outputDir, or its nearest existing parent
+while it does not exist, must be a directory open to creating files in it. It creates nothing.
+*/
+func (e *JSONLExporter) Check() error {
+	dir := filepath.Clean(e.outputDir)
+	info, err := os.Stat(dir)
+	for errors.Is(err, fs.ErrNotExist) && dir != filepath.Dir(dir) {
+		dir = filepath.Dir(dir)
+		info, err = os.Stat(dir)
+	}
+
+	if err != nil {
+		return fmt.Errorf("output_dir %s: %w", e.outputDir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("output_dir %s: %s is not a directory", e.outputDir, dir)
+	}
+	if err := syscall.Access(dir, createIn); err != nil {
+		return fmt.Errorf("output_dir %s: %s is not writable: %w", e.outputDir, dir, err)
+	}
+	return nil
 }
 
 // Manifest stores m for Close to write beside the rows.

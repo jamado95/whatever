@@ -239,8 +239,8 @@ func (c *components) addFeature(cfg config.FeatureConfig, log *logger.Logger) []
 }
 
 /*
-addExporter builds the engine's exporter from reg.Exporters into c.exporter. A missing or disabled
-exporter block is not an error: the engine treats it as optional, and it stays nil.
+addExporter builds the engine's exporter from reg.Exporters into c.exporter once its Check passes. A
+missing or disabled exporter block is not an error: the engine treats it as optional, and it stays nil.
 */
 func (c *components) addExporter(cfg config.EngineConfig, log *logger.Logger) error {
 	if cfg.Exporter == nil {
@@ -270,6 +270,9 @@ func (c *components) addExporter(cfg config.EngineConfig, log *logger.Logger) er
 	opts["_engine"] = cfg.Type
 
 	exporter, err := reg.Exporters.Create(exporterType, opts)
+	if err == nil {
+		err = exporter.Check()
+	}
 	if err != nil {
 		return fmt.Errorf("exporter %q: %w", exporterType, err)
 	}

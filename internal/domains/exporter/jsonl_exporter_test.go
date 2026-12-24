@@ -198,3 +198,55 @@ func TestJSONLExporterManifest(t *testing.T) {
 		}
 	})
 }
+
+/*
+TestJSONLExporterCheck covers output_dir before a run: a directory, or a missing one under a directory,
+that files can be created in passes, creating nothing; one that is read-only, under a read-only one, or
+a file is an error naming it.
+*/
+func TestJSONLExporterCheck(t *testing.T) {
+	root := t.TempDir()
+	readOnly := filepath.Join(root, "ro")
+	if err := os.Mkdir(readOnly, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(root, "file")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name, dir string
+		want      string // in the error; empty: none
+	}{
+		{"a directory", root, ""},
+		{"a missing directory", filepath.Join(root, "new", "deep"), ""},
+		{"a read-only directory", readOnly, readOnly + " is not writable"},
+		{"a missing directory in a read-only one", filepath.Join(readOnly, "new", "deep"), readOnly + " is not writable"},
+		{"a file", file, file + " is not a directory"},
+		{"a path through a file", filepath.Join(file, "new"), "not a directory"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if strings.HasSuffix(tc.want, "not writable") && os.Geteuid() == 0 {
+				t.Skip("root writes to read-only directories")
+			}
+
+			err := newJSONL(t, tc.dir).Check()
+			switch {
+			case tc.want == "" && err != nil:
+				t.Errorf("Check = %v, want nil", err)
+			case tc.want != "" && (err == nil || !strings.Contains(err.Error(), "output_dir "+tc.dir+": ") || !strings.Contains(err.Error(), tc.want)):
+				t.Errorf("Check = %v, want an error naming output_dir %s and %q", err, tc.dir, tc.want)
+			}
+		})
+	}
+
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 2 {
+		t.Errorf("%d entries after Check, want the 2 made here", len(entries))
+	}
+}

@@ -72,6 +72,28 @@ func TestInstantiateExporterFailure(t *testing.T) {
 	}
 }
 
+// TestInstantiateExporterCheck covers an exporter that could not write: reported beside a data entry's
+// error, and not checked when disabled.
+func TestInstantiateExporterCheck(t *testing.T) {
+	const dir = "testdata/describe.json" // a file
+	cfg := &config.Config{
+		Data:   []config.DataConfig{dataEntry("a", []string{"SOL*"}, proto.Timeframe1h)},
+		Engine: config.EngineConfig{Exporter: map[string]any{"type": "jsonl", "output_dir": dir}},
+	}
+	c, errs := instantiate(cfg, testLogger())
+	wantErrs(t, errs,
+		`data[0] (a).symbol[0]: "SOL*" matches no asset at [1h]`,
+		`exporter "jsonl": output_dir `+dir+`: `+dir+` is not a directory`)
+	if c.exporter != nil {
+		t.Error("an exporter that failed its check was kept")
+	}
+
+	cfg.Data = nil
+	cfg.Engine.Exporter["disabled"] = true
+	_, errs = instantiate(cfg, testLogger())
+	wantErrs(t, errs)
+}
+
 // TestInstantiateExporter covers the exporter: built from reg.Exporters, and not when disabled.
 func TestInstantiateExporter(t *testing.T) {
 	cfg := &config.Config{

@@ -16,6 +16,9 @@ type Row struct {
 // Exporter writes rows out of the engine.
 type Exporter interface {
 	ID() string
+	// Check returns why the exporter could not write, if it could not. It may do I/O but writes
+	// nothing. The composition root calls it whenever it builds one, on a run and a dry run alike.
+	Check() error
 	// Manifest stores the run's manifest, for the exporter to write beside its rows; called before
 	// Init. It performs no I/O.
 	Manifest(m Manifest)

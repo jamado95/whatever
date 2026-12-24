@@ -124,6 +124,8 @@ type recordingExporter struct {
 
 func (x *recordingExporter) ID() string { return "recording" }
 
+func (x *recordingExporter) Check() error { return nil }
+
 func (x *recordingExporter) Manifest(m proto.Manifest) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
