@@ -56,13 +56,13 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 }
 
 /*
-addData builds each data entry of cfg, in order, prefixing its errors data[i] (name). It asks the
-entry's provider for its assets, which may do I/O, and takes the direct streams its filters choose,
-logging their warnings. A provider declared twice, equal in type, options, symbol and timeframe to one
-of an earlier entry, is an error naming both. Without an error in any entry, the direct streams and each
-entry's derive, under its name, make the stream table, and each direct stream gets its own provider
-instance, at its index. With one, there is neither: streams missing from a table would make references
-to them errors too.
+addData builds each data entry of cfg, in order, prefixing its errors data[i] (name). It lists the
+entry's assets from its provider type's index, which may do I/O, and takes the direct streams its filters
+choose, logging their warnings. A provider declared twice, equal in type, options, symbol and timeframe
+to one of an earlier entry, is an error naming both. Without an error in any entry, the direct streams
+and each entry's derive, under its name, make the stream table, and each direct stream gets its own
+provider instance, at its index. With one, there is neither: streams missing from a table would make
+references to them errors too.
 */
 func (c *components) addData(cfg []config.DataConfig, log *logger.Logger) []error {
 	var errs []error
@@ -80,13 +80,18 @@ func (c *components) addData(cfg []config.DataConfig, log *logger.Logger) []erro
 			continue
 		}
 
-		// asked for its assets only: lanes open the instances built per stream
-		prov, err := newProvider(dc.Provider)
+		if !reg.Providers.Has(dc.Provider.Type) {
+			errs = append(errs, fmt.Errorf("%s.provider: type %q not registered", at, dc.Provider.Type))
+			continue
+		}
+
+		provAssetIdx, err := reg.Providers.CreateAssetIndex(dc.Provider.Type, maps.Clone(dc.Provider.Opts))
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s.provider: %w", at, err))
 			continue
 		}
-		assets, err := prov.Assets()
+
+		assets, err := provAssetIdx.List()
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s.provider: %w", at, err))
 			continue
@@ -119,23 +124,16 @@ func (c *components) addData(cfg []config.DataConfig, log *logger.Logger) []erro
 	streams := proto.NewStreams(directs, derive)
 	providers := make([]proto.DataProvider, streams.Directs)
 	for i, s := range streams.All[:streams.Directs] {
-		prov, err := newProvider(blocks[s.Provider])
+		block := blocks[s.Provider]
+		prov, err := reg.Providers.Create(block.Type, maps.Clone(block.Opts))
 		if err != nil {
 			return []error{fmt.Errorf("provider of stream %s: %w", s.ID(), err)}
 		}
 		providers[i] = prov
-		log.Info(fmt.Sprintf("created provider: %s for %s", blocks[s.Provider].Type, s.ID()))
+		log.Info(fmt.Sprintf("created provider: %s for %s", block.Type, s.ID()))
 	}
 	c.streams, c.providers = streams, providers
 	return nil
-}
-
-// newProvider builds a provider from reg.Providers, from a copy of cfg's options.
-func newProvider(cfg config.ComponentConfig) (proto.DataProvider, error) {
-	if !reg.Providers.Has(cfg.Type) {
-		return nil, fmt.Errorf("type %q not registered", cfg.Type)
-	}
-	return reg.Providers.Create(cfg.Type, maps.Clone(cfg.Opts))
 }
 
 /*

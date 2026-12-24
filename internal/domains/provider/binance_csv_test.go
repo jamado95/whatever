@@ -54,6 +54,16 @@ func newCSVProvider(t *testing.T, file string) proto.DataProvider {
 	return p
 }
 
+// listCSV lists binance_csv's assets, its index built from the registry with file as its option.
+func listCSV(t *testing.T, file string) ([]proto.Asset, error) {
+	t.Helper()
+	index, err := reg.Providers.CreateAssetIndex(BinanceCSVID, map[string]any{"file": file})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	return index.List()
+}
+
 // firstCandle opens p for a and returns the first candle it sends.
 func firstCandle(t *testing.T, p proto.DataProvider, a proto.Asset) proto.Candle {
 	t.Helper()
@@ -132,9 +142,9 @@ func TestAssets(t *testing.T) {
 			t.Chdir(t.TempDir())
 			writeCSV(t, ".", tc.files...)
 
-			got, err := newCSVProvider(t, tc.template).Assets()
+			got, err := listCSV(t, tc.template)
 			if err != nil {
-				t.Fatalf("Assets: %v", err)
+				t.Fatalf("List: %v", err)
 			}
 			if !slices.Equal(got, tc.want) {
 				t.Errorf("assets %v, want %v", got, tc.want)
@@ -147,7 +157,7 @@ func TestAssets(t *testing.T) {
 
 	t.Run("no file", func(t *testing.T) {
 		template := filepath.Join(t.TempDir(), "{symbol}-{timeframe}.csv")
-		if got, err := newCSVProvider(t, template).Assets(); err == nil || !strings.Contains(err.Error(), template) {
+		if got, err := listCSV(t, template); err == nil || !strings.Contains(err.Error(), template) {
 			t.Errorf("assets %v, error %v; want an error naming %s", got, err, template)
 		}
 	})

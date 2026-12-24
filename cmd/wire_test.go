@@ -14,8 +14,7 @@ import (
 
 type stubProvider struct{}
 
-func (stubProvider) ID() string                     { return "stub" }
-func (stubProvider) Assets() ([]proto.Asset, error) { return nil, nil }
+func (stubProvider) ID() string { return "stub" }
 func (stubProvider) Open(proto.Asset) (<-chan proto.MarketData, <-chan error, error) {
 	return nil, nil, nil
 }

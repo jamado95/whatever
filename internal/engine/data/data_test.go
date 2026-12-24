@@ -42,8 +42,6 @@ type fakeProvider struct {
 
 func (p *fakeProvider) ID() string { return "fake" }
 
-func (p *fakeProvider) Assets() ([]proto.Asset, error) { return nil, nil }
-
 func (p *fakeProvider) Open(a proto.Asset) (<-chan proto.MarketData, <-chan error, error) {
 	p.opens.Add(1)
 	time.Sleep(p.delay)

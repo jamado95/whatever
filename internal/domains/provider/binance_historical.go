@@ -41,6 +41,11 @@ func init() {
 			http:      &http.Client{},
 			mu:        sync.Mutex{},
 		}, nil
+	}, func(opts map[string]any) (proto.ProviderAssetIndex, error) {
+		if err := config.Decode(opts, &BinanceHistoricalConfig{}); err != nil {
+			return nil, err
+		}
+		return &BinanceHistoricalAssetIndex{}, nil
 	})
 }
 
@@ -83,8 +88,11 @@ type BinanceHistoricalProvider struct {
 	http      *http.Client
 }
 
-// Assets is not supported yet: it will list the venue's symbols from its API.
-func (p *BinanceHistoricalProvider) Assets() ([]proto.Asset, error) {
+// BinanceHistoricalAssetIndex will index the venue's symbols, from its API.
+type BinanceHistoricalAssetIndex struct{}
+
+// List is not supported yet.
+func (x *BinanceHistoricalAssetIndex) List() ([]proto.Asset, error) {
 	return nil, errors.New("listing assets is not supported yet")
 }
 

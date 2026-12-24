@@ -45,6 +45,12 @@ func init() {
 			file: cfg.File,
 			mu:   sync.Mutex{},
 		}, nil
+	}, func(opts map[string]any) (proto.ProviderAssetIndex, error) {
+		cfg := BinanceCSVConfig{}
+		if err := config.Decode(opts, &cfg); err != nil {
+			return nil, err
+		}
+		return &BinanceCSVAssetIndex{file: cfg.File}, nil
 	})
 }
 
@@ -52,7 +58,7 @@ type BinanceCSVConfig struct {
 	File string `json:"file"` // a path template; {symbol} and {timeframe} are filled from the asset at Open
 }
 
-// Validate requires both placeholders: Assets reads each asset from its file's path.
+// Validate requires both placeholders: the asset index reads each asset from its file's path.
 func (c *BinanceCSVConfig) Validate() error {
 	if c.File == "" {
 		return fmt.Errorf("'file' is required")
@@ -81,13 +87,18 @@ func fill(template string, a proto.Asset) string {
 // globEscaper escapes what filepath.Glob would read as a pattern.
 var globEscaper = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
 
+// BinanceCSVAssetIndex indexes the files its template matches.
+type BinanceCSVAssetIndex struct {
+	file string // the configured template
+}
+
 /*
-Assets returns the assets whose files the template matches, by timeframe, then path. A path's symbol
+List returns the assets whose files the template matches, by timeframe, then path. A path's symbol
 is what the template's own text leaves of it, kept only if filling the template with it gives the path
 back: a symbol the template repeats must agree with itself. A template matching no file is an error.
 */
-func (p *BinanceCSVProvider) Assets() ([]proto.Asset, error) {
-	template := filepath.Clean(p.file) // Glob returns clean paths
+func (x *BinanceCSVAssetIndex) List() ([]proto.Asset, error) {
+	template := filepath.Clean(x.file) // Glob returns clean paths
 	pattern := globEscaper.Replace(template)
 	repeats := strings.Count(template, symbolKey)
 
@@ -95,7 +106,7 @@ func (p *BinanceCSVProvider) Assets() ([]proto.Asset, error) {
 	for _, tf := range proto.ValidTimeframes() {
 		paths, err := filepath.Glob(fill(pattern, proto.Asset{Symbol: "*", Timeframe: tf}))
 		if err != nil {
-			return nil, fmt.Errorf("matching %s: %w", p.file, err)
+			return nil, fmt.Errorf("matching %s: %w", x.file, err)
 		}
 
 		start := strings.Index(fill(template, proto.Asset{Symbol: symbolKey, Timeframe: tf}), symbolKey)
@@ -110,7 +121,7 @@ func (p *BinanceCSVProvider) Assets() ([]proto.Asset, error) {
 	}
 
 	if len(assets) == 0 {
-		return nil, fmt.Errorf("no file matches %s", p.file)
+		return nil, fmt.Errorf("no file matches %s", x.file)
 	}
 	return assets, nil
 }

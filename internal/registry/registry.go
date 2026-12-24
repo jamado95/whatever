@@ -10,10 +10,8 @@ import (
 )
 
 var (
-	Providers = &registry[proto.DataProvider]{
-		factories: make(map[string]Factory[proto.DataProvider]),
-	}
-	Features = &registry[feature.Feature]{
+	Providers = newProviderRegistry()
+	Features  = &registry[feature.Feature]{
 		factories: make(map[string]Factory[feature.Feature]),
 	}
 	Execution = &registry[proto.Executor]{
@@ -80,4 +78,36 @@ func (r *registry[T]) Has(name string) bool {
 	defer r.mu.RUnlock()
 	_, ok := r.factories[name]
 	return ok
+}
+
+// providerRegistry holds, per provider type, its provider's factory and its asset index's.
+type providerRegistry struct {
+	registry[proto.DataProvider]
+	index registry[proto.ProviderAssetIndex]
+}
+
+func newProviderRegistry() *providerRegistry {
+	return &providerRegistry{
+		registry: registry[proto.DataProvider]{
+			factories: make(map[string]Factory[proto.DataProvider]),
+		},
+		index: registry[proto.ProviderAssetIndex]{
+			factories: make(map[string]Factory[proto.ProviderAssetIndex]),
+		},
+	}
+}
+
+// Register registers a provider type's two factories. It panics if either is nil: every provider type
+// has an asset index.
+func (r *providerRegistry) Register(name string, provider Factory[proto.DataProvider], index Factory[proto.ProviderAssetIndex]) {
+	if provider == nil || index == nil {
+		panic(fmt.Errorf("provider %q: registered without its provider or asset index factory", name))
+	}
+	r.registry.Register(name, provider)
+	r.index.Register(name, index)
+}
+
+// CreateAssetIndex creates a provider type's asset index, building no provider.
+func (r *providerRegistry) CreateAssetIndex(name string, opts map[string]any) (proto.ProviderAssetIndex, error) {
+	return r.index.Create(name, opts)
 }

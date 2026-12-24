@@ -362,11 +362,14 @@ func TestInstantiateData(t *testing.T) {
 		ghost.Provider.Type = "ghost"
 		noFile := dataEntry("b", btc, proto.Timeframe1h, proto.Timeframe1d)
 		noFile.Provider.Opts = nil
-		c, errs := instantiate(&config.Config{Data: []config.DataConfig{ghost, noFile}}, testLogger())
+		noList := dataEntry("c", btc, proto.Timeframe1h, proto.Timeframe1d)
+		noList.Provider = config.ComponentConfig{Type: "binance_historical"}
+		c, errs := instantiate(&config.Config{Data: []config.DataConfig{ghost, noFile, noList}}, testLogger())
 
 		wantErrs(t, errs,
 			`data[0] (a).provider: type "ghost" not registered`,
-			`data[1] (b).provider: 'file' is required`)
+			`data[1] (b).provider: 'file' is required`,
+			`data[2] (c).provider: listing assets is not supported yet`)
 		if c.streams != nil || c.providers != nil {
 			t.Errorf("table %v, providers %v; want neither", c.streams, c.providers)
 		}
