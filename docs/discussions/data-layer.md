@@ -16,16 +16,18 @@ and the `FrameBuffer`. This document remains the reference for providers and ven
 
 ### Contract
 
-`proto.DataProvider` (`internal/protocol/provider.go`) is `ID`, `Assets`, `Open` and `Close`:
+A provider type is two types, both in `internal/protocol/provider.go` and registered in one
+`reg.Providers.Register` call: `proto.DataProvider`, which is `ID`, `Open` and `Close`, and its
+`proto.ProviderAssetIndex`:
 
 ```
-Assets() ([]Asset, error)
-Open(a Asset) (<-chan MarketData, <-chan error, error) -> Close()
+DataProvider:        Open(a Asset) (<-chan MarketData, <-chan error, error) -> Close()
+ProviderAssetIndex:  List() ([]Asset, error)
 ```
 
-`Assets` lists what the provider can serve. It is outside the lifecycle and may do I/O: the composition
-root asks one instance per data entry, on every run and dry run, and builds the entry's streams from
-those its filters match ([[sources]]).
+`List` returns what the provider type can serve under a data entry's provider options, and may do I/O.
+The composition root builds one index per data entry, on every run and dry run, and builds the entry's
+streams from the assets its filters match ([[sources]]).
 
 `Open` checks the provider's configuration against the asset, creates its channels, starts the
 producing goroutine and returns the read ends; both close once the provider stops, at the end of its
@@ -46,7 +48,7 @@ Normalised types (`internal/protocol/provider.go`):
 | Provider | File | State |
 |---|---|---|
 | `binance_csv` | `internal/domains/provider/binance_csv.go` | Working. Reads Binance monthly kline CSVs, 12-column layout, no header row expected. Its assets are the files its `file` template matches, each symbol and timeframe read from the path. |
-| `binance_historical` | `internal/domains/provider/binance_historical.go` | Not usable from a config: its `Assets` is an error until it lists them from its API ([[sources]] § Open Questions). See also "start/end window" below. |
+| `binance_historical` | `internal/domains/provider/binance_historical.go` | Not usable from a config: its asset index's `List` is an error until it lists them from its API ([[sources]] § Open Questions). See also "start/end window" below. |
 | live / websocket | — | Does not exist. |
 
 `binance_csv` pushes into 1000-buffered `data` and `errs` channels, `binance_historical` into a

@@ -66,8 +66,9 @@ Core Architecture
     Holds no buffer of its own: results live in the feature engine, whose
     buffers a `FeaturesView` pins
 - internal/registry: registers all internal component factories; `Runnable` is an engine: `Run`,
-  `Close`, and `Describe`, its manifest; `Features` holds the feature
-  contract's factories by base ID; `Universes` holds the universe types; `Exporters` the exporters
+  `Close`, and `Describe`, its manifest; `Providers` holds, per provider type, the factories of its
+  provider and of its `ProviderAssetIndex`, both required; `Features` holds the feature contract's
+  factories by base ID; `Universes` holds the universe types; `Exporters` the exporters
 
 Design Rules
 - Domains contain business logic only
@@ -79,12 +80,13 @@ Design Rules
   in protocol values rather than embed protocol types
 - A value type is built by its constructor, `NewX`, returning the value with its `Validate` errors.
   Config parses the file; the composition root builds every block from it: the stream table from
-  each data entry's direct streams, those of its provider's assets (`DataProvider.Assets`) its filters
-  match (`config.DataConfig.Directs`), and its `derive` (`proto.NewStreams`); components by registry
-  factories (one provider instance per direct stream, from its entry's provider block), validating
-  the protocol value a factory returns (`feature.Feature`, `Universe`). It injects resolved instances
-  as `_` options (`config.DepPrefix`): the stream table into universe factories as `_streams`, and a
-  feature entry's resolved universe into its factory as `_universe`
+  each data entry's direct streams, those of the assets its provider type's index lists
+  (`ProviderAssetIndex.List`) that its filters match (`config.DataConfig.Directs`), and its `derive`
+  (`proto.NewStreams`); components by registry factories (one provider instance per direct stream, from
+  its entry's provider block), validating the protocol value a factory returns (`feature.Feature`,
+  `Universe`). It injects resolved instances as `_` options (`config.DepPrefix`): the stream table into
+  universe factories as `_streams`, and a feature entry's resolved universe into its factory as
+  `_universe`
 - `cmd` and `config` reach the core only through protocol and the registry; the core imports
   `config` only for the factory helpers
 - `internal/protocol` and its subpackages import nothing outside `internal/protocol`
@@ -94,8 +96,9 @@ Design Rules
     within one goroutine are plain function calls.
 - Factories must not perform I/O. Construction is inert; a component's I/O belongs in `Init()`, a
   provider's in `Open`. What a setup needs to run is checked by the composition root as it builds, on
-  every run and dry run (`--validate-only`, `--describe`): it asks each provider for its `Assets()` and
-  the exporter for its `Check()`, which may do I/O but write nothing.
+  every run and dry run (`--validate-only`, `--describe`): it asks each data entry's
+  `ProviderAssetIndex` for its `List()` and the exporter for its `Check()`, which may do I/O but write
+  nothing.
 - Each component declares a config struct beside its factory and decodes into it with
   `config.Decode`. That struct is the component's config schema: unknown keys, wrong types and
   invalid enum values are startup errors. See `docs/discussions/config.md`.

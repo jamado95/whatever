@@ -25,8 +25,8 @@ From [sources.md](../../discussions/sources.md) § Decisions:
 - **A `data` block replaces `providers` and `subscriptions`**: each entry a required, unique `name`,
   a provider block, `symbol` and `timeframe` filters, `derive`; several entries per config. A
   direct stream's ID is `symbol:timeframe:name`. The rules' `provider` filter becomes `data`.
-- **Providers declare their assets** through `Assets() ([]Asset, error)`, outside the lifecycle and
-  free to do I/O, asked once per data entry.
+- **Provider types declare their assets** through a `ProviderAssetIndex`, `List() ([]Asset, error)`,
+  registered with the provider, free to do I/O, built once per data entry.
 - **A data entry's direct streams are its provider's assets its filters match**: symbol globs and
   exact timeframes, as in the rules. A symbol pattern matching no asset at any of the entry's
   timeframes is an error, at some of them a warning. Resolved in `internal/config`.
@@ -35,11 +35,11 @@ From [sources.md](../../discussions/sources.md) § Decisions:
 - **A provider declared twice is an error**: equal provider type, options, symbol and timeframe.
 - **`Stream` holds its own identity; `proto.Subscription` becomes `proto.Asset{Symbol,
   Timeframe}`.** Derived streams carry no synthetic asset.
-- **`DataProvider` is `ID`, `Assets()`, `Open` and `Close`.** `Open(a Asset) (<-chan MarketData,
+- **`DataProvider` is `ID`, `Open` and `Close`.** `Open(a Asset) (<-chan MarketData,
   <-chan error, error)` replaces `Init`, `Streams()` and `Start`; the lane calls it, so the data
   layer owns the lifecycle. `MarketData` carries no identity.
 - **Validation checks the setup is ready to operate, I/O included**, in the composition root:
-  building the stream table asks every provider for its assets, and building an exporter asks it
+  building the stream table lists every data entry's assets, and building an exporter asks it
   whether it can write, so `--validate-only`, `--describe` and every run go through both.
 - **Each consumer entry carries its own `rules`; named universes are removed.** Rules are parsed and
   resolved in `internal/config` into stream and pair indices; pairs are read through
@@ -50,8 +50,9 @@ From [sources.md](../../discussions/sources.md) § Decisions:
 - **Protocol changes, planned here** (`docs/Architecture.md`: protocol changes only when planned):
   `Subscription` to `Asset`, `Stream` and `NewStreams`, `DataProvider`, `MarketData`, the exporter's
   `Row` and `MonitorSubscription`'s field (stage 2); `DataProvider.Assets()` and `Exporter.Check()`
-  (stage 3); `Universe` and `feature.Spec` (stage 4); the manifest's stream and universe descriptions
-  where those stages change what they describe.
+  (stage 3); `ProviderAssetIndex` in place of `DataProvider.Assets()` (stage 3b); `Universe` and
+  `feature.Spec` (stage 4); the manifest's stream and universe descriptions where those stages change
+  what they describe.
 - **Hard cut.** Each removed block becomes an unknown field under strict decoding, as `strategies`
   and `ticker` did; no compatibility layer. `configs/*.json`, `cmd/testdata/describe.json` and
   `configs/README.md` move in the stage that changes their shape.
@@ -77,6 +78,7 @@ Tiered; this doc locked 2026-12-22. Stage docs live beside this one, produced it
 - [`stage-1-data.md`](stage-1-data.md) — *implemented 2026-12-22.*
 - [`stage-2-identity.md`](stage-2-identity.md) — *implemented 2026-12-23.*
 - [`stage-3-assets.md`](stage-3-assets.md) — *implemented 2026-12-24.*
+- [`stage-3b-asset-index.md`](stage-3b-asset-index.md) — *implemented 2026-12-24.*
 - `stage-4-rules.md` — *to plan.*
 
 Ordering: each stage on the one before. Stage 4 needs only stage 1's `data` filter, but shares
@@ -87,7 +89,7 @@ Target:
 ```
 config: data[] ─┐                                 features[] (rules each)
                 ▼                                           │
-cmd:  provider per data entry ─Assets()─▶ assets            │
+cmd:  asset index per data entry ─List()─▶ assets           │
       assets ─the entry's filters, in config─▶ direct streams ─▶ proto.Streams (+ derived)
       provider instance per direct stream (inert)                          │
                                          rules per entry, in config ─▶ selections ─▶ feature.Spec
@@ -184,6 +186,20 @@ shape.
   - assets over fixture directories;
   - `make check` clean.
 
+### Stage 3b — provider asset indices ✅ implemented
+
+- **Goal:** a `ProviderAssetIndex` lists a data entry's assets, so no provider is built only to be
+  asked; every provider type has one.
+- **Touches:**
+  - `internal/protocol`: `ProviderAssetIndex`; `DataProvider` without `Assets`.
+  - `internal/registry`: `Providers` registers a provider's factory with its index's, both required.
+  - `internal/domains/provider`: both indices. `cmd/instantiate.go`: `addData`.
+- **Boundary:** streams, manifests, rows and error messages unchanged.
+- **Acceptance:**
+  - both configs give the manifests they gave in stage 3;
+  - registering a provider without its index panics;
+  - `make check` clean.
+
 ## Iteration 3 — rules on consumers
 
 ### Stage 4 — rules on feature entries
@@ -228,7 +244,7 @@ shape.
 - [multi-subscription.md](../../discussions/multi-subscription.md) §3: the config scope and the
   provider template (1); the validation split (3).
 - [protocol.md](../../discussions/protocol.md): `Asset` and `Stream` (2); `Universe` (4).
-- [data-layer.md](../../discussions/data-layer.md) § Contract: `Open`/`Close` (2); `Assets()` (3).
+- [data-layer.md](../../discussions/data-layer.md) § Contract: `Open`/`Close` (2); assets (3, 3b).
 - [data-layer-v2.md](../../discussions/data-layer-v2.md): § Subscriptions and the grid (1, 2); the
   lifecycle (2).
 - [features.md](../../discussions/features.md): § Universes and § Feature layer (4).

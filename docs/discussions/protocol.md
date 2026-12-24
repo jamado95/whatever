@@ -19,7 +19,7 @@ More than interfaces:
 
 | Kind | Examples |
 |---|---|
-| Interfaces | `DataProvider`, `RiskManager`, `Executor`, `Monitor`, `Exporter` |
+| Interfaces | `DataProvider`, `ProviderAssetIndex`, `RiskManager`, `Executor`, `Monitor`, `Exporter` |
 | Config-decoded value types | `Timeframe`, `TimeframeDerivationSet` and `StreamKind`, with validating `UnmarshalJSON` |
 | Exchanged values | `Asset{Symbol, Timeframe}`, what a provider serves; `MarketData{Candle, ReceivedAt}`; `Stream`, holding its identity; the exporter's `Row` |
 | Structures with logic | `Streams` and `NewStreams`, `Universe` with `Validate` |
@@ -38,11 +38,10 @@ register. The core imports `config` only for the factory helpers — `Decode`, `
 
 Data entries and universes are decoded from the file and consumed by the core. Data entries are
 decoded into `config.DataConfig` ([[sources]]), whose fields, timeframes and derived windows `Load`
-checks once per entry. The composition root asks each entry's provider for its `Assets`, takes the
-direct streams its filters match, `proto.Stream{Symbol, Timeframe, Provider}` with the entry's name as
-`Provider`, and passes them with each entry's `derive`, by name, to `proto.NewStreams`, which validates
-nothing. Each stream holds its
-identity: `ID()` is `symbol:timeframe:provider`, a derived stream's `Provider` being
+checks once per entry. The composition root lists each entry's assets from its provider type's
+`ProviderAssetIndex`, takes the direct streams its filters match, `proto.Stream{Symbol, Timeframe,
+Provider}` with the entry's name as `Provider`, and passes them with each entry's `derive`, by name, to
+`proto.NewStreams`, which validates nothing. Each stream holds its identity: `ID()` is `symbol:timeframe:provider`, a derived stream's `Provider` being
 `derived_<source ID>`. A lane opens its provider with its stream's `Asset`. Universes are components:
 `config.UniverseConfig` holds a name, a type and the type's options, and the composition root builds
 each from `reg.Universes` over the stream table and injects them; `Expand` consumes `proto.Universe`,
@@ -148,12 +147,12 @@ Executed: [`docs/plans/sources/stage-2-identity.md`](../plans/sources/stage-2-id
 | What a provider serves | Its subscription, at `Init` | `Asset{Symbol, Timeframe}`, at `Open`; `MonitorSubscription.Asset` |
 | `subscription.go` | `Timeframe`, `TimeframeDerivationSet`, `Subscription`, `DerivedProviderPrefix` | `timeframe.go`; `DerivedProviderPrefix` in `stream.go` |
 
-Executed: [`docs/plans/sources/stage-3-assets.md`](../plans/sources/stage-3-assets.md), 2026-12-24
-([[sources]]).
+Executed: [`docs/plans/sources/stage-3-assets.md`](../plans/sources/stage-3-assets.md) and
+[`stage-3b-asset-index.md`](../plans/sources/stage-3b-asset-index.md), 2026-12-24 ([[sources]]).
 
 | Piece | Was | Now |
 |---|---|---|
-| What a provider can serve | Unknown until `Open` | `DataProvider.Assets() ([]Asset, error)`, asked by the composition root; a data entry's streams are those its filters match |
+| What a provider can serve | Unknown until `Open` | `ProviderAssetIndex.List() ([]Asset, error)`, called by the composition root; a data entry's streams are those its filters match |
 | Whether an exporter can write | Found by `Init`, at the run's start | `Exporter.Check() error`, asked by the composition root when it builds one |
 
 ## Open Questions
@@ -168,7 +167,8 @@ Executed: [`docs/plans/sources/stage-3-assets.md`](../plans/sources/stage-3-asse
 - Implemented — [`docs/plans/config-instances.md`](../plans/config-instances.md), steps 1 to 3.
 - Implemented — [`docs/plans/sources/stage-2-identity.md`](../plans/sources/stage-2-identity.md),
   steps 1 to 3. Pending: `RiskManager`'s contract (Open Questions).
-- Implemented — [`docs/plans/sources/stage-3-assets.md`](../plans/sources/stage-3-assets.md).
+- Implemented — [`docs/plans/sources/stage-3-assets.md`](../plans/sources/stage-3-assets.md) and
+  [`stage-3b-asset-index.md`](../plans/sources/stage-3b-asset-index.md).
 
 ## Resources
 

@@ -30,9 +30,9 @@ carries it.
 
 ### Code
 
-Stage 2 gave `Stream` its own identity and providers `Open` and `Close`; stage 3 gave providers
-`Assets` and moved the checks of the data and the export directory into the build. The list records the
-starting point.
+Stage 2 gave `Stream` its own identity and providers `Open` and `Close`; stages 3 and 3b gave each
+provider type an index of its assets, and stage 3 moved the checks of the data and the export directory
+into the build. The list records the starting point.
 
 - `proto.Subscription{Symbol, Timeframe, Provider, Derive}` is a direct stream's identity, carried by
   `Stream.Sub`, `MarketData`, the exporter's `Row`, provider `Init` and the data layer's provider
@@ -64,11 +64,15 @@ Agreed 2026-12-21 to 2026-12-24.
   (`BTCUSDT:1h:derived_BTCUSDT:5m:binance`). Data entry names stay barred from the `derived_` prefix.
 - **The `provider` naming stays outside the config block.** The manifest stream's `provider` field
   and `Streams.Provider(i)` hold the data entry's name.
-- **Each provider declares its assets** through `Assets() ([]Asset, error)`: the `{Symbol,
-  Timeframe}` pairs it can serve. It sits outside the lifecycle: called on an instance built from
-  its entry's provider options, before any stream exists, and free to do I/O: a CSV provider lists
-  its files, an API provider will query its API. The composition root asks once per data entry. Only
-  `binance_csv` lists them so far; `binance_historical`'s is an error, so no data entry can use it.
+- **Each provider type declares its assets** through a `ProviderAssetIndex`, whose `List() ([]Asset,
+  error)` returns the `{Symbol, Timeframe}` pairs it can serve. It is a type of its own, beside the
+  provider: the composition root builds one per data entry from the entry's provider options, before any
+  stream or provider exists. `List` is free to do I/O: a CSV provider's lists its files, an API
+  provider's will query its API. Only `binance_csv`'s lists them so far; `binance_historical`'s is an
+  error, so no data entry can use it.
+- **A provider type registers its provider's factory and its index's in one call**, both required:
+  `reg.Providers.Register` panics without either. `Create` and `CreateAssetIndex` each build one without
+  the other.
 - **A data entry's direct streams are its provider's assets that its filters match.** `symbol` is a
   list of globs, `timeframe` one of exact timeframes, as in the rules' filters. A symbol pattern
   matching nothing at any of the entry's timeframes is an error; at only some of them, a warning, and
@@ -79,7 +83,8 @@ Agreed 2026-12-21 to 2026-12-24.
   table missing its streams would make references to them errors too.
 - **One provider instance per direct stream**, built from its entry's provider options as written.
   Templates are a provider's own: `binance_csv` fills `{symbol}` and `{timeframe}` in its `file`
-  from the asset `Open` receives. Factories stay inert; `Assets()` and `Open` do the I/O.
+  from the asset `Open` receives. Factories stay inert; the index's `List` and the provider's `Open` do
+  the I/O.
 - **The composition root rejects a provider declared twice**: two direct streams of equal provider
   type, options, symbol and timeframe, naming both entries. Unique names keep stream IDs from
   repeating across entries; derived IDs embed their source stream's ID.
@@ -92,10 +97,10 @@ Agreed 2026-12-21 to 2026-12-24.
   `Start`. Its lane calls it when the data layer starts, so the data layer owns the whole
   lifecycle: the engine opens no provider, and `data.New` stays free of I/O. An `Open` failure is a
   start failure and closes the layer. `MarketData` carries no identity, since each channel belongs
-  to one stream. `DataProvider` is `ID`, `Assets()`, `Open` and `Close`.
+  to one stream. `DataProvider` is `ID`, `Open` and `Close`.
 - **Validation checks the whole setup is ready to operate, I/O included.** The composition root
   drives the I/O, on disk and over the network; factories stay inert. Building the stream table
-  asks every provider for its assets, so `--validate-only`, `--describe` and every run go through it,
+  lists every data entry's assets, so `--validate-only`, `--describe` and every run go through it,
   and a run starts only once its setup passes. Errors are collected, as building's are.
 - **An exporter checks its own destination**, `Exporter.Check() error`, called by the composition root
   when it builds one: `output_dir` is the `jsonl` exporter's option, which nothing else reads. It passes
@@ -120,9 +125,12 @@ Plan: [`docs/plans/sources/main.md`](../plans/sources/main.md). Executed:
   `proto.Asset`, `NewStreams` from the direct streams and each entry's `derive`; `DataProvider` as
   `ID`, `Open` and `Close`, each lane opening its provider, providers by direct stream index.
   Executed 2026-12-23.
-- [`stage-3-assets.md`](../plans/sources/stage-3-assets.md) — `DataProvider.Assets()`, for
-  `binance_csv`; each data entry's streams from its provider's assets, symbol globs included;
-  `Exporter.Check()`; both on every run and dry run. Executed 2026-12-24.
+- [`stage-3-assets.md`](../plans/sources/stage-3-assets.md) — `binance_csv`'s assets; each data
+  entry's streams from its provider's assets, symbol globs included; `Exporter.Check()`; both on every
+  run and dry run. Executed 2026-12-24.
+- [`stage-3b-asset-index.md`](../plans/sources/stage-3b-asset-index.md) — assets listed by a
+  `ProviderAssetIndex` registered with each provider type, and no longer by the provider. Executed
+  2026-12-24.
 
 The data entry as implemented, and features with their `rules`, stage 4's:
 
@@ -146,7 +154,7 @@ takes `{ "data": ["binance"] }` as its rule.
 Built from a config:
 
 ```
-data entry ──factory, inert──▶ provider ──Assets()──▶ assets, {symbol, timeframe} each
+data entry ──factory, inert──▶ provider asset index ──List()──▶ assets, {symbol, timeframe} each
 assets ──the entry's symbol and timeframe filters, in config──▶ direct streams ──▶ stream table (+ derived) ──each consumer's rules, in config──▶ stream and pair indices
 direct stream ──factory, inert──▶ provider instance ──Open, by its lane at run──▶ data and error channels
 ```
@@ -158,7 +166,7 @@ direct stream ──factory, inert──▶ provider instance ──Open, by its
   by one reader, as `engine.options` does ([[config]]).
 - `binance_csv`'s assets are the files its template matches with `{symbol}` as a wildcard at each
   timeframe, each pair read from its path. So its template must name `{symbol}` and `{timeframe}`: one
-  without them is an error when the provider is built, and one matching no file an error naming it.
+  without them is an error when the index is built, and one matching no file an error naming it.
 - Other provider types template their options their own way, or not at all; the composition root
   passes options as written.
 
@@ -183,7 +191,8 @@ direct stream ──factory, inert──▶ provider instance ──Open, by its
   [`docs/plans/sources/main.md`](../plans/sources/main.md). Stage 1,
   [`stage-1-data.md`](../plans/sources/stage-1-data.md), implemented 2026-12-22. Stage 2,
   [`stage-2-identity.md`](../plans/sources/stage-2-identity.md), implemented 2026-12-23: iteration 1
-  done. Stage 3, [`stage-3-assets.md`](../plans/sources/stage-3-assets.md), implemented 2026-12-24:
+  done. Stage 3, [`stage-3-assets.md`](../plans/sources/stage-3-assets.md), and stage 3b,
+  [`stage-3b-asset-index.md`](../plans/sources/stage-3b-asset-index.md), implemented 2026-12-24:
   iteration 2 done, but for `binance_historical`'s assets. Next: the stage-4 doc (rules on consumers).
 - Stage 4 still updates: [[config]] (universes as components), [[features]] (§ Universes, § Feature
   layer), [[protocol]] (`Universe`), [[ui]] (the Config view's universes), `docs/Architecture.md`

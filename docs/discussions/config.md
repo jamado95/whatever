@@ -72,7 +72,7 @@ layer shares, and is not engine tuning. It reaches the engine as the injected `_
 
 `--validate-only` constructs every enabled component and exits before `Run`. It needs no separate
 validation machinery because `main.go` already builds everything before running anything. Factories
-are inert; building also asks each provider for its assets and the exporter for its `Check`, which do
+are inert; building also lists each data entry's assets and asks the exporter for its `Check`, which do
 I/O but write nothing ([[sources]]), so a dry run, `--describe` and a run make the same checks. Errors
 are accumulated rather than fatal, so one pass reports every independent problem: `Load` collects its
 validation errors, and `build` collects construction errors, data entries and every universe error
@@ -93,7 +93,7 @@ errors stops it ([[features]] § Feature layer).
   table that can drift out of agreement with the factory. Rules out validating a component's options
   without constructing it.
 - **Factories must not perform I/O.** The composition root does the I/O a build needs, through
-  `DataProvider.Assets` and `Exporter.Check`, which write nothing, so a component can be built
+  `ProviderAssetIndex.List` and `Exporter.Check`, which write nothing, so a component can be built
   without touching its data, as tests do.
 - **Channel capacity is not config.** Capacity belongs to whoever owns the channel, so each owner
   carries its own default rather than exposing `bufferSize`.
@@ -153,6 +153,9 @@ Executed implementation plans:
 - [`docs/plans/sources/stage-3-assets.md`](../plans/sources/stage-3-assets.md) — each data entry's
   streams from its provider's assets, symbol globs included; the exporter checked when built.
   Executed 2026-12-24.
+- [`docs/plans/sources/stage-3b-asset-index.md`](../plans/sources/stage-3b-asset-index.md) — a data
+  entry's assets listed by its provider type's `ProviderAssetIndex`, which decodes the same options as
+  the provider. Executed 2026-12-24.
 
 As implemented:
 
@@ -163,7 +166,7 @@ As implemented:
 | The `rules` universe type: `RulesConfig`, `Rule`, `Pairs`, their `Validate` and `resolve`, `newRules` | `internal/domains/universe/rules.go` |
 | Universe names, a universe's type present, feature → universe references, `universePath` | `internal/config/config.go` |
 | Data entries' names, lists and `derive`, their streams from a provider's assets (`DataConfig.Directs`), `DataPath`, the path prefixes | `internal/config/config.go` |
-| Asking each data entry's provider for its assets, the stream table and the providers, a provider declared twice, `addData`, `newProvider` | `cmd/instantiate.go` |
+| Listing each data entry's assets, the stream table and the providers, a provider declared twice, `addData` | `cmd/instantiate.go` |
 | Building each universe from `reg.Universes` over the stream table, `addUniverse`; `parts` | `cmd/instantiate.go`, `cmd/main.go` |
 | `Timeframe.UnmarshalJSON` | `internal/protocol/timeframe.go` |
 | `PacerType`, `PacerConfig`, `newPacer` | `internal/engine/pacer.go` |
