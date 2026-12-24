@@ -71,13 +71,16 @@ layer shares, and is not engine tuning. It reaches the engine as the injected `_
 ### Dry run
 
 `--validate-only` constructs every enabled component and exits before `Run`. It needs no separate
-validation machinery because `main.go` already builds everything before running anything, and no
-factory performs I/O. Errors are accumulated rather than fatal, so one pass reports every
-independent problem: `Load` collects its validation errors, and `build` collects construction
-errors, providers and every universe error among them: shape, options and resolution over the
-stream table. `Load`'s errors stop the run, so `build`'s surface on the next one. A provider
-failing holds back the engine. Feature expansion, in the engine's factory, works
-the same way in stages: the first check stage with errors stops it ([[features]] § Feature layer).
+validation machinery because `main.go` already builds everything before running anything. Factories
+are inert; building also asks each provider for its assets and the exporter for its `Check`, which do
+I/O but write nothing ([[sources]]), so a dry run, `--describe` and a run make the same checks. Errors
+are accumulated rather than fatal, so one pass reports every independent problem: `Load` collects its
+validation errors, and `build` collects construction errors, data entries and every universe error
+among them: shape, options and resolution over the stream table. `Load`'s errors stop the run, so
+`build`'s surface on the next one. An error in a data entry holds back the stream table, and with it
+the universes and the engine: a table missing its streams would make references to them errors too.
+Feature expansion, in the engine's factory, works the same way in stages: the first check stage with
+errors stops it ([[features]] § Feature layer).
 
 ## Decisions
 
@@ -89,8 +92,9 @@ the same way in stages: the first check stage with errors stops it ([[features]]
 - **Schemas live with their component, not in a central table.** Preserves locality and avoids a
   table that can drift out of agreement with the factory. Rules out validating a component's options
   without constructing it.
-- **Factories must not perform I/O.** Long true in practice, now load-bearing: it is what makes
-  `--validate-only` a genuine dry run.
+- **Factories must not perform I/O.** The composition root does the I/O a build needs, through
+  `DataProvider.Assets` and `Exporter.Check`, which write nothing, so a component can be built
+  without touching its data, as tests do.
 - **Channel capacity is not config.** Capacity belongs to whoever owns the channel, so each owner
   carries its own default rather than exposing `bufferSize`.
 - **Feature IDs encode every identity-bearing field**, defaults included (`ema_20_s2`), built from
@@ -101,7 +105,8 @@ the same way in stages: the first check stage with errors stops it ([[features]]
 - **Config parses; the composition root builds** (agreed 2026-11-18, executed by
   [`docs/plans/config-instances.md`](../plans/config-instances.md)). Every block decodes into a
   config type, and `cmd/instantiate` builds what reaches the code from it:
-  - Each data entry's direct streams, symbol by symbol across its timeframes, its name as provider.
+  - Each data entry's direct streams, its provider's assets that its filters match, its name as
+    provider. The filter is config's, pure (`DataConfig.Directs`).
   - A component by its registry factory, returning a protocol value: providers, one per direct
     stream, features, the exporter, the engine, and now universes. A value with a `Validate` is
     validated on return (`feature.Feature`, `proto.Universe`).
@@ -112,9 +117,9 @@ the same way in stages: the first check stage with errors stops it ([[features]]
   references between blocks by name. Identity derived from a built value is checked where it is
   built: a provider declared twice in `addData`, as a duplicate feature variant in `Expand`.
 - **A `data` block replaces `providers` and `subscriptions`** ([[sources]]): an entry is a unique
-  `name`, a provider block, `symbol` and `timeframe` lists and `derive` per direct timeframe. `Load`
-  checks names, the provider's type, the lists and `derive`; the composition root builds one provider
-  instance per symbol × timeframe from the block.
+  `name`, a provider block, `symbol` and `timeframe` filters and `derive` per direct timeframe. `Load`
+  checks names, the provider's type, the lists, globs and `derive`; the composition root builds one
+  provider instance per direct stream from the block.
 - **Universes are components.** An entry is `name`, `type` and the type's options: `name` required,
   unique, referenced by features; `type` required, `rules` the one registered. Config checks names,
   the type's presence and feature references. The factory decodes its options strictly, validates
@@ -145,17 +150,20 @@ Executed implementation plans:
 - [`docs/plans/sources/stage-2-identity.md`](../plans/sources/stage-2-identity.md) — direct streams
   built from each data entry, without subscriptions, and the stream table from them and each entry's
   `derive`; `Load`'s checks the only ones on a data entry. Executed 2026-12-23.
+- [`docs/plans/sources/stage-3-assets.md`](../plans/sources/stage-3-assets.md) — each data entry's
+  streams from its provider's assets, symbol globs included; the exporter checked when built.
+  Executed 2026-12-24.
 
 As implemented:
 
 | Piece | Location |
 |---|---|
-| `Decode`, `DecodeOptions`, `Dep`, `OptDep`, `Duration`, `Validator` | `internal/config/decode.go` |
+| `Decode`, `DecodeOptions`, `Dep`, `OptDep`, `CheckGlob`, `Duration`, `Validator` | `internal/config/decode.go` |
 | File shape (`DataConfig` and `UniverseConfig` among it), strict `Load`, `EngineConfig.Opts()` | `internal/config/config.go` |
 | The `rules` universe type: `RulesConfig`, `Rule`, `Pairs`, their `Validate` and `resolve`, `newRules` | `internal/domains/universe/rules.go` |
 | Universe names, a universe's type present, feature → universe references, `universePath` | `internal/config/config.go` |
-| Data entries' names, lists and `derive`, `DataPath`, the path prefixes | `internal/config/config.go` |
-| Building each data entry's direct streams and `derive`, the stream table and the providers, a provider declared twice, `addData`, `addProviders` | `cmd/instantiate.go` |
+| Data entries' names, lists and `derive`, their streams from a provider's assets (`DataConfig.Directs`), `DataPath`, the path prefixes | `internal/config/config.go` |
+| Asking each data entry's provider for its assets, the stream table and the providers, a provider declared twice, `addData`, `newProvider` | `cmd/instantiate.go` |
 | Building each universe from `reg.Universes` over the stream table, `addUniverse`; `parts` | `cmd/instantiate.go`, `cmd/main.go` |
 | `Timeframe.UnmarshalJSON` | `internal/protocol/timeframe.go` |
 | `PacerType`, `PacerConfig`, `newPacer` | `internal/engine/pacer.go` |

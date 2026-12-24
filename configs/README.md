@@ -38,7 +38,7 @@ A complete `data_logger` config: BTCUSDT 5m with a rolling 1h derived from it, p
 }
 ```
 
-Check a file without running it:
+Check a file without running it, that its data exists and its export directory is writable included:
 
 ```bash
 make validate CONFIG=configs/my_config.json
@@ -48,8 +48,8 @@ The config is strict:
 
 - Unknown keys and invalid values are errors, never ignored.
 - Errors name their path. File errors are reported together first; once they are fixed, construction
-  errors are (providers and every universe error among them). A provider error holds back the engine
-  until it is fixed.
+  errors are (data entries, universes, features and the exporter among them). A data entry's error, such
+  as a symbol without data, holds back the universes and the engine until it is fixed.
 - Feature entries and the exporter with `"disabled": true` are skipped and not checked.
 
 ## Blocks
@@ -67,23 +67,29 @@ The config is strict:
 |---|---|
 | `name` | Required and unique; names the entry's streams. Must not start with `derived_` |
 | `provider` | The provider: its `type` and options, below |
-| `symbol` | The markets, e.g. `["BTCUSDT", "ETHUSDT"]`; no globs yet |
-| `timeframe` | Bar sizes: `1m`, `5m`, `15m`, `1h`, `1d` |
+| `symbol` | The markets, by name or glob (`*`, `?`, `[…]`): `["BTCUSDT", "ETHUSDT"]`, `["*USDT"]` |
+| `timeframe` | Bar sizes, exact: `1m`, `5m`, `15m`, `1h`, `1d` |
 | `derive` | Optional: rolling windows per direct timeframe, each coarser than it and a multiple of it, e.g. `{"5m": ["1h", "1d"], "1h": ["1d"]}` |
 
-An entry has one direct stream per symbol × timeframe, each read by its own provider instance built
-from `provider`. A symbol or timeframe listed twice is an error, as is one provider declared by two
-entries: the same type and options, for the same symbol and timeframe.
+A provider lists its assets, the symbols and timeframes it has data for. An entry has one direct stream
+per asset that a `symbol` matches at one of its `timeframe`s, each read by its own provider instance
+built from `provider`. An asset matched twice, as by `["BTCUSDT", "*USDT"]`, is one stream.
+
+- A `symbol` matching nothing at any of the entry's timeframes is an error.
+- One matching nothing at some of them is a warning, and those streams are skipped. A glob needs one
+  symbol per timeframe: another it matches elsewhere, without data there, is not reported.
+- A symbol or timeframe listed twice is an error, as is one provider declared by two entries: the same
+  type and options, for the same symbol and timeframe.
 
 Per provider type:
 
 | Type | Options |
 |---|---|
-| `binance_csv` | `file`, required: a Binance kline CSV. `{symbol}` and `{timeframe}` are filled per stream, e.g. `./data/binance/{symbol}/{symbol}-{timeframe}-2024-01.csv`. Its existence is checked when the run starts, not by `make validate` |
-| `binance_historical` | `startTime`, `endTime`: Unix ms, `0` = unbounded; `endTime` after `startTime`. Fetched from the Binance API when the run starts |
+| `binance_csv` | `file`, required: the path of its Binance kline CSVs, naming both `{symbol}` and `{timeframe}`, e.g. `./data/binance/{symbol}/{symbol}-{timeframe}-2024-01.csv` |
+| `binance_historical` | Not usable yet: it cannot list its assets. `startTime`, `endTime`: Unix ms, `0` = unbounded; `endTime` after `startTime` |
 
-A `binance_csv` file without `{symbol}` and `{timeframe}` is read as written, so every stream of its
-entry reads that one file.
+`binance_csv`'s assets are the files matching `file`: each symbol and timeframe is read from the path,
+and `{symbol}` written twice must be the same symbol. Files at other timeframes, as `4h`, are ignored.
 
 Every stream has an ID, the name universes use:
 
@@ -247,7 +253,7 @@ Each rule pairs only its own streams, so no 5m stream is paired with a 1h one.
 | Field | Meaning |
 |---|---|
 | `type` | `data_logger` |
-| `exporter` | Optional: `type` `jsonl`, `output_dir` (required), `disabled` |
+| `exporter` | Optional: `type` `jsonl`, `output_dir` (required; created by the run, checked writable by `make validate`), `disabled` |
 | `options.limit` | Frames to run, `0` = unlimited |
 | `options.pacer` | Pacing: `{ "type": "fixed", "interval": "50ms" }` waits between frames; `unpaced`, or no `pacer`, runs as fast as the data allows |
 
@@ -299,7 +305,7 @@ own beside its rows, when the exporter closes. A run killed hard leaves neither 
 | A data entry named `derived_…` | `data[1] (derived_1d): name must not start with "derived_"` |
 | A provider without a type | `data[0] (binance).provider: missing required 'type' field` |
 | A symbol listed twice | `data[0] (binance).symbol[2]: repeated value "BTCUSDT"` |
-| A glob in `symbol` | `data[0] (binance).symbol[0]: "*USDT": globs are not supported yet` |
+| An invalid glob in `symbol` | `data[0] (binance).symbol[0]: invalid glob "[BTC"` |
 | A `derive` key not among the timeframes | `data[0] (binance).derive: "1d" is not one of the entry's timeframes` |
 | A derived window not coarser | `data[0] (binance).derive.1d: "1h" must be coarser than "1d"` |
 | A feature naming an unknown universe | `features[0] (rsi): unknown universe "usdt"` |
@@ -312,15 +318,21 @@ own beside its rows, when the exporter closes. A run killed hard leaves neither 
 | A used universe selecting nothing | `universe "btc": selects no streams` |
 | An unregistered provider type | `data[0] (binance).provider: type "binance_cvs" not registered` |
 | A misspelt provider option | `data[0] (binance).provider: json: unknown field "flie"` |
+| A `binance_csv` file missing a placeholder | `data[0] (binance).provider: 'file' must name {symbol} and {timeframe}` |
+| A `binance_csv` file no path matches | `data[0] (binance).provider: no file matches ./data/binanse/{symbol}-{timeframe}.csv` |
+| A symbol without data | `data[0] (binance).symbol[1]: "NOPEUSDT" matches no asset at [5m 1h]` |
+| A data entry on `binance_historical` | `data[0] (binance).provider: listing assets is not supported yet` |
 | One provider in two data entries | `data[1] (hourly): BTCUSDT 1h is declared by data[0] (binance) too` |
 | An unregistered feature type | `feature "macd" not registered` |
 | A misspelt feature option | `feature "rsi" variant 0: json: unknown field "periodd"` |
 | `corr` pairing different timeframes | `feature "corr" variant 0: pairs must share a bar length, but 2 of 3 do not; the first: BTCUSDT:1h:binance (1h) and BTCUSDT:5m:binance (5m)` |
 | Two identical variants | `engine "data_logger": features: rsi_14 is configured twice` |
+| An `output_dir` that cannot be written | `exporter "jsonl": output_dir /srv/exports: /srv is not writable: permission denied` |
 | `fixed` pacing without an interval | `engine "data_logger": pacer: 'interval' is required and must be positive when type is "fixed"` |
 
-A missing CSV file passes `make validate` and fails when the run starts:
+A symbol without data at some of its entry's timeframes only logs a warning, and the run goes on without
+those streams:
 
-| Mistake | Error |
+| Mistake | Warning |
 |---|---|
-| A missing CSV file | `data: stream NOPEUSDT:1h:binance: open: file does not exist: ./data/binance/NOPEUSDT/NOPEUSDT-1h-2024-01.csv` |
+| A missing CSV file, others of its symbol found | `data[0] (binance).symbol[0]: "BTCUSDT" matches no asset at [15m], skipped` |

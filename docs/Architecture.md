@@ -46,8 +46,8 @@ Core Architecture
   (`Universe`: a set of streams and pairs over the stream table — `Streams`, the table by pointer;
   `Index`, its streams' indices; `Pairs` — filled by a universe type, checked by `Validate`), the
   exporter's contract (`Exporter`, exporting a `Row` per stream update — its stream, candle
-  and feature results, pair results keyed by the other stream's ID; `Manifest`, the run's manifest
-  handed to it before the run), and the run manifest
+  and feature results, pair results keyed by the other stream's ID; `Check`, whether it can write,
+  asked when it is built; `Manifest`, the run's manifest handed to it before the run), and the run manifest
   (`Manifest`: the config as loaded and the engine's description, plain data naming streams and
   features by ID; `docs/plans/ui/stage-0a-describe.md`)
   - internal/protocol/frame: generic rings and buffers, and the read-only views pinned at a frame
@@ -79,7 +79,8 @@ Design Rules
   in protocol values rather than embed protocol types
 - A value type is built by its constructor, `NewX`, returning the value with its `Validate` errors.
   Config parses the file; the composition root builds every block from it: the stream table from
-  each data entry's direct streams and `derive` (`proto.NewStreams`), components by registry
+  each data entry's direct streams, those of its provider's assets (`DataProvider.Assets`) its filters
+  match (`config.DataConfig.Directs`), and its `derive` (`proto.NewStreams`); components by registry
   factories (one provider instance per direct stream, from its entry's provider block), validating
   the protocol value a factory returns (`feature.Feature`, `Universe`). It injects resolved instances
   as `_` options (`config.DepPrefix`): the stream table into universe factories as `_streams`, and a
@@ -91,8 +92,10 @@ Design Rules
   - Pipeline stages follow `pipe.Stage`: a stage owns its goroutine and closes its output when its
     input closes. Channel hops only where parallelism or blocking needs them; steps
     within one goroutine are plain function calls.
-- Factories must not perform I/O. Construction is inert; all I/O belongs in `Init()`, a provider's
-  in `Open`. This is what makes `--validate-only` a genuine dry run.
+- Factories must not perform I/O. Construction is inert; a component's I/O belongs in `Init()`, a
+  provider's in `Open`. What a setup needs to run is checked by the composition root as it builds, on
+  every run and dry run (`--validate-only`, `--describe`): it asks each provider for its `Assets()` and
+  the exporter for its `Check()`, which may do I/O but write nothing.
 - Each component declares a config struct beside its factory and decodes into it with
   `config.Decode`. That struct is the component's config schema: unknown keys, wrong types and
   invalid enum values are startup errors. See `docs/discussions/config.md`.

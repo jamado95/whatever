@@ -192,13 +192,13 @@ from rows, the Config view showing only a config file the user picks, unresolved
   `wire` injects them into the engine as `_config`, which the engine keeps for `Describe`.
 - **The engine hands out its manifest** (2026-12-07, stage 0b, replacing `main` adding the config and
   handing the manifest to the exporter):
-  - `--describe <path>` writes `eng.Describe()` to a file and exits: a dry run, as `--validate-only`.
-    An invalid config writes nothing. `make describe` writes
-    `data/manifests/<config stem>.manifest.json`.
+  - `--describe <path>` writes `eng.Describe()` to a file and exits: a dry run, making the same checks
+    as `--validate-only`, the data and the export directory included. An invalid config writes
+    nothing. `make describe` writes `data/manifests/<config stem>.manifest.json`.
   - `Run` hands its exporter `Describe()` before `Init`: `Exporter.Manifest(m)` stores it, with no
     I/O; `JSONLExporter.Close`, which names the rows, writes `<engine>_<first>_<last>.manifest.json`
     beside them. A run that reaches `Close` leaves both files; one killed hard leaves neither, as the
-    rows today. `cmd` does not touch the exporter.
+    rows today. `cmd` does not touch the exporter beyond building it and asking for its `Check`.
 - **Alternatives rejected:**
   - Describing at the end of `instantiate`: the feature graph does not exist yet.
   - Describing in `wire`: it does not see `instantiate`'s errors, so it can describe a config `build`

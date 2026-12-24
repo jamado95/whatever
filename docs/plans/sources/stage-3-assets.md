@@ -275,6 +275,7 @@ Dependencies are unresolved when there is no stream table.
   `binance_historical`'s still to come.
 - [protocol.md](../../discussions/protocol.md): `Assets` and `Check`; Solution.
 - [multi-subscription.md](../../discussions/multi-subscription.md) §3: the validation split.
+- [engine.md](../../discussions/engine.md): what `instantiate` builds, and in what order.
 - [ui.md](../../discussions/ui.md): `--describe` as a dry run; `cmd` now calls the exporter's `Check`.
 - [main.md](main.md): stage 3 implemented, with this doc linked; `Exporter.Check` among the protocol
   changes; the exporter's check moved from `cmd` to the exporter; the warning; `binance_historical`'s

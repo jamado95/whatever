@@ -119,10 +119,10 @@ A top-level `data` block replaced the `providers` and `subscriptions` lists
 - **Strategy→sub assignment** went with the strategy contract (`docs/plans/v1-retirement.md`,
   [[strategy-layer]]).
 
-**Validation split:** every cross-reference resolves in the composition root / `--validate-only`,
-no I/O. Capability (does the venue carry this symbol at this timeframe) stays at `Init` until
-[[sources]] stage 3 checks each stream against its provider's assets. Strict decoding from
-[[config]] applies unchanged.
+**Validation:** every cross-reference resolves in the composition root, on `--validate-only` and every
+run. So does capability (does the provider have this symbol at this timeframe): a data entry's streams
+are its provider's assets that its filters match (`docs/plans/sources/stage-3-assets.md`). Strict
+decoding from [[config]] applies unchanged.
 
 ### 4. Active synchronisation versus free flow
 

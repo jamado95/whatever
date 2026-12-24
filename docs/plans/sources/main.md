@@ -27,8 +27,9 @@ From [sources.md](../../discussions/sources.md) § Decisions:
   direct stream's ID is `symbol:timeframe:name`. The rules' `provider` filter becomes `data`.
 - **Providers declare their assets** through `Assets() ([]Asset, error)`, outside the lifecycle and
   free to do I/O, asked once per data entry.
-- **A data entry's direct streams are its provider's assets its filters match**, glob patterns as in
-  the rules; a pattern matching no asset is an error. Resolved in `internal/config`.
+- **A data entry's direct streams are its provider's assets its filters match**: symbol globs and
+  exact timeframes, as in the rules. A symbol pattern matching no asset at any of the entry's
+  timeframes is an error, at some of them a warning. Resolved in `internal/config`.
 - **One provider instance per direct stream**, built from its entry's provider options as written.
   Templates are the provider's own: `binance_csv` fills `{symbol}` and `{timeframe}` in `file`.
 - **A provider declared twice is an error**: equal provider type, options, symbol and timeframe.
@@ -38,8 +39,8 @@ From [sources.md](../../discussions/sources.md) § Decisions:
   <-chan error, error)` replaces `Init`, `Streams()` and `Start`; the lane calls it, so the data
   layer owns the lifecycle. `MarketData` carries no identity.
 - **Validation checks the setup is ready to operate, I/O included**, in the composition root:
-  building the stream table asks every provider for its assets, so `--validate-only` and every run
-  go through it.
+  building the stream table asks every provider for its assets, and building an exporter asks it
+  whether it can write, so `--validate-only`, `--describe` and every run go through both.
 - **Each consumer entry carries its own `rules`; named universes are removed.** Rules are parsed and
   resolved in `internal/config` into stream and pair indices; pairs are read through
   `feature.PairTable`.
@@ -48,9 +49,9 @@ From [sources.md](../../discussions/sources.md) § Decisions:
 
 - **Protocol changes, planned here** (`docs/Architecture.md`: protocol changes only when planned):
   `Subscription` to `Asset`, `Stream` and `NewStreams`, `DataProvider`, `MarketData`, the exporter's
-  `Row` and `MonitorSubscription`'s field (stage 2); `DataProvider.Assets()` (stage 3); `Universe`
-  and `feature.Spec` (stage 4); the manifest's stream and universe descriptions where those stages
-  change what they describe.
+  `Row` and `MonitorSubscription`'s field (stage 2); `DataProvider.Assets()` and `Exporter.Check()`
+  (stage 3); `Universe` and `feature.Spec` (stage 4); the manifest's stream and universe descriptions
+  where those stages change what they describe.
 - **Hard cut.** Each removed block becomes an unknown field under strict decoding, as `strategies`
   and `ticker` did; no compatibility layer. `configs/*.json`, `cmd/testdata/describe.json` and
   `configs/README.md` move in the stage that changes their shape.
@@ -67,8 +68,7 @@ From [sources.md](../../discussions/sources.md) § Decisions:
     working on both checked-in configs.
   - The golden manifest is rewritten deliberately where a stage changes it
     (`go test ./cmd -run TestDescribe -update`), its diff reviewed.
-  - From stage 3, `cmd` tests read fixture CSVs under `cmd/testdata`; `binance_historical`'s assets
-    are tested against an `httptest` server, never the network.
+  - From stage 3, `cmd` tests list fixture CSVs under `cmd/testdata`.
 
 ## Structure
 
@@ -76,7 +76,7 @@ Tiered; this doc locked 2026-12-22. Stage docs live beside this one, produced it
 
 - [`stage-1-data.md`](stage-1-data.md) — *implemented 2026-12-22.*
 - [`stage-2-identity.md`](stage-2-identity.md) — *implemented 2026-12-23.*
-- `stage-3-assets.md` — *to plan.*
+- [`stage-3-assets.md`](stage-3-assets.md) — *implemented 2026-12-24.*
 - `stage-4-rules.md` — *to plan.*
 
 Ordering: each stage on the one before. Stage 4 needs only stage 1's `data` filter, but shares
@@ -154,21 +154,21 @@ shape.
 
 ## Iteration 2 — assets
 
-### Stage 3 — assets and filtered streams
+### Stage 3 — assets and filtered streams ✅ implemented
 
 - **Goal:** providers declare their assets; each data entry's direct streams are the assets its
   filters match, globs included; building does the I/O, on `--validate-only` and every run.
 - **Touches:**
-  - `internal/protocol/provider.go`: `Assets() ([]Asset, error)`.
+  - `internal/protocol`: `DataProvider.Assets() ([]Asset, error)`; `Exporter.Check() error`.
   - `binance_csv`: the files its template matches, `{symbol}` and `{timeframe}` as wildcards, each
-    pair read from its path. `binance_historical`: the venue's symbol list, one query, at each
-    timeframe it serves; its base URL injectable for tests.
-  - `internal/config`: wildcards accepted; the filter, a pure function from assets and an entry's
-    patterns to its direct streams, each pattern matching nothing an error; the pattern matching
-    stage 4's rules reuse.
+    pair read from its path; a template must name both. `binance_historical`: an error, its assets out
+    of scope below.
+  - `internal/config`: symbol globs accepted; the filter, a pure function from assets and an entry's
+    lists to its direct streams, a pattern matching nothing an error, or a warning at only some
+    timeframes; the glob check, shared with the rules.
   - `cmd`: one instance per data entry asked for its assets; the product replaced by the filter;
-    errors collected, path-named from the entry; the exporter's output directory checked writable
-    without creating it.
+    errors collected, path-named from the entry; the exporter asked for its check.
+  - `jsonl`: its output directory checked writable without creating it.
   - `cmd/testdata`: fixture CSVs for the describe test. `configs/all_features_1h.json`: `*USDT`.
   - `docs/Architecture.md` § Design Rules: building does I/O in the composition root; factories stay
     inert. `docs/Commands.md` § Config validation; `configs/README.md` (§ Data's filters, § Common
@@ -176,11 +176,12 @@ shape.
 - **Acceptance:**
   - `all_features_1h.json` with `*USDT` builds the same 50 streams as its explicit list; both
     configs build the streams they built in stage 2;
-  - a pattern matching nothing (a missing CSV, a symbol the venue does not list, a template without
-    placeholders) and an unwritable output directory each fail `--validate-only` and a run before
-    anything starts, every error reported in one pass;
+  - a pattern matching nothing, as for a missing CSV, a template without placeholders and an
+    unwritable output directory each fail `--validate-only` and a run before anything starts, every
+    error reported in one pass;
+  - a pattern matching at some of its entry's timeframes warns and runs on the streams it has;
   - overlapping patterns collapse; the manifest lists the resolved streams;
-  - assets over fixture directories and an `httptest` venue;
+  - assets over fixture directories;
   - `make check` clean.
 
 ## Iteration 3 — rules on consumers
@@ -239,6 +240,7 @@ shape.
 
 ## Out of scope
 
+- `binance_historical`'s assets, from its API; until then no data entry can use it.
 - One provider instance per data entry, multiplexing its streams.
 - Reusing one rule set across consumer entries.
 - Rules on strategies, which have no contract yet.
@@ -250,6 +252,8 @@ shape.
   by direct timeframe (stage 1).
 - Derived stream IDs: kept, `symbol:timeframe:derived_<source ID>` (stage 2).
 - The manifest stream's `provider` field: kept, holding its data entry's name (stage 2).
-- The flag: `--validate-only`, or `--validate`; what `--describe` checks (stage 3).
-- `exclude` patterns; a symbol declared at only some of its entry's timeframes (stage 3).
+- The flag: `--validate-only`, kept; `--describe` makes the same checks (stage 3).
+- A symbol declared at only some of its entry's timeframes: a warning when its pattern matches nothing
+  there (stage 3).
+- `exclude` patterns: left open in [sources.md](../../discussions/sources.md).
 - The selection type's name (stage 4).

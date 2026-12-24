@@ -32,15 +32,16 @@ More than interfaces:
 `config` imports only `protocol`. `cmd` imports `config`, `registry`, `protocol`,
 `protocol/feature` and `logger`, and blank-imports the domains and `engine` so their factories
 register. The core imports `config` only for the factory helpers — `Decode`, `DecodeOptions`,
-`Dep`, `OptDep`, `Duration` — never for the file's shape.
+`Dep`, `OptDep`, `CheckGlob`, `Duration` — never for the file's shape.
 
 ### Config-decoded types
 
 Data entries and universes are decoded from the file and consumed by the core. Data entries are
 decoded into `config.DataConfig` ([[sources]]), whose fields, timeframes and derived windows `Load`
-checks once per entry. The composition root builds each entry's direct streams,
-`proto.Stream{Symbol, Timeframe, Provider}` with the entry's name as `Provider`, and passes them with
-each entry's `derive`, by name, to `proto.NewStreams`, which validates nothing. Each stream holds its
+checks once per entry. The composition root asks each entry's provider for its `Assets`, takes the
+direct streams its filters match, `proto.Stream{Symbol, Timeframe, Provider}` with the entry's name as
+`Provider`, and passes them with each entry's `derive`, by name, to `proto.NewStreams`, which validates
+nothing. Each stream holds its
 identity: `ID()` is `symbol:timeframe:provider`, a derived stream's `Provider` being
 `derived_<source ID>`. A lane opens its provider with its stream's `Asset`. Universes are components:
 `config.UniverseConfig` holds a name, a type and the type's options, and the composition root builds
@@ -71,7 +72,8 @@ Agreed 2026-11-15.
 - **`cmd` and `config` reach the core only through protocol and the registry**, blank imports for
   registration excepted.
 - **The core keeps importing `config` for the factory helpers** — `Decode`, `DecodeOptions`, `Dep`,
-  `OptDep`, `Duration`, which read a factory's `map[string]any` — never for the file's shape.
+  `OptDep`, `Duration`, which read a factory's `map[string]any`, and `CheckGlob`, which checks an
+  option — never for the file's shape.
   `config` imports only protocol, so no cycle.
 - **Domains fill in protocol values; embedding does not enforce invariants.** The core consumes
   protocol values that domains construct, as with `feature.Feature`. Embedding only for shared data
@@ -146,6 +148,14 @@ Executed: [`docs/plans/sources/stage-2-identity.md`](../plans/sources/stage-2-id
 | What a provider serves | Its subscription, at `Init` | `Asset{Symbol, Timeframe}`, at `Open`; `MonitorSubscription.Asset` |
 | `subscription.go` | `Timeframe`, `TimeframeDerivationSet`, `Subscription`, `DerivedProviderPrefix` | `timeframe.go`; `DerivedProviderPrefix` in `stream.go` |
 
+Executed: [`docs/plans/sources/stage-3-assets.md`](../plans/sources/stage-3-assets.md), 2026-12-24
+([[sources]]).
+
+| Piece | Was | Now |
+|---|---|---|
+| What a provider can serve | Unknown until `Open` | `DataProvider.Assets() ([]Asset, error)`, asked by the composition root; a data entry's streams are those its filters match |
+| Whether an exporter can write | Found by `Init`, at the run's start | `Exporter.Check() error`, asked by the composition root when it builds one |
+
 ## Open Questions
 
 - **`RiskManager.Init`'s market data names no stream.** It reads `<-chan MarketData`, which carries
@@ -158,11 +168,12 @@ Executed: [`docs/plans/sources/stage-2-identity.md`](../plans/sources/stage-2-id
 - Implemented — [`docs/plans/config-instances.md`](../plans/config-instances.md), steps 1 to 3.
 - Implemented — [`docs/plans/sources/stage-2-identity.md`](../plans/sources/stage-2-identity.md),
   steps 1 to 3. Pending: `RiskManager`'s contract (Open Questions).
+- Implemented — [`docs/plans/sources/stage-3-assets.md`](../plans/sources/stage-3-assets.md).
 
 ## Resources
 
 - `internal/protocol/universe.go`, `internal/protocol/stream.go`, `internal/protocol/timeframe.go`,
-  `internal/protocol/provider.go`, `internal/protocol/feature/view.go`,
+  `internal/protocol/provider.go`, `internal/protocol/exporter.go`, `internal/protocol/feature/view.go`,
   `internal/domains/universe/rules.go`, `internal/config/config.go`, `cmd/instantiate.go`
 - `docs/Architecture.md` § Design Rules, `docs/Protocol.md`
 - Related: [[features]] (§ Feature layer, § Universes), [[config]], [[engine]] (composition root),

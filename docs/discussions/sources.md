@@ -30,7 +30,8 @@ carries it.
 
 ### Code
 
-Stage 2 gave `Stream` its own identity and providers `Open` and `Close`; the list records the
+Stage 2 gave `Stream` its own identity and providers `Open` and `Close`; stage 3 gave providers
+`Assets` and moved the checks of the data and the export directory into the build. The list records the
 starting point.
 
 - `proto.Subscription{Symbol, Timeframe, Provider, Derive}` is a direct stream's identity, carried by
@@ -51,7 +52,7 @@ starting point.
 
 ## Decisions
 
-Agreed 2026-12-21 to 2026-12-23.
+Agreed 2026-12-21 to 2026-12-24.
 
 - **A `data` block replaces `providers` and `subscriptions`.** A data entry is a `name`, a provider
   block, `symbol` and `timeframe` filters, and `derive`, a map keyed by the entry's direct timeframes
@@ -65,14 +66,17 @@ Agreed 2026-12-21 to 2026-12-23.
   and `Streams.Provider(i)` hold the data entry's name.
 - **Each provider declares its assets** through `Assets() ([]Asset, error)`: the `{Symbol,
   Timeframe}` pairs it can serve. It sits outside the lifecycle: called on an instance built from
-  its entry's provider options, before any stream exists, and free to do I/O, such as listing files
-  or querying the venue. Every provider type implements it; the composition root asks once per data
-  entry.
-- **A data entry's direct streams are its provider's assets that its filters match.** `symbol` and
-  `timeframe` are pattern lists, globs as in the rules' filters; a pattern without wildcards matches
-  itself. A pattern matching no asset is an error. The filters are resolved in `internal/config`, a
-  pure function over the assets. A run's manifest records the streams they resolved to, in
-  `engine.streams`.
+  its entry's provider options, before any stream exists, and free to do I/O: a CSV provider lists
+  its files, an API provider will query its API. The composition root asks once per data entry. Only
+  `binance_csv` lists them so far; `binance_historical`'s is an error, so no data entry can use it.
+- **A data entry's direct streams are its provider's assets that its filters match.** `symbol` is a
+  list of globs, `timeframe` one of exact timeframes, as in the rules' filters. A symbol pattern
+  matching nothing at any of the entry's timeframes is an error; at only some of them, a warning, and
+  the run goes on without those streams. The filters are resolved in `internal/config`, a pure
+  function over the assets (`DataConfig.Directs`). A run's manifest records the streams they resolved
+  to, in `engine.streams`.
+- **An error in a data entry holds back the stream table**, and so the universes and the engine: a
+  table missing its streams would make references to them errors too.
 - **One provider instance per direct stream**, built from its entry's provider options as written.
   Templates are a provider's own: `binance_csv` fills `{symbol}` and `{timeframe}` in its `file`
   from the asset `Open` receives. Factories stay inert; `Assets()` and `Open` do the I/O.
@@ -91,8 +95,11 @@ Agreed 2026-12-21 to 2026-12-23.
   to one stream. `DataProvider` is `ID`, `Assets()`, `Open` and `Close`.
 - **Validation checks the whole setup is ready to operate, I/O included.** The composition root
   drives the I/O, on disk and over the network; factories stay inert. Building the stream table
-  asks every provider for its assets, so `--validate-only` and every run go through it, and a run
-  starts only once its setup passes. Errors are collected, as building's are.
+  asks every provider for its assets, so `--validate-only`, `--describe` and every run go through it,
+  and a run starts only once its setup passes. Errors are collected, as building's are.
+- **An exporter checks its own destination**, `Exporter.Check() error`, called by the composition root
+  when it builds one: `output_dir` is the `jsonl` exporter's option, which nothing else reads. It passes
+  when the directory, or its nearest existing parent, is writable, and creates nothing.
 - **Each consumer entry carries its own `rules`; named universes are removed.** Features now,
   strategies later. The rules language is kept: filters, `references`, `pairs`. Without rules a
   single-stream feature runs on every stream; a pair feature needs rules that pair. A selection used
@@ -113,8 +120,11 @@ Plan: [`docs/plans/sources/main.md`](../plans/sources/main.md). Executed:
   `proto.Asset`, `NewStreams` from the direct streams and each entry's `derive`; `DataProvider` as
   `ID`, `Open` and `Close`, each lane opening its provider, providers by direct stream index.
   Executed 2026-12-23.
+- [`stage-3-assets.md`](../plans/sources/stage-3-assets.md) — `DataProvider.Assets()`, for
+  `binance_csv`; each data entry's streams from its provider's assets, symbol globs included;
+  `Exporter.Check()`; both on every run and dry run. Executed 2026-12-24.
 
-Shapes for the stages to come:
+The data entry as implemented, and features with their `rules`, stage 4's:
 
 ```json
 "data": [{
@@ -146,11 +156,9 @@ direct stream ──factory, inert──▶ provider instance ──Open, by its
   imports only protocol, so `cmd` still reaches the core only through protocol and the registry.
 - The nested `provider` object keeps the entry's keys and the provider's apart, each read strictly
   by one reader, as `engine.options` does ([[config]]).
-- Assets per provider type: `binance_csv`, the files its template matches with `{symbol}` and
-  `{timeframe}` as wildcards, each pair read from its path; `binance_historical`, the venue's symbol
-  list, one query, at each timeframe it serves.
-- `binance_csv` reads each pair from a path, so its template names `{symbol}` and `{timeframe}`: a
-  template without them declares no assets, and every pattern of its entry matches nothing.
+- `binance_csv`'s assets are the files its template matches with `{symbol}` as a wildcard at each
+  timeframe, each pair read from its path. So its template must name `{symbol}` and `{timeframe}`: one
+  without them is an error when the provider is built, and one matching no file an error naming it.
 - Other provider types template their options their own way, or not at all; the composition root
   passes options as written.
 
@@ -161,18 +169,13 @@ direct stream ──factory, inert──▶ provider instance ──Open, by its
   ([[data-layer]]).
 - **The selection's type.** `proto.Universe` renamed `proto.Selection`, carried on `feature.Spec`
   in place of the universe name.
-- **Filters:**
-  - `exclude` patterns. `*USDT` matches stablecoin pairs (`USDCUSDT`, `FDUSDUSDT`, `USD1USDT`,
-    `RLUSDUSDT`) and tokenized stocks (`INTCBUSDT`, `MUBUSDT`, `SOXLBUSDT`, …); neither data entries
-    nor rules negate.
-  - A symbol its provider declares at some of its entry's timeframes but not all: filtering leaves
-    it without a stream at the others. Silently, reported, or an error when its pattern has no
-    wildcards.
-- **Validation:**
-  - The flag: `--validate-only` today, or `--validate`.
-  - What else it checks: the exporter's output directory now, writable, checked without creating
-    it; executor credentials and venue connectivity once they exist.
-  - `--describe`: the full check, or only the assets the stream table needs.
+- **`binance_historical`'s assets**, from its API: the venue's symbol list, one query
+  (`/exchangeInfo`), at each timeframe it serves. Whether delisted symbols count: `*USDT` matched 800
+  symbols on 2026-12-23, 538 of them trading, and the API still served the delisted ones tried.
+- **`exclude` patterns.** `*USDT` matches stablecoin pairs (`USDCUSDT`, `FDUSDUSDT`, `USD1USDT`,
+  `RLUSDUSDT`) and tokenized stocks (`INTCBUSDT`, `MUBUSDT`, `SOXLBUSDT`, …); neither data entries
+  nor rules negate.
+- **What else validation checks**: executor credentials and venue connectivity, once they exist.
 
 ## WIP
 
@@ -180,14 +183,13 @@ direct stream ──factory, inert──▶ provider instance ──Open, by its
   [`docs/plans/sources/main.md`](../plans/sources/main.md). Stage 1,
   [`stage-1-data.md`](../plans/sources/stage-1-data.md), implemented 2026-12-22. Stage 2,
   [`stage-2-identity.md`](../plans/sources/stage-2-identity.md), implemented 2026-12-23: iteration 1
-  done. Next: the stage-3 doc (assets and filtered streams).
-- Later stages still update: [[config]] (§ Dry run, universes as components), [[features]]
-  (§ Universes, § Feature layer), [[protocol]] (`Universe`), [[data-layer]] § Contract
-  (`Assets()`), [[multi-subscription]] §3 (the validation split), [[ui]] (the Config view's
-  universes), `docs/Architecture.md` (§ Design Rules: the dry run; `internal/domains/universe` and
-  the registry's `Universes`), `configs/README.md` (the mistake validation misses today),
-  `docs/Commands.md` (validation), and the UI's manifest parser (`ui/src/parsers/manifest.ts`,
-  `ui/src/model/manifest.ts`), which reads `engine.universes`.
+  done. Stage 3, [`stage-3-assets.md`](../plans/sources/stage-3-assets.md), implemented 2026-12-24:
+  iteration 2 done, but for `binance_historical`'s assets. Next: the stage-4 doc (rules on consumers).
+- Stage 4 still updates: [[config]] (universes as components), [[features]] (§ Universes, § Feature
+  layer), [[protocol]] (`Universe`), [[ui]] (the Config view's universes), `docs/Architecture.md`
+  (`internal/domains/universe` and the registry's `Universes`), `configs/README.md` (§ Universes), and
+  the UI's manifest parser (`ui/src/parsers/manifest.ts`, `ui/src/model/manifest.ts`), which reads
+  `engine.universes`.
 
 ## Resources
 
