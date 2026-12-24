@@ -28,7 +28,7 @@
           "file": "./testdata/{symbol}-{timeframe}.csv"
         },
         "symbol": [
-          "ETHUSDT"
+          "ETH*"
         ],
         "timeframe": [
           "5m"

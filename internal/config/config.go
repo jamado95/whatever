@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"path"
 	"slices"
 	"strings"
 
@@ -24,14 +25,15 @@ type Config struct {
 }
 
 /*
-DataConfig is a data entry: a provider block and one direct stream per symbol × timeframe, each ID
-symbol:timeframe:name. The composition root builds its direct streams, passes them and its derive to
-proto.NewStreams, and builds one provider instance per direct stream from the block.
+DataConfig is a data entry: a provider block, and the filters choosing its direct streams from the
+provider's assets (Directs), each ID symbol:timeframe:name. The composition root asks the provider for
+its assets, passes the direct streams and derive to proto.NewStreams, and builds one provider instance
+per direct stream from the block.
 */
 type DataConfig struct {
 	Name      string                                           `json:"name"`
 	Provider  ComponentConfig                                  `json:"provider"`
-	Symbol    []string                                         `json:"symbol"`
+	Symbol    []string                                         `json:"symbol"` // globs
 	Timeframe []proto.Timeframe                                `json:"timeframe"`
 	Derive    map[proto.Timeframe]proto.TimeframeDerivationSet `json:"derive"` // windows per direct timeframe
 }
@@ -59,8 +61,8 @@ func (d DataConfig) check(at string) []error {
 
 	errs = append(errs, checkList(at+".symbol", d.Symbol)...)
 	for i, sym := range d.Symbol {
-		if strings.ContainsAny(sym, `*?[\`) {
-			fail("%s.symbol[%d]: %q: globs are not supported yet", at, i, sym)
+		if err := CheckGlob(fmt.Sprintf("%s.symbol[%d]", at, i), sym); err != nil {
+			errs = append(errs, err)
 		}
 	}
 	errs = append(errs, checkList(at+".timeframe", d.Timeframe)...)
@@ -81,6 +83,43 @@ func (d DataConfig) check(at string) []error {
 	}
 
 	return errs
+}
+
+/*
+Directs returns d's direct streams: each of assets that a symbol glob matches at one of d's timeframes,
+once, with d's name as provider. A glob matching nothing at every timeframe is an error; one matching
+nothing at some is a warning, and the streams it does match are returned. Both are prefixed at.
+*/
+func (d DataConfig) Directs(at string, assets []proto.Asset) (directs []proto.Stream, warnings []string, errs []error) {
+	seen := make(map[proto.Asset]bool)
+	for i, glob := range d.Symbol {
+		var missing []proto.Timeframe
+		for _, tf := range d.Timeframe {
+			found := false
+			for _, a := range assets {
+				if ok, _ := path.Match(glob, a.Symbol); !ok || a.Timeframe != tf {
+					continue
+				}
+				found = true
+				if !seen[a] {
+					seen[a] = true
+					directs = append(directs, proto.Stream{Symbol: a.Symbol, Timeframe: tf, Provider: d.Name})
+				}
+			}
+			if !found {
+				missing = append(missing, tf)
+			}
+		}
+
+		switch len(missing) {
+		case 0:
+		case len(d.Timeframe):
+			errs = append(errs, fmt.Errorf("%s.symbol[%d]: %q matches no asset at %v", at, i, glob, missing))
+		default:
+			warnings = append(warnings, fmt.Sprintf("%s.symbol[%d]: %q matches no asset at %v, skipped", at, i, glob, missing))
+		}
+	}
+	return directs, warnings, errs
 }
 
 // checkList returns an error for a list absent or empty, or one per empty or repeated value, each

@@ -10,7 +10,7 @@
     {
       "name": "eth",
       "provider": { "type": "binance_csv", "file": "./testdata/{symbol}-{timeframe}.csv" },
-      "symbol": ["ETHUSDT"],
+      "symbol": ["ETH*"],
       "timeframe": ["5m"]
     }
   ],

@@ -26,13 +26,6 @@ func wire(cfg *config.Config, c *components, log *logger.Logger) (reg.Runnable, 
 	engineOpts["_features"] = c.features
 	engineOpts["_universes"] = c.universes
 
-	// no stream table, or a direct stream without its provider: each already reported
-	depsOK := c.streams != nil && len(c.providers) == c.streams.Directs
-	for _, p := range c.providers {
-		if p == nil {
-			depsOK = false
-		}
-	}
 	engineOpts["_streams"] = c.streams
 	engineOpts["_providers"] = c.providers
 
@@ -40,11 +33,11 @@ func wire(cfg *config.Config, c *components, log *logger.Logger) (reg.Runnable, 
 		engineOpts["_exporter"] = c.exporter
 	}
 
-	// 2. Create engine. With a dependency unresolved this is a guaranteed
-	// failure, so it is skipped rather than attempted — the resulting "missing
-	// _provider" would restate an error already reported. The skip is reported
-	// as a consequence, not counted as a config error of its own.
-	if !depsOK || !reg.Engines.Has(cfg.Engine.Type) {
+	// 2. Create engine. Without a stream table, and so without providers, this is
+	// a guaranteed failure, so it is skipped rather than attempted: the data
+	// entry's error is already reported. The skip is reported as a consequence,
+	// not counted as a config error of its own.
+	if c.streams == nil || !reg.Engines.Has(cfg.Engine.Type) {
 		log.Warn(fmt.Sprintf(
 			"engine %q not constructed: unresolved dependencies; errors inside its "+
 				"'options' block will surface once the above are fixed", cfg.Engine.Type))

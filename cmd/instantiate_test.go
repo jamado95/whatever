@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"maps"
 	"slices"
 	"strings"
 	"testing"
 
 	"whatever/internal/config"
+	"whatever/internal/logger"
 	proto "whatever/internal/protocol"
 	"whatever/internal/protocol/feature"
 	reg "whatever/internal/registry"
@@ -288,17 +290,17 @@ func TestInstantiateUniverses(t *testing.T) {
 }
 
 /*
-TestInstantiateData covers building data entries: their direct streams, named by their entry, and
-the windows each entry's derive gives them, in the stream table, the universes over it, and one
-provider instance per direct stream at its index. A provider failing is reported once per entry,
-which then has none.
+TestInstantiateData covers building data entries: the direct streams their filters choose, named by
+their entry, and the windows each entry's derive gives them, in the stream table, the universes over it,
+and one provider instance per direct stream at its index. A glob without an asset at some timeframe is a
+warning. An entry failing, once per cause, leaves no table, no provider and no universe error.
 */
 func TestInstantiateData(t *testing.T) {
 	btcUniverse := []config.UniverseConfig{rulesUniverse("btc", map[string]any{"symbol": []string{"BTC*"}})}
 	derive1h := proto.NewTimeframeDerivationSet(proto.Timeframe1h)
 
 	t.Run("built", func(t *testing.T) {
-		a := dataEntry("a", []string{"BTCUSDT", "ETHUSDT"}, proto.Timeframe5m, proto.Timeframe1h)
+		a := dataEntry("a", []string{"BTCUSDT", "*USDT"}, proto.Timeframe5m, proto.Timeframe1h)
 		a.Derive = map[proto.Timeframe]proto.TimeframeDerivationSet{proto.Timeframe5m: derive1h}
 		cfg := &config.Config{
 			Data:      []config.DataConfig{a, dataEntry("b", btc, proto.Timeframe1d)},
@@ -343,8 +345,47 @@ func TestInstantiateData(t *testing.T) {
 		wantErrs(t, errs,
 			`data[0] (a).provider: type "ghost" not registered`,
 			`data[1] (b).provider: 'file' is required`)
-		if c.streams == nil || c.streams.Directs != 4 || slices.ContainsFunc(c.providers, func(p proto.DataProvider) bool { return p != nil }) {
-			t.Errorf("table %v, providers %v; want 4 direct streams and no provider", c.streams, c.providers)
+		if c.streams != nil || c.providers != nil {
+			t.Errorf("table %v, providers %v; want neither", c.streams, c.providers)
+		}
+	})
+
+	t.Run("assets missing", func(t *testing.T) {
+		noFiles := dataEntry("b", btc, proto.Timeframe1h)
+		noFiles.Provider.Opts = map[string]any{"file": "testdata/none/{symbol}-{timeframe}.csv"}
+		c, errs := instantiate(&config.Config{
+			Data: []config.DataConfig{
+				dataEntry("a", []string{"BTCUSDT", "SOL*"}, proto.Timeframe1h),
+				noFiles,
+				dataEntry("c", []string{"ETHUSDT"}, proto.Timeframe1h),
+			},
+			Universes: []config.UniverseConfig{rulesUniverse("solo", map[string]any{"references": []string{"BTCUSDT:1h:b"}})},
+			Features:  []config.FeatureConfig{{Type: "ghost"}},
+		}, testLogger())
+
+		wantErrs(t, errs,
+			`data[0] (a).symbol[1]: "SOL*" matches no asset at [1h]`,
+			"data[1] (b).provider: no file matches testdata/none/{symbol}-{timeframe}.csv",
+			`feature "ghost" not registered`)
+		if c.streams != nil || c.providers != nil {
+			t.Errorf("table %v, providers %v; want neither", c.streams, c.providers)
+		}
+	})
+
+	t.Run("a timeframe missing", func(t *testing.T) {
+		var out bytes.Buffer
+		log := logger.NewLogger(logger.LoggerConfig{Level: "info", Output: &out})
+		c, errs := instantiate(&config.Config{Data: []config.DataConfig{
+			dataEntry("a", []string{"BTCUSDT", "ETHUSDT"}, proto.Timeframe5m, proto.Timeframe1d),
+		}}, log)
+		wantErrs(t, errs)
+
+		want := []string{`data[0] (a).symbol[1]: "ETHUSDT" matches no asset at [1d], skipped`}
+		if got := logLines(t, &out, "warn"); !slices.Equal(got, want) {
+			t.Errorf("warnings %q, want %q", got, want)
+		}
+		if c.streams == nil || c.streams.Directs != 3 || len(c.providers) != 3 {
+			t.Errorf("table %v, %d providers; want 3 direct streams, each with its provider", c.streams, len(c.providers))
 		}
 	})
 

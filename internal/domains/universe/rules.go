@@ -87,10 +87,10 @@ func (r Rule) check(at string) []error {
 	}
 
 	for i, g := range r.Symbol {
-		add(checkGlob(fmt.Sprintf("%s.symbol[%d]", at, i), g))
+		add(config.CheckGlob(fmt.Sprintf("%s.symbol[%d]", at, i), g))
 	}
 	for i, g := range r.Data {
-		add(checkGlob(fmt.Sprintf("%s.data[%d]", at, i), g))
+		add(config.CheckGlob(fmt.Sprintf("%s.data[%d]", at, i), g))
 	}
 
 	if !r.Pairs.explicit() {
@@ -290,11 +290,4 @@ func globAny(globs []string, name string) bool {
 	}
 
 	return false
-}
-
-func checkGlob(at, g string) error {
-	if _, err := path.Match(g, ""); err != nil {
-		return fmt.Errorf("%s: invalid glob %q", at, g)
-	}
-	return nil
 }

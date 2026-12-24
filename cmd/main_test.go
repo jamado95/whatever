@@ -20,7 +20,8 @@ func testLogger() *logger.Logger {
 	return logger.NewLogger(logger.DefaultLoggerConfig())
 }
 
-// dataEntry is a data entry named name on binance_csv, one stream per symbol × timeframe.
+// dataEntry is a data entry named name on binance_csv, over testdata's files: BTCUSDT at 1m, 5m, 1h and
+// 1d, ETHUSDT at 5m and 1h, all empty.
 func dataEntry(name string, symbols []string, tfs ...proto.Timeframe) config.DataConfig {
 	return config.DataConfig{
 		Name:      name,
@@ -204,8 +205,8 @@ func TestBuildReportsUniverseErrors(t *testing.T) {
 
 var update = flag.Bool("update", false, "rewrite the golden manifest")
 
-// errorLines are the messages of the error lines a logger wrote to out as JSON.
-func errorLines(t *testing.T, out *bytes.Buffer) []string {
+// logLines are the messages of the lines at level a logger wrote to out as JSON.
+func logLines(t *testing.T, out *bytes.Buffer, level string) []string {
 	t.Helper()
 	var msgs []string
 	for line := range strings.Lines(out.String()) {
@@ -213,7 +214,7 @@ func errorLines(t *testing.T, out *bytes.Buffer) []string {
 		if err := json.Unmarshal([]byte(line), &l); err != nil {
 			t.Fatalf("log line %q: %v", line, err)
 		}
-		if l.Level == "error" {
+		if l.Level == level {
 			msgs = append(msgs, l.Message)
 		}
 	}
@@ -275,7 +276,7 @@ func TestDescribeInvalidConfig(t *testing.T) {
 		if code := run(append([]string{"--config", cfg}, flags...), log); code != 1 {
 			t.Errorf("%s: run = %d, want 1", flags[0], code)
 		}
-		logs[flags[0]] = errorLines(t, &out)
+		logs[flags[0]] = logLines(t, &out, "error")
 	}
 
 	if d, v := logs["--describe"], logs["--validate-only"]; !slices.Equal(d, v) || !hasLine(d, `provider: type "ghost" not registered`) {

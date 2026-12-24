@@ -14,8 +14,8 @@ import (
 
 // components holds every instantiated component, keyed the way wiring resolves them.
 type components struct {
-	streams   *proto.Streams            // built once from the data entries; nil without direct streams
-	providers []proto.DataProvider      // one instance per direct stream, by its index; nil where none built
+	streams   *proto.Streams            // built once from the data entries; nil when one failed, or without any
+	providers []proto.DataProvider      // one instance per direct stream, by its index; nil without streams
 	features  []feature.Spec            // the feature engine's variants, from reg.Features
 	universes map[string]proto.Universe // the universes built without error, by name
 	exporter  proto.Exporter            // nil when absent or disabled
@@ -31,8 +31,8 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 		universes: make(map[string]proto.Universe),
 	}
 
-	// 0. Data entries: the stream table and its providers, then the universes built from the registry
-	// over the table; feature specs use only those built.
+	// 0. Data entries: the stream table and its providers, then, given a table, the universes built from
+	// the registry over it; feature specs use only those built.
 	errs = append(errs, c.addData(cfg.Data, log)...)
 	if c.streams != nil {
 		for _, uc := range cfg.Universes {
@@ -56,18 +56,20 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 }
 
 /*
-addData builds each data entry of cfg, in order, prefixing its errors data[i] (name). Its direct
-streams, symbol by symbol across its timeframes with the entry's name as provider, and its derive,
-under its name, make the stream table. A provider declared twice, equal in type, options, symbol and
-timeframe to one of an earlier entry, is an error naming both. Then addProviders builds each entry's
-providers at their streams' indices.
+addData builds each data entry of cfg, in order, prefixing its errors data[i] (name). It asks the
+entry's provider for its assets, which may do I/O, and takes the direct streams its filters choose,
+logging their warnings. A provider declared twice, equal in type, options, symbol and timeframe to one
+of an earlier entry, is an error naming both. Without an error in any entry, the direct streams and each
+entry's derive, under its name, make the stream table, and each direct stream gets its own provider
+instance, at its index. With one, there is neither: streams missing from a table would make references
+to them errors too.
 */
 func (c *components) addData(cfg []config.DataConfig, log *logger.Logger) []error {
 	var errs []error
 	var directs []proto.Stream
-	entries := make([][]proto.Stream, len(cfg)) // each entry's direct streams
 	derive := make(map[string]map[proto.Timeframe]proto.TimeframeDerivationSet, len(cfg))
-	declared := make(map[string]string) // provider type, options, symbol and timeframe → the entry declaring them
+	blocks := make(map[string]config.ComponentConfig, len(cfg)) // each entry's provider block, by its name
+	declared := make(map[string]string)                         // provider type, options, symbol and timeframe → the entry declaring them
 
 	for i, dc := range cfg {
 		at := config.DataPath(i, dc.Name)
@@ -78,56 +80,62 @@ func (c *components) addData(cfg []config.DataConfig, log *logger.Logger) []erro
 			continue
 		}
 
-		for _, sym := range dc.Symbol {
-			for _, tf := range dc.Timeframe {
-				key := fmt.Sprintf("%s %s %s %s", dc.Provider.Type, opts, sym, tf)
-				if prev, ok := declared[key]; ok {
-					errs = append(errs, fmt.Errorf("%s: %s %s is declared by %s too", at, sym, tf, prev))
-				} else {
-					declared[key] = at
-				}
-				entries[i] = append(entries[i], proto.Stream{Symbol: sym, Timeframe: tf, Provider: dc.Name})
+		// asked for its assets only: lanes open the instances built per stream
+		prov, err := newProvider(dc.Provider)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s.provider: %w", at, err))
+			continue
+		}
+		assets, err := prov.Assets()
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s.provider: %w", at, err))
+			continue
+		}
+
+		entry, warnings, derrs := dc.Directs(at, assets)
+		for _, w := range warnings {
+			log.Warn(w)
+		}
+		errs = append(errs, derrs...)
+
+		for _, s := range entry {
+			key := fmt.Sprintf("%s %s %s %s", dc.Provider.Type, opts, s.Symbol, s.Timeframe)
+			if prev, ok := declared[key]; ok {
+				errs = append(errs, fmt.Errorf("%s: %s %s is declared by %s too", at, s.Symbol, s.Timeframe, prev))
+			} else {
+				declared[key] = at
 			}
 		}
 
-		directs = append(directs, entries[i]...)
+		directs = append(directs, entry...)
 		derive[dc.Name] = dc.Derive
+		blocks[dc.Name] = dc.Provider
 	}
 
-	if len(directs) == 0 {
+	if len(errs) > 0 || len(directs) == 0 {
 		return errs
 	}
 
-	c.streams = proto.NewStreams(directs, derive)
-	c.providers = make([]proto.DataProvider, c.streams.Directs)
-	for i, dc := range cfg {
-		if err := c.addProviders(config.DataPath(i, dc.Name), dc.Provider, entries[i], log); err != nil {
-			errs = append(errs, err)
+	streams := proto.NewStreams(directs, derive)
+	providers := make([]proto.DataProvider, streams.Directs)
+	for i, s := range streams.All[:streams.Directs] {
+		prov, err := newProvider(blocks[s.Provider])
+		if err != nil {
+			return []error{fmt.Errorf("provider of stream %s: %w", s.ID(), err)}
 		}
+		providers[i] = prov
+		log.Info(fmt.Sprintf("created provider: %s for %s", blocks[s.Provider].Type, s.ID()))
 	}
-	return errs
+	c.streams, c.providers = streams, providers
+	return nil
 }
 
-/*
-addProviders builds one provider of cfg per direct stream of directs, each from a copy of its
-options, into c.providers at the stream's index. An unregistered type or a factory error is reported
-once, prefixed at.provider, and leaves the rest unbuilt.
-*/
-func (c *components) addProviders(at string, cfg config.ComponentConfig, directs []proto.Stream, log *logger.Logger) error {
+// newProvider builds a provider from reg.Providers, from a copy of cfg's options.
+func newProvider(cfg config.ComponentConfig) (proto.DataProvider, error) {
 	if !reg.Providers.Has(cfg.Type) {
-		return fmt.Errorf("%s.provider: type %q not registered", at, cfg.Type)
+		return nil, fmt.Errorf("type %q not registered", cfg.Type)
 	}
-
-	for _, s := range directs {
-		prov, err := reg.Providers.Create(cfg.Type, maps.Clone(cfg.Opts))
-		if err != nil {
-			return fmt.Errorf("%s.provider: %w", at, err)
-		}
-		i, _ := c.streams.Index(s.ID())
-		c.providers[i] = prov
-		log.Info(fmt.Sprintf("created provider: %s for %s", cfg.Type, s.ID()))
-	}
-	return nil
+	return reg.Providers.Create(cfg.Type, maps.Clone(cfg.Opts))
 }
 
 /*

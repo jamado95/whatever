@@ -44,20 +44,6 @@ func TestWireResolved(t *testing.T) {
 	}
 }
 
-// A direct stream without its provider skips the engine: the provider's error is already reported.
-func TestWireStreamWithoutProvider(t *testing.T) {
-	c := stubComponents()
-	clear(c.providers)
-
-	eng, errs := wire(wireConfig(), c, testLogger())
-	if len(errs) != 0 {
-		t.Errorf("errors %v, want none", errs)
-	}
-	if eng != nil {
-		t.Fatal("expected no engine")
-	}
-}
-
 // TestWireSplitsEngineErrors covers an engine factory's error: a joined one becomes one error per
 // part, each prefixed with the engine's type, and a single one stays one.
 func TestWireSplitsEngineErrors(t *testing.T) {
@@ -140,7 +126,7 @@ func TestWireInjectsExporter(t *testing.T) {
 	}
 }
 
-// No stream table, as for a config without direct streams, which Load rejects, skips the engine.
+// No stream table skips the engine: the failed data entry's error is already reported.
 func TestWireWithoutStreamTable(t *testing.T) {
 	c := stubComponents()
 	c.streams = nil

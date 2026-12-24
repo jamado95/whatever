@@ -185,11 +185,10 @@ func TestDataErrors(t *testing.T) {
 				`data[1] (b).symbol[2]: repeated value "BTCUSDT"`,
 				`data[1] (b).timeframe[1]: repeated value "1h"`,
 			}},
-		{"globs", `[{ "name": "a", "provider": { "type": "t" }, "symbol": ["*USDT", "BTC?", "[A]X", "BTCUSDT"], "timeframe": ["1h"] }]`,
+		{"invalid globs among valid ones", `[{ "name": "a", "provider": { "type": "t" }, "symbol": ["*USDT", "[A", "[A]X", "BTC[]"], "timeframe": ["1h"] }]`,
 			[]string{
-				`data[0] (a).symbol[0]: "*USDT": globs are not supported yet`,
-				`data[0] (a).symbol[1]: "BTC?": globs are not supported yet`,
-				`data[0] (a).symbol[2]: "[A]X": globs are not supported yet`,
+				`data[0] (a).symbol[1]: invalid glob "[A"`,
+				`data[0] (a).symbol[3]: invalid glob "BTC[]"`,
 			}},
 		{"derive: keys outside the timeframes, windows not coarser", `[{ "name": "a", "provider": { "type": "t" },
           "symbol": ["BTCUSDT"], "timeframe": ["5m", "1h"], "derive": { "1hr": ["1d"], "1d": [], "1h": ["5m", "1h", "1d"] } }]`,
@@ -207,6 +206,65 @@ func TestDataErrors(t *testing.T) {
 				t.Fatal("Load succeeded, want errors")
 			}
 			wantErrs(t, err.(interface{ Unwrap() []error }).Unwrap(), tc.want...)
+		})
+	}
+}
+
+/*
+TestDirects covers a data entry's streams over its provider's assets: each asset a glob matches at one
+of the entry's timeframes, once, named by the entry; a glob matching nothing at every timeframe an
+error, at some a warning, both naming those timeframes, all reported together.
+*/
+func TestDirects(t *testing.T) {
+	const m5, h1, d1 = proto.Timeframe5m, proto.Timeframe1h, proto.Timeframe1d
+	assets := []proto.Asset{
+		{Symbol: "BTCUSDT", Timeframe: m5}, {Symbol: "ETHUSDT", Timeframe: m5}, {Symbol: "ETHBTC", Timeframe: m5},
+		{Symbol: "BTCUSDT", Timeframe: h1}, {Symbol: "ETHUSDT", Timeframe: h1},
+		{Symbol: "BTCUSDT", Timeframe: d1},
+	}
+	tests := []struct {
+		name       string
+		symbols    []string
+		timeframes []proto.Timeframe
+		want       []string // stream IDs
+		warnings   []string
+		errs       []string
+	}{
+		{"a literal", []string{"BTCUSDT"}, []proto.Timeframe{m5, h1},
+			[]string{"BTCUSDT:5m:e", "BTCUSDT:1h:e"}, nil, nil},
+		{"a glob", []string{"*USDT"}, []proto.Timeframe{h1},
+			[]string{"BTCUSDT:1h:e", "ETHUSDT:1h:e"}, nil, nil},
+		{"overlapping globs", []string{"BTC*", "*USDT", "ETHUSDT"}, []proto.Timeframe{h1},
+			[]string{"BTCUSDT:1h:e", "ETHUSDT:1h:e"}, nil, nil},
+		{"a glob one symbol meets at a timeframe", []string{"*USDT"}, []proto.Timeframe{h1, d1},
+			[]string{"BTCUSDT:1h:e", "ETHUSDT:1h:e", "BTCUSDT:1d:e"}, nil, nil},
+		{"nothing at some timeframes", []string{"BTCUSDT", "ETHBTC"}, []proto.Timeframe{m5, h1, d1},
+			[]string{"BTCUSDT:5m:e", "BTCUSDT:1h:e", "BTCUSDT:1d:e", "ETHBTC:5m:e"},
+			[]string{`at.symbol[1]: "ETHBTC" matches no asset at [1h 1d], skipped`}, nil},
+		{"nothing at every timeframe", []string{"SOL*", "BTCUSDT", "ETHUSDT", "ETHBTC"}, []proto.Timeframe{h1, d1},
+			[]string{"BTCUSDT:1h:e", "BTCUSDT:1d:e", "ETHUSDT:1h:e"},
+			[]string{`at.symbol[2]: "ETHUSDT" matches no asset at [1d], skipped`},
+			[]string{
+				`at.symbol[0]: "SOL*" matches no asset at [1h 1d]`,
+				`at.symbol[3]: "ETHBTC" matches no asset at [1h 1d]`,
+			}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := DataConfig{Name: "e", Symbol: tc.symbols, Timeframe: tc.timeframes}
+			directs, warnings, errs := d.Directs("at", assets)
+
+			var ids []string
+			for _, s := range directs {
+				ids = append(ids, s.ID())
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Errorf("streams %q, want %q", ids, tc.want)
+			}
+			if !slices.Equal(warnings, tc.warnings) {
+				t.Errorf("warnings %q, want %q", warnings, tc.warnings)
+			}
+			wantErrs(t, errs, tc.errs...)
 		})
 	}
 }

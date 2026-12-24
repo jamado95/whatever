@@ -3,15 +3,7 @@
     {
       "name": "binance",
       "provider": {"type": "binance_csv", "file": "./data/binance/{symbol}/{symbol}-{timeframe}-2026-01.csv"},
-      "symbol": [
-        "AAVEUSDT", "ADAUSDT", "APTUSDT", "ASTERUSDT", "AVAUSDT", "AVAXUSDT", "BNBUSDT", "BTCUSDT",
-        "DOGEUSDT", "ENAUSDT", "ERAUSDT", "ETHUSDT", "FDUSDUSDT", "FETUSDT", "FILUSDT", "GTCUSDT",
-        "HBARUSDT", "HYPEUSDT", "INJUSDT", "INTCBUSDT", "KORUBUSDT", "LINKUSDT", "LTCUSDT", "MUBUSDT",
-        "NEARUSDT", "ONDOUSDT", "PEPEUSDT", "PUMPUSDT", "QNTUSDT", "RLUSDUSDT", "SANDUSDT", "SNDKBUSDT",
-        "SOLUSDT", "SOXLBUSDT", "SPCXBUSDT", "STRKUSDT", "SUIUSDT", "TAOUSDT", "TIAUSDT", "TRXUSDT",
-        "UNIUSDT", "USD1USDT", "USDCUSDT", "UUSDT", "WLDUSDT", "XAUTUSDT", "XLMUSDT", "XRPUSDT",
-        "ZECUSDT", "ZROUSDT"
-      ],
+      "symbol": ["*USDT"],
       "timeframe": ["1h"]
     }
   ],
