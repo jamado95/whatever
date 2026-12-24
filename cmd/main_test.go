@@ -195,7 +195,7 @@ func TestBuildReportsUniverseErrors(t *testing.T) {
 	_, errs := build(cfg, testLogger())
 	for _, want := range []string{
 		`universe "btc": rules[0].references[0]: no stream has ID "BTCUSDT:1h:ghost"`,
-		`feature "ghost_feature" not registered`,
+		`features[0] (ghost_feature): type not registered`,
 	} {
 		if !hasError(errs, want) {
 			t.Errorf("missing error %q, got: %v", want, errs)

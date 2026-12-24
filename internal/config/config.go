@@ -274,10 +274,10 @@ func (c *Config) validate() []error {
 
 	for i, f := range c.Features {
 		if f.Type == "" {
-			fail("features[%d]: missing required 'type' field", i)
+			fail("%s: missing required 'type' field", FeaturePath(i, f.Type))
 		}
 		if !f.Disabled && f.Universe != "" && !universes[f.Universe] {
-			fail("features[%d] (%s): unknown universe %q", i, f.Type, f.Universe)
+			fail("%s: unknown universe %q", FeaturePath(i, f.Type), f.Universe)
 		}
 	}
 
@@ -318,17 +318,18 @@ func (c *Config) validate() []error {
 }
 
 // DataPath is data entry i's error prefix, data[i] (name).
-func DataPath(i int, name string) string {
-	if name == "" {
-		return fmt.Sprintf("data[%d]", i)
-	}
-	return fmt.Sprintf("data[%d] (%s)", i, name)
-}
+func DataPath(i int, name string) string { return entryPath("data", i, name) }
+
+// FeaturePath is feature entry i's error prefix, features[i] (type).
+func FeaturePath(i int, typ string) string { return entryPath("features", i, typ) }
 
 // universePath is universe i's error prefix, universes[i] (name).
-func universePath(i int, name string) string {
-	if name == "" {
-		return fmt.Sprintf("universes[%d]", i)
+func universePath(i int, name string) string { return entryPath("universes", i, name) }
+
+// entryPath is the error prefix of entry i of block, with its label unless empty.
+func entryPath(block string, i int, label string) string {
+	if label == "" {
+		return fmt.Sprintf("%s[%d]", block, i)
 	}
-	return fmt.Sprintf("universes[%d] (%s)", i, name)
+	return fmt.Sprintf("%s[%d] (%s)", block, i, label)
 }

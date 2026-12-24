@@ -26,7 +26,7 @@ func TestInstantiateAccumulatesErrors(t *testing.T) {
 	}
 	for _, want := range []string{
 		`data[0] (p).provider: type "ghost_provider" not registered`,
-		`feature "ghost_feature" not registered`,
+		`features[0] (ghost_feature): type not registered`,
 	} {
 		if !hasError(errs, want) {
 			t.Errorf("missing error %q, got: %v", want, errs)
@@ -120,7 +120,8 @@ func TestInstantiateExporter(t *testing.T) {
 /*
 TestInstantiateSpecs covers the feature engine's variants: one spec per enabled variant with its type
 and universe, none for a disabled entry, none on a universe that failed to resolve; an unregistered
-type and a variant failing Validate are reported, once each.
+type, a variant failing Validate and bad options are reported, once each, by their entry, two entries of
+one type apart.
 */
 func TestInstantiateSpecs(t *testing.T) {
 	reg.Features.Register("dash_test", func(map[string]any) (feature.Feature, error) {
@@ -140,6 +141,9 @@ func TestInstantiateSpecs(t *testing.T) {
 			{Type: "vwap", Universe: "typo", Variants: []map[string]any{{"period": 20}}},
 			{Type: "dash_test"},
 			{Type: "ghost"},
+			{Type: "sma", Variants: []map[string]any{{"period": 20}, {"periodd": 50}}},
+			{Type: "sma", Variants: []map[string]any{{"periodd": 50}}},
+			{Type: "sma"},
 		},
 	}
 	c, errs := instantiate(cfg, testLogger())
@@ -148,7 +152,7 @@ func TestInstantiateSpecs(t *testing.T) {
 	for i, s := range c.features {
 		got[i] = s.Type + " " + s.Feature.ID + " " + s.Universe
 	}
-	want := []string{"rsi rsi_14 btc", "rsi rsi_21 btc", "engulfing_candle engulfing_candle "}
+	want := []string{"rsi rsi_14 btc", "rsi rsi_21 btc", "engulfing_candle engulfing_candle ", "sma sma_20 "}
 	if !slices.Equal(got, want) {
 		t.Errorf("specs %q, want %q", got, want)
 	}
@@ -157,8 +161,11 @@ func TestInstantiateSpecs(t *testing.T) {
 	}
 
 	for want, n := range map[string]int{
-		`feature "ghost" not registered`:                                   1,
-		`feature "dash_test" variant 0: feature: ID "dash-1" contains '-'`: 1,
+		`features[4] (dash_test): feature: ID "dash-1" contains '-'`:   1,
+		`features[5] (ghost): type not registered`:                     1,
+		`features[6] (sma).variants[1]: json: unknown field "periodd"`: 1,
+		`features[7] (sma).variants[0]: json: unknown field "periodd"`: 1,
+		`features[8] (sma): 'period' is required`:                      1,
 	} {
 		if got := countErrors(errs, want); got != n {
 			t.Errorf("%d errors with %q, want %d; got: %v", got, want, n, errs)
@@ -228,7 +235,7 @@ func TestInstantiateUniverseDep(t *testing.T) {
 		t.Error("_universe written into the configured options")
 	}
 
-	want := `feature "corr" variant 0: pairs must share a bar length, but 2 of 3 do not; ` +
+	want := `features[3] (corr).variants[0]: pairs must share a bar length, but 2 of 3 do not; ` +
 		`the first: BTCUSDT:1h:p (1h) and BTCUSDT:5m:p (5m)` // the table sorts by ID
 	if n := countErrors(errs, want); n != 1 || len(errs) != 2 {
 		t.Errorf("%d errors with %q, want 1 beside typo's; got: %v", n, want, errs)
@@ -391,7 +398,7 @@ func TestInstantiateData(t *testing.T) {
 		wantErrs(t, errs,
 			`data[0] (a).symbol[1]: "SOL*" matches no asset at [1h]`,
 			"data[1] (b).provider: no file matches testdata/none/{symbol}-{timeframe}.csv",
-			`feature "ghost" not registered`)
+			`features[0] (ghost): type not registered`)
 		if c.streams != nil || c.providers != nil {
 			t.Errorf("table %v, providers %v; want neither", c.streams, c.providers)
 		}

@@ -41,10 +41,8 @@ func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) 
 	}
 
 	// 1. Feature specs: the feature engine's variants
-	for _, fc := range cfg.Features {
-		if ferrs := c.addFeature(fc, log); len(ferrs) != 0 {
-			errs = append(errs, ferrs...)
-		}
+	for i, fc := range cfg.Features {
+		errs = append(errs, c.addFeature(i, fc, log)...)
 	}
 
 	// 2. Exporter (optional)
@@ -195,18 +193,19 @@ func (c *components) withUniverse(name string, opts map[string]any) map[string]a
 }
 
 /*
-addFeature builds an enabled entry's variants from reg.Features, each validated, as specs on the
-entry's universe. An entry without variants is one without options. On a resolved universe, each
+addFeature builds feature entry i, if enabled: its variants from reg.Features, each validated, as specs
+on the entry's universe. An entry without variants is one without options. On a resolved universe, each
 variant's options carry it (withUniverse). A spec on a universe that failed to resolve is dropped, its
-error already reported.
+error already reported. Errors are prefixed features[i] (type), then .variants[j] for a variant given.
 */
-func (c *components) addFeature(cfg config.FeatureConfig, log *logger.Logger) []error {
+func (c *components) addFeature(i int, cfg config.FeatureConfig, log *logger.Logger) []error {
 	if cfg.Disabled {
 		log.Info(fmt.Sprintf("skipping disabled feature: %s", cfg.Type))
 		return nil
 	}
+	at := config.FeaturePath(i, cfg.Type)
 	if !reg.Features.Has(cfg.Type) {
-		return []error{fmt.Errorf("feature %q not registered", cfg.Type)}
+		return []error{fmt.Errorf("%s: type not registered", at)}
 	}
 
 	var errs []error
@@ -215,13 +214,17 @@ func (c *components) addFeature(cfg config.FeatureConfig, log *logger.Logger) []
 		variants = cfg.Variants
 	}
 
-	for i, opts := range variants {
+	for j, opts := range variants {
 		f, err := reg.Features.Create(cfg.Type, c.withUniverse(cfg.Universe, opts))
 		if err == nil {
 			err = f.Validate()
 		}
 		if err != nil {
-			errs = append(errs, fmt.Errorf("feature %q variant %d: %w", cfg.Type, i, err))
+			vat := at
+			if len(cfg.Variants) != 0 {
+				vat = fmt.Sprintf("%s.variants[%d]", at, j)
+			}
+			errs = append(errs, fmt.Errorf("%s: %w", vat, err))
 			continue
 		}
 		// a universe that failed to resolve is already reported
