@@ -277,22 +277,21 @@ func TestFeaturesReference(t *testing.T) {
 	}, map[string]map[proto.Timeframe]proto.TimeframeDerivationSet{"btc_5m": derived, "eth_5m": derived})
 
 	// every pair of one bar length below a day: the two 5m streams, and the six of the four 1h-bar streams
-	u := proto.Universe{Streams: st}
+	var pairs [][2]int
 	bar := func(s int) int64 { return st.All[s].Period * st.All[s].Window }
 	day := (24 * time.Hour).Milliseconds() / st.Stride
 	for a := range st.All {
 		if bar(a) >= day {
 			continue
 		}
-		u.Index = append(u.Index, a)
 		for b := a + 1; b < len(st.All); b++ {
 			if bar(a) == bar(b) {
-				u.Pairs = append(u.Pairs, [2]int{a, b})
+				pairs = append(pairs, [2]int{a, b})
 			}
 		}
 	}
-	if errs := u.Validate(); len(errs) > 0 || len(u.Pairs) != 7 {
-		t.Fatalf("universe pairs %v, errors %v; want 7 pairs", u.Pairs, errs)
+	if len(pairs) != 7 {
+		t.Fatalf("pairs %v, want 7", pairs)
 	}
 
 	streams := everyStream(st)
@@ -324,8 +323,8 @@ func TestFeaturesReference(t *testing.T) {
 	add(feat.ZScoreID, period(50))
 	add(feat.ZScoreID, period(5))
 	for _, p := range []int{20, 100} {
-		opts := map[string]any{"period": p, "_universe": u} // as the composition root does
-		specs = append(specs, specOf(t, feat.CorrID, opts, u.Pairs))
+		opts := map[string]any{"period": p, "_streams": st, "_pairs": pairs} // as the composition root does
+		specs = append(specs, specOf(t, feat.CorrID, opts, pairs))
 	}
 
 	g, err := Expand(st, specs)
@@ -347,7 +346,7 @@ func TestFeaturesReference(t *testing.T) {
 
 	coords := func(r reference) [][2]int {
 		if r.pair {
-			return u.Pairs
+			return pairs
 		}
 		return streams
 	}
@@ -430,5 +429,5 @@ func TestFeaturesReference(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d frames, %d results on %d streams and %d pairs", frames, len(refs), len(st.All), len(u.Pairs))
+	t.Logf("%d frames, %d results on %d streams and %d pairs", frames, len(refs), len(st.All), len(pairs))
 }

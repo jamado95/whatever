@@ -16,10 +16,9 @@ import (
 )
 
 type Config struct {
-	Data      []DataConfig     `json:"data"`
-	Features  []FeatureConfig  `json:"features"`
-	Universes []UniverseConfig `json:"universes"`
-	Engine    EngineConfig     `json:"engine"`
+	Data     []DataConfig    `json:"data"`
+	Features []FeatureConfig `json:"features"`
+	Engine   EngineConfig    `json:"engine"`
 
 	Raw []byte `json:"-"` // the file's bytes, as Load read them
 }
@@ -60,11 +59,7 @@ func (d DataConfig) check(at string) []error {
 	}
 
 	errs = append(errs, checkList(at+".symbol", d.Symbol)...)
-	for i, sym := range d.Symbol {
-		if err := CheckGlob(fmt.Sprintf("%s.symbol[%d]", at, i), sym); err != nil {
-			errs = append(errs, err)
-		}
-	}
+	errs = append(errs, checkGlobs(at+".symbol", d.Symbol)...)
 	errs = append(errs, checkList(at+".timeframe", d.Timeframe)...)
 
 	for _, tf := range slices.Sorted(maps.Keys(d.Derive)) {
@@ -143,46 +138,26 @@ func checkList[T ~string](at string, l []T) []error {
 	return errs
 }
 
+// checkGlobs returns an error for each of globs path.Match cannot read, prefixed at and its index.
+func checkGlobs(at string, globs []string) []error {
+	var errs []error
+	for i, g := range globs {
+		if _, err := path.Match(g, ""); err != nil {
+			errs = append(errs, fmt.Errorf("%s[%d]: invalid glob %q", at, i, g))
+		}
+	}
+	return errs
+}
+
+// FeatureConfig is a feature entry: its type's variants, and the rules choosing the streams and pairs
+// each of them runs on (Select).
 type FeatureConfig struct {
-	Type     string           `json:"type"`
-	Disabled bool             `json:"disabled"`
-	Universe string           `json:"universe"` // a universe's name; every variant runs on it
-	Variants []map[string]any `json:"variants"`
-}
+	Type     string            `json:"type"`
+	Disabled bool              `json:"disabled"`
+	RawRules []json.RawMessage `json:"rules"` // as written
+	Variants []map[string]any  `json:"variants"`
 
-// UniverseConfig is a universes entry: a named component whose non-reserved keys are its type's
-// options, checked by its factory rather than here.
-type UniverseConfig struct {
-	Name string
-	Type string
-	Opts map[string]any
-}
-
-// UnmarshalJSON takes name and type, each a string if present, and leaves every other key in Opts.
-func (u *UniverseConfig) UnmarshalJSON(data []byte) error {
-	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-
-	for _, f := range []struct {
-		key string
-		dst *string
-	}{{"name", &u.Name}, {"type", &u.Type}} {
-		v, ok := raw[f.key]
-		if !ok {
-			continue
-		}
-		s, ok := v.(string)
-		if !ok {
-			return fmt.Errorf("universe '%s' must be a string", f.key)
-		}
-		*f.dst = s
-		delete(raw, f.key)
-	}
-	u.Opts = raw
-
-	return nil
+	Rules []Rule `json:"-"` // RawRules, as Load decoded them; none selects every stream
 }
 
 // ComponentConfig is a component block: its type, and every other key as the component's own
@@ -259,26 +234,21 @@ func Load(path string) (*Config, error) {
 	return &cfg, nil
 }
 
-// validate returns every shape error in the file: features, data entries, universes and the engine,
-// each path-named.
+// validate decodes the features' rules and returns every shape error in the file: features, data
+// entries and the engine, each path-named.
 func (c *Config) validate() []error {
 	var errs []error
 	fail := func(format string, args ...any) {
 		errs = append(errs, fmt.Errorf(format, args...))
 	}
 
-	universes := make(map[string]bool, len(c.Universes))
-	for _, u := range c.Universes {
-		universes[u.Name] = true
-	}
-
-	for i, f := range c.Features {
+	for i := range c.Features {
+		f := &c.Features[i]
+		at := FeaturePath(i, f.Type)
 		if f.Type == "" {
-			fail("%s: missing required 'type' field", FeaturePath(i, f.Type))
+			fail("%s: missing required 'type' field", at)
 		}
-		if !f.Disabled && f.Universe != "" && !universes[f.Universe] {
-			fail("%s: unknown universe %q", FeaturePath(i, f.Type), f.Universe)
-		}
+		errs = append(errs, f.decodeRules(at)...)
 	}
 
 	if len(c.Data) == 0 {
@@ -296,20 +266,6 @@ func (c *Config) validate() []error {
 		names[d.Name] = true
 	}
 
-	named := make(map[string]bool, len(c.Universes))
-	for i, u := range c.Universes {
-		if u.Name == "" {
-			fail("universes[%d]: missing required 'name' field", i)
-		} else if named[u.Name] {
-			fail("universes[%d]: duplicate universe name %q", i, u.Name)
-		}
-		named[u.Name] = true
-
-		if u.Type == "" {
-			fail("%s: missing required 'type' field", universePath(i, u.Name))
-		}
-	}
-
 	if c.Engine.Type == "" {
 		fail("engine: missing required 'type' field")
 	}
@@ -322,9 +278,6 @@ func DataPath(i int, name string) string { return entryPath("data", i, name) }
 
 // FeaturePath is feature entry i's error prefix, features[i] (type).
 func FeaturePath(i int, typ string) string { return entryPath("features", i, typ) }
-
-// universePath is universe i's error prefix, universes[i] (name).
-func universePath(i int, name string) string { return entryPath("universes", i, name) }
 
 // entryPath is the error prefix of entry i of block, with its label unless empty.
 func entryPath(block string, i int, label string) string {

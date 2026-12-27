@@ -49,7 +49,16 @@
       },
       {
         "type": "rsi",
-        "universe": "btc_5m",
+        "rules": [
+          {
+            "symbol": [
+              "BTCUSDT"
+            ],
+            "timeframe": [
+              "5m"
+            ]
+          }
+        ],
         "variants": [
           {
             "period": 14
@@ -66,7 +75,14 @@
       },
       {
         "type": "corr",
-        "universe": "pairs_5m",
+        "rules": [
+          {
+            "pairs": "*",
+            "timeframe": [
+              "5m"
+            ]
+          }
+        ],
         "variants": [
           {
             "period": 100
@@ -79,34 +95,6 @@
         "variants": [
           {
             "period": 20
-          }
-        ]
-      }
-    ],
-    "universes": [
-      {
-        "name": "btc_5m",
-        "type": "rules",
-        "rules": [
-          {
-            "symbol": [
-              "BTCUSDT"
-            ],
-            "timeframe": [
-              "5m"
-            ]
-          }
-        ]
-      },
-      {
-        "name": "pairs_5m",
-        "type": "rules",
-        "rules": [
-          {
-            "pairs": "*",
-            "timeframe": [
-              "5m"
-            ]
           }
         ]
       }

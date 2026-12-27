@@ -1,4 +1,4 @@
-package universe
+package config
 
 import (
 	"cmp"
@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	proto "whatever/internal/protocol"
-	reg "whatever/internal/registry"
 )
 
 // The streams of testStreams, by ID.
@@ -45,102 +44,74 @@ func mustIndex(t *testing.T, st *proto.Streams, id string) int {
 	return i
 }
 
-// rules decodes each rule strictly, as the factory does.
-func rules(t *testing.T, js ...string) RulesConfig {
-	t.Helper()
-	var c RulesConfig
-	for _, j := range js {
-		var r Rule
-		dec := json.NewDecoder(strings.NewReader(j))
-		dec.DisallowUnknownFields()
-		if err := dec.Decode(&r); err != nil {
-			t.Fatalf("decode rule %s: %v", j, err)
-		}
-		c.Rules = append(c.Rules, r)
+// entryAt is the test entries' error prefix.
+const entryAt = "features[0] (f)"
+
+// withRules is a feature entry with rules, as written, and the errors of decoding them as Load does.
+func withRules(rules ...string) (FeatureConfig, []error) {
+	var f FeatureConfig
+	for _, r := range rules {
+		f.RawRules = append(f.RawRules, json.RawMessage(r))
 	}
-	return c
+	errs := f.decodeRules(entryAt)
+	return f, errs
 }
 
-// errList returns a joined error's parts, err alone, or none for nil.
-func errList(err error) []error {
-	if joined, ok := err.(interface{ Unwrap() []error }); ok {
-		return joined.Unwrap()
+// render lists a selection by stream ID, for failure messages.
+func render(st *proto.Streams, streams []int, pairs [][2]int) string {
+	ids := make([]string, len(streams))
+	for i, s := range streams {
+		ids[i] = st.All[s].ID()
 	}
-	if err != nil {
-		return []error{err}
+	names := make([]string, len(pairs))
+	for i, p := range pairs {
+		names[i] = st.All[p[0]].ID() + " ~ " + st.All[p[1]].ID()
 	}
-	return nil
+	return fmt.Sprintf("streams %v\npairs %v", ids, names)
 }
 
-// render lists r by stream ID, for failure messages.
-func render(st *proto.Streams, r proto.Universe) string {
-	streams := make([]string, len(r.Index))
-	for i, s := range r.Index {
-		streams[i] = st.All[s].ID()
-	}
-	pairs := make([]string, len(r.Pairs))
-	for i, p := range r.Pairs {
-		pairs[i] = st.All[p[0]].ID() + " ~ " + st.All[p[1]].ID()
-	}
-	return fmt.Sprintf("streams %v\npairs %v", streams, pairs)
-}
-
-type resolveCase struct {
+type selectCase struct {
 	name    string
 	rules   []string
 	streams []string
 	pairs   [][2]string // either order
 }
 
-// runResolve resolves each case over st and wants exactly its streams and pairs, in canonical form.
-func runResolve(t *testing.T, st *proto.Streams, cases []resolveCase) {
+// runSelect evaluates each case over st and wants exactly its streams and pairs, ascending and unique.
+func runSelect(t *testing.T, st *proto.Streams, cases []selectCase) {
 	t.Helper()
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, errs := rules(t, tc.rules...).resolve(st)
-			if len(errs) > 0 {
-				t.Fatalf("resolve: %v", errs)
-			}
+			f, errs := withRules(tc.rules...)
+			wantErrs(t, errs)
+			streams, pairs, errs := f.Select(entryAt, st)
+			wantErrs(t, errs)
 
-			want := proto.Universe{Streams: st}
+			var wantStreams []int
 			for _, id := range tc.streams {
-				want.Index = append(want.Index, mustIndex(t, st, id))
+				wantStreams = append(wantStreams, mustIndex(t, st, id))
 			}
-			slices.Sort(want.Index)
+			slices.Sort(wantStreams)
+			var wantPairs [][2]int
 			for _, p := range tc.pairs {
 				a, b := mustIndex(t, st, p[0]), mustIndex(t, st, p[1])
-				want.Pairs = append(want.Pairs, [2]int{min(a, b), max(a, b)})
+				wantPairs = append(wantPairs, [2]int{min(a, b), max(a, b)})
 			}
-			slices.SortFunc(want.Pairs, func(a, b [2]int) int {
+			slices.SortFunc(wantPairs, func(a, b [2]int) int {
 				return cmp.Or(cmp.Compare(a[0], b[0]), cmp.Compare(a[1], b[1]))
 			})
 
-			if got.Streams != st {
-				t.Error("universe over another stream table")
-			}
-			wantErrs(t, got.Validate()) // canonical
-			if !slices.Equal(got.Index, want.Index) || !slices.Equal(got.Pairs, want.Pairs) {
-				t.Errorf("got\n%s\nwant\n%s", render(st, got), render(st, want))
+			if !slices.Equal(streams, wantStreams) || !slices.Equal(pairs, wantPairs) {
+				t.Errorf("got\n%s\nwant\n%s", render(st, streams, pairs), render(st, wantStreams, wantPairs))
 			}
 		})
 	}
 }
 
-// wantErrs fails unless errs are exactly one per want, in order, each containing it.
-func wantErrs(t *testing.T, errs []error, want ...string) {
-	t.Helper()
-	if len(errs) != len(want) {
-		t.Fatalf("got %d errors %v, want %d %q", len(errs), errs, len(want), want)
-	}
-	for i, err := range errs {
-		if !strings.Contains(err.Error(), want[i]) {
-			t.Errorf("error %d = %q, want it to contain %q", i, err, want[i])
-		}
-	}
-}
-
-func TestResolveFilters(t *testing.T) {
-	runResolve(t, testStreams(), []resolveCase{
+func TestSelectFilters(t *testing.T) {
+	runSelect(t, testStreams(), []selectCase{
+		{"no rules select every stream", nil,
+			[]string{btc5m, btc1h, btc1hD, eth1h, eth5m, eth1hD, ethbtc}, nil},
 		{"no filter selects every stream", []string{`{}`},
 			[]string{btc5m, btc1h, btc1hD, eth1h, eth5m, eth1hD, ethbtc}, nil},
 		{"symbol glob", []string{`{"symbol": ["*USDT"]}`},
@@ -157,21 +128,20 @@ func TestResolveFilters(t *testing.T) {
 			[]string{btc5m, btc1h, btc1hD, ethbtc}, nil},
 		{"fields are AND", []string{`{"symbol": ["ETH*"], "timeframe": ["1h"], "kind": ["direct"]}`},
 			[]string{eth1h, ethbtc}, nil},
-		{"a filter selecting nothing", []string{`{"symbol": ["SOL*"]}`}, nil, nil},
+		{"a value matching nothing beside one that does", []string{`{"timeframe": ["5m", "1d"]}`},
+			[]string{btc5m, eth5m}, nil},
 	})
 }
 
-func TestResolveDerived(t *testing.T) {
-	runResolve(t, testStreams(), []resolveCase{
+func TestSelectDerived(t *testing.T) {
+	runSelect(t, testStreams(), []selectCase{
 		{"its window timeframe and its source's data entry", []string{`{"timeframe": ["1h"], "data": ["binance"]}`},
 			[]string{btc1hD, eth1h}, nil},
-		{"not its source's timeframe", []string{`{"timeframe": ["5m"], "kind": ["derived"]}`}, nil, nil},
-		{"not its own provider field", []string{`{"data": ["derived_*"]}`}, nil, nil},
 	})
 }
 
-func TestResolveNamed(t *testing.T) {
-	runResolve(t, testStreams(), []resolveCase{
+func TestSelectNamed(t *testing.T) {
+	runSelect(t, testStreams(), []selectCase{
 		{"a derived stream by its ID, kind choosing partners only",
 			[]string{`{"references": ["BTCUSDT:1h:derived_BTCUSDT:5m:binance"], "timeframe": ["1h"], "kind": ["direct"]}`},
 			[]string{btc1hD, btc1h, eth1h, ethbtc},
@@ -181,24 +151,10 @@ func TestResolveNamed(t *testing.T) {
 			[]string{btc5m, eth1h, eth1hD, ethbtc},
 			[][2]string{{btc5m, eth1h}, {btc5m, eth1hD}, {btc5m, ethbtc}}},
 	})
-
-	t.Run("a name that is no stream's ID", func(t *testing.T) {
-		c := rules(t,
-			`{"references": ["BTCUSDT:1h:kraken", "BTCUSDT:1h:binance", "BTCUSDT"]}`,
-			`{"pairs": [["BTCUSDT:1h:kraken", "SOLUSDT:1h:kraken"]]}`)
-		got, errs := c.resolve(testStreams())
-		wantErrs(t, errs,
-			`rules[0].references[1]: no stream has ID "BTCUSDT:1h:binance"`,
-			`rules[0].references[2]: no stream has ID "BTCUSDT"`,
-			`rules[1].pairs[0][1]: no stream has ID "SOLUSDT:1h:kraken"`)
-		if len(got.Pairs) != 6 {
-			t.Errorf("got %d pairs, want rule 0's 6 by its valid reference", len(got.Pairs))
-		}
-	})
 }
 
-func TestResolveReferences(t *testing.T) {
-	runResolve(t, testStreams(), []resolveCase{
+func TestSelectReferences(t *testing.T) {
+	runSelect(t, testStreams(), []selectCase{
 		{"every partner, itself excluded", []string{`{"references": ["BTCUSDT:1h:kraken"], "timeframe": ["1h"]}`},
 			[]string{btc1h, btc1hD, eth1h, eth1hD, ethbtc},
 			[][2]string{{btc1h, btc1hD}, {btc1h, eth1h}, {btc1h, eth1hD}, {btc1h, ethbtc}}},
@@ -206,13 +162,14 @@ func TestResolveReferences(t *testing.T) {
 			[]string{`{"references": ["BTCUSDT:1h:kraken", "ETHBTC:1h:kraken"], "symbol": ["ETHUSDT"], "timeframe": ["1h"]}`},
 			[]string{btc1h, ethbtc, eth1h, eth1hD},
 			[][2]string{{btc1h, eth1h}, {btc1h, eth1hD}, {ethbtc, eth1h}, {ethbtc, eth1hD}}},
-		{"no partners, no pairs", []string{`{"references": ["BTCUSDT:1h:kraken"], "symbol": ["SOL*"]}`},
+		{"itself its only partner, no pairs",
+			[]string{`{"references": ["BTCUSDT:1h:kraken"], "data": ["kraken"], "symbol": ["BTCUSDT"]}`},
 			[]string{btc1h}, nil},
 	})
 }
 
-func TestResolveExplicitPairs(t *testing.T) {
-	runResolve(t, testStreams(), []resolveCase{
+func TestSelectExplicitPairs(t *testing.T) {
+	runSelect(t, testStreams(), []selectCase{
 		{"as written", []string{`{"pairs": [
 			["BTCUSDT:1h:kraken", "ETHUSDT:1h:derived_ETHUSDT:5m:kraken"],
 			["ETHBTC:1h:kraken", "BTCUSDT:5m:binance"]]}`},
@@ -221,8 +178,8 @@ func TestResolveExplicitPairs(t *testing.T) {
 	})
 }
 
-func TestResolveAllPairs(t *testing.T) {
-	runResolve(t, testStreams(), []resolveCase{
+func TestSelectAllPairs(t *testing.T) {
+	runSelect(t, testStreams(), []selectCase{
 		{"every unordered pair", []string{`{"pairs": "*", "symbol": ["ETH*"], "timeframe": ["1h"]}`},
 			[]string{eth1h, eth1hD, ethbtc},
 			[][2]string{{eth1h, eth1hD}, {eth1h, ethbtc}, {eth1hD, ethbtc}}},
@@ -234,8 +191,8 @@ func TestResolveAllPairs(t *testing.T) {
 	})
 }
 
-func TestResolveUnion(t *testing.T) {
-	runResolve(t, testStreams(), []resolveCase{
+func TestSelectUnion(t *testing.T) {
+	runSelect(t, testStreams(), []selectCase{
 		{"a pair from two rules, written both ways, is one pair",
 			[]string{
 				`{"pairs": "*", "symbol": ["ETHUSDT"]}`,
@@ -254,7 +211,67 @@ func TestResolveUnion(t *testing.T) {
 	})
 }
 
-func TestRulesValidate(t *testing.T) {
+/*
+TestSelectErrors covers what only the stream table shows: names that are no stream's ID, patterns
+matching no stream, beside one that does or in a later rule, and filters matching none together, not
+reported beside their rule's pattern. An entry's errors come in one pass, and select nothing.
+*/
+func TestSelectErrors(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		rules []string
+		want  []string
+	}{
+		{"names that are no stream's ID", []string{
+			`{"references": ["BTCUSDT:1h:kraken", "BTCUSDT:1h:binance", "BTCUSDT"]}`,
+			`{"pairs": [["BTCUSDT:1h:kraken", "SOLUSDT:1h:kraken"]]}`,
+		}, []string{
+			entryAt + `.rules[0].references[1]: no stream has ID "BTCUSDT:1h:binance"`,
+			entryAt + `.rules[0].references[2]: no stream has ID "BTCUSDT"`,
+			entryAt + `.rules[1].pairs[0][1]: no stream has ID "SOLUSDT:1h:kraken"`,
+		}},
+		{"a symbol pattern, alone", []string{`{"symbol": ["BTCUSD"]}`},
+			[]string{entryAt + `.rules[0].symbol[0]: "BTCUSD" matches no stream`}},
+		{"a symbol pattern beside one that matches", []string{`{"symbol": ["BTC*", "SOL*"]}`},
+			[]string{entryAt + `.rules[0].symbol[1]: "SOL*" matches no stream`}},
+		{"in the second of two rules", []string{`{}`, `{"symbol": ["SOL*"]}`},
+			[]string{entryAt + `.rules[1].symbol[0]: "SOL*" matches no stream`}},
+		{"a data pattern matching no entry", []string{`{"data": ["coinbase"]}`},
+			[]string{entryAt + `.rules[0].data[0]: "coinbase" matches no stream`}},
+		{"a derived stream's own provider field", []string{`{"data": ["derived_*"]}`},
+			[]string{entryAt + `.rules[0].data[0]: "derived_*" matches no stream`}},
+		{"patterns matching apart, not together", []string{`{"symbol": ["ETHBTC"], "data": ["binance"]}`},
+			[]string{entryAt + ".rules[0]: matches no stream"}},
+		{"a derived stream at its source's timeframe", []string{`{"timeframe": ["5m"], "kind": ["derived"]}`},
+			[]string{entryAt + ".rules[0]: matches no stream"}},
+		{"a reference without partners",
+			[]string{`{"references": ["BTCUSDT:1h:kraken"], "symbol": ["ETHBTC"], "timeframe": ["5m"]}`},
+			[]string{entryAt + ".rules[0]: matches no stream"}},
+		{"every error of an entry", []string{
+			`{"symbol": ["SOL*"], "data": ["coinbase"], "references": ["BTCUSDT"]}`,
+			`{"symbol": ["ETH*"]}`,
+			`{"timeframe": ["1d"], "pairs": "*"}`,
+		}, []string{
+			entryAt + `.rules[0].symbol[0]: "SOL*" matches no stream`,
+			entryAt + `.rules[0].data[0]: "coinbase" matches no stream`,
+			entryAt + `.rules[0].references[0]: no stream has ID "BTCUSDT"`,
+			entryAt + ".rules[2]: matches no stream",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, errs := withRules(tc.rules...)
+			wantErrs(t, errs)
+			streams, pairs, errs := f.Select(entryAt, testStreams())
+			wantErrs(t, errs, tc.want...)
+			if streams != nil || pairs != nil {
+				t.Errorf("selected\n%s\nwant nothing", render(testStreams(), streams, pairs))
+			}
+		})
+	}
+}
+
+// TestRulesShape covers the errors a rule shows on its own, as Load reports them.
+func TestRulesShape(t *testing.T) {
 	cases := []struct {
 		name  string
 		rules []string
@@ -267,22 +284,32 @@ func TestRulesValidate(t *testing.T) {
 			`{"pairs": "*", "symbol": ["*USDT"]}`,
 			`{"pairs": [["BTCUSDT:1h:kraken", "ETHBTC:1h:kraken"]]}`,
 		}, nil},
-		{"no rules", nil, []string{"rules: at least one rule is required"}},
+		{"undecodable rules, each on its own", []string{
+			`{"refrences": ["BTCUSDT:1h:kraken"]}`,
+			`{"timeframe": ["2h"]}`,
+			`{"pairs": "all"}`,
+		}, []string{
+			entryAt + `.rules[0]: json: unknown field "refrences"`,
+			entryAt + `.rules[1]: invalid timeframe "2h", want one of`,
+			entryAt + `.rules[2]: pairs must be "*" or a list of pairs, got "all"`,
+		}},
 		{"references with pairs", []string{`{"references": ["BTCUSDT:1h:kraken"], "pairs": "*"}`},
-			[]string{"rules[0]: references and pairs are exclusive"}},
+			[]string{entryAt + ".rules[0]: references and pairs are exclusive"}},
 		{"empty lists", []string{
 			`{"symbol": [], "timeframe": [], "data": [], "kind": [], "references": []}`,
 			`{"pairs": []}`,
 		}, []string{
-			"rules[0].symbol: empty list",
-			"rules[0].timeframe: empty list",
-			"rules[0].data: empty list",
-			"rules[0].kind: empty list",
-			"rules[0].references: empty list",
-			"rules[1].pairs: empty list",
+			"rules[0].symbol: at least one value is required",
+			"rules[0].timeframe: at least one value is required",
+			"rules[0].data: at least one value is required",
+			"rules[0].kind: at least one value is required",
+			"rules[0].references: at least one value is required",
+			"rules[1].pairs: at least one pair is required",
 		}},
 		{"empty values", []string{`{"symbol": ["BTC*", ""], "data": [""], "references": [""]}`},
-			[]string{"rules[0].symbol: empty value", "rules[0].data: empty value", "rules[0].references: empty value"}},
+			[]string{"rules[0].symbol[1]: empty value", "rules[0].data[0]: empty value", "rules[0].references[0]: empty value"}},
+		{"repeated values", []string{`{"symbol": ["BTC*", "BTC*"], "timeframe": ["1h", "5m", "1h"]}`},
+			[]string{`rules[0].symbol[1]: repeated value "BTC*"`, `rules[0].timeframe[2]: repeated value "1h"`}},
 		{"malformed globs", []string{`{"symbol": ["BTC*", "[BTC"], "data": ["bin\\"]}`},
 			[]string{`rules[0].symbol[1]: invalid glob "[BTC"`, `rules[0].data[0]: invalid glob "bin\\"`}},
 		{"explicit pairs not of two distinct names", []string{`{"pairs": [
@@ -293,8 +320,8 @@ func TestRulesValidate(t *testing.T) {
 			[]string{
 				"rules[0].pairs[0]: a pair names two streams, got 1",
 				"rules[0].pairs[1]: a pair names two streams, got 3",
-				`rules[0].pairs[2]: "BTCUSDT:1h:kraken" is paired with itself`,
-				"rules[0].pairs[3]: empty value",
+				`rules[0].pairs[2][1]: repeated value "BTCUSDT:1h:kraken"`,
+				"rules[0].pairs[3][1]: empty value",
 			}},
 		{"filters on explicit pairs", []string{`{"pairs": [["BTCUSDT:1h:kraken", "ETHBTC:1h:kraken"]], "kind": ["direct"]}`},
 			[]string{"rules[0]: explicit pairs take no filter"}},
@@ -305,12 +332,13 @@ func TestRulesValidate(t *testing.T) {
 		}, []string{
 			"rules[0].symbol[0]: invalid glob",
 			"rules[2]: references and pairs are exclusive",
-			"rules[2].references: empty value",
+			"rules[2].references[0]: empty value",
 		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			wantErrs(t, errList(rules(t, tc.rules...).Validate()), tc.want...)
+			_, errs := withRules(tc.rules...)
+			wantErrs(t, errs, tc.want...)
 		})
 	}
 }
@@ -335,7 +363,7 @@ func TestPairsUnmarshal(t *testing.T) {
 	}
 }
 
-// readme labels the streams of configs/README.md § Universes by the guide's letters.
+// readme labels the streams of configs/README.md § Rules by the guide's letters.
 var readme = map[string]string{
 	"A": "BTCUSDT:5m:intraday",
 	"B": "BTCUSDT:1h:derived_BTCUSDT:5m:intraday",
@@ -359,9 +387,9 @@ func readmeStreams() *proto.Streams {
 	})
 }
 
-// TestResolveExamples resolves every universe example of configs/README.md, written as the guide
-// writes it, so the guide and the resolver cannot disagree.
-func TestResolveExamples(t *testing.T) {
+// TestSelectExamples evaluates every rules example of configs/README.md, written as the guide writes it,
+// so the guide and Select cannot disagree.
+func TestSelectExamples(t *testing.T) {
 	st := readmeStreams()
 	for _, id := range readme {
 		mustIndex(t, st, id) // the guide's stream IDs are the table's
@@ -391,12 +419,12 @@ func TestResolveExamples(t *testing.T) {
 			`{ "pairs": [["SOLUSDT:1h:hourly", "BTCUSDT:1h:hourly"]] }`,
 			`{ "symbol": ["ETHBTC"] }`,
 		}, "C F G", "CF"},
-		{[]string{`{ "symbol": ["*USDT"] }`}, "A B C D E F", ""}, // the usdt universe rsi_14 binds to
+		{[]string{`{ "symbol": ["*USDT"] }`}, "A B C D E F", ""}, // rsi_14's
 	}
 
-	cases := make([]resolveCase, len(examples))
+	cases := make([]selectCase, len(examples))
 	for i, ex := range examples {
-		cases[i] = resolveCase{name: strings.Join(ex.rules, " "), rules: ex.rules}
+		cases[i] = selectCase{name: strings.Join(ex.rules, " "), rules: ex.rules}
 		for _, l := range strings.Fields(ex.streams) {
 			cases[i].streams = append(cases[i].streams, readme[l])
 		}
@@ -404,7 +432,7 @@ func TestResolveExamples(t *testing.T) {
 			cases[i].pairs = append(cases[i].pairs, [2]string{readme[p[:1]], readme[p[1:]]})
 		}
 	}
-	runResolve(t, st, cases)
+	runSelect(t, st, cases)
 
 	errExamples := []struct{ rule, want string }{
 		{`{"references": ["BTCUSDT:1h:intraday"]}`, `no stream has ID "BTCUSDT:1h:intraday"`},
@@ -412,69 +440,11 @@ func TestResolveExamples(t *testing.T) {
 	}
 	for _, ex := range errExamples {
 		t.Run(ex.rule, func(t *testing.T) {
-			c := rules(t, ex.rule)
-			errs := errList(c.Validate())
+			f, errs := withRules(ex.rule)
 			if len(errs) == 0 {
-				_, errs = c.resolve(st)
+				_, _, errs = f.Select(entryAt, st)
 			}
 			wantErrs(t, errs, ex.want)
-		})
-	}
-}
-
-/*
-TestRulesFactory covers building through reg.Universes: a valid universe resolves over the injected
-table; an unknown option, joined shape errors and joined unmatched names are each its stage's errors;
-a missing table is an error.
-*/
-func TestRulesFactory(t *testing.T) {
-	st := testStreams()
-	create := func(t *testing.T, js string, withStreams bool) (proto.Universe, error) {
-		t.Helper()
-		var opts map[string]any
-		if err := json.Unmarshal([]byte(js), &opts); err != nil {
-			t.Fatalf("options %s: %v", js, err)
-		}
-		if withStreams {
-			opts["_streams"] = st
-		}
-		return reg.Universes.Create(RulesID, opts)
-	}
-
-	t.Run("resolves over _streams", func(t *testing.T) {
-		u, err := create(t, `{"rules": [{"symbol": ["ETHBTC"]}]}`, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if want := []int{mustIndex(t, st, ethbtc)}; u.Streams != st || !slices.Equal(u.Index, want) {
-			t.Errorf("universe %+v, want index %v over the injected table", u, want)
-		}
-	})
-
-	cases := []struct {
-		name        string
-		opts        string
-		withStreams bool
-		want        []string
-	}{
-		{"an unknown option", `{"rules": [{"refrences": ["BTCUSDT:1h:kraken"]}]}`, true,
-			[]string{`json: unknown field "refrences"`}},
-		{"the provider filter, renamed data", `{"rules": [{"provider": ["binance"]}]}`, true,
-			[]string{`json: unknown field "provider"`}},
-		{"shape errors, joined", `{"rules": [{"symbol": []}, {"references": ["x"], "pairs": "*"}]}`, true,
-			[]string{"rules[0].symbol: empty list", "rules[1]: references and pairs are exclusive"}},
-		{"unmatched names, joined", `{"rules": [{"references": ["BTCUSDT", "SOLUSDT:1h:kraken"]}]}`, true,
-			[]string{`rules[0].references[0]: no stream has ID "BTCUSDT"`,
-				`rules[0].references[1]: no stream has ID "SOLUSDT:1h:kraken"`}},
-		{"no stream table", `{"rules": [{}]}`, false, []string{`missing dependency "_streams"`}},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := create(t, tc.opts, tc.withStreams)
-			if err == nil {
-				t.Fatal("Create succeeded, want errors")
-			}
-			wantErrs(t, errList(err), tc.want...)
 		})
 	}
 }

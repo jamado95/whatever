@@ -50,7 +50,7 @@ func (s Stream) ID() string {
 }
 
 // Streams is the stream table: direct streams first, then derived, each group sorted by ID. It is
-// never written after NewStreams; universes hold it by pointer.
+// never written after NewStreams.
 type Streams struct {
 	Stride  int64 // ms per column: the finest direct timeframe
 	All     []Stream

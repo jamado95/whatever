@@ -22,7 +22,6 @@ import (
 	_ "whatever/internal/domains/market"
 	_ "whatever/internal/domains/provider"
 	_ "whatever/internal/domains/risk"
-	_ "whatever/internal/domains/universe"
 	_ "whatever/internal/engine"
 )
 

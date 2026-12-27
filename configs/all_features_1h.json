@@ -53,25 +53,11 @@
     },
     {
       "type": "corr",
-      "universe": "usdt_vs_btcusdt",
-      "variants": [
-        {"period": 100}
-      ]
-    }
-  ],
-  "universes": [
-    {
-      "name": "binance_usdt",
-      "type": "rules",
-      "rules": [
-        {"symbol": ["*USDT"]}
-      ]
-    },
-    {
-      "name": "usdt_vs_btcusdt",
-      "type": "rules",
       "rules": [
         {"references": ["BTCUSDT:1h:binance"], "symbol": ["*USDT"]}
+      ],
+      "variants": [
+        {"period": 100}
       ]
     }
   ],

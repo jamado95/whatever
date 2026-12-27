@@ -81,21 +81,25 @@ func variantID(base string, params any) string {
 }
 
 /*
-sameBars checks the universe the composition root injects as _universe: nil without one, otherwise an
-error counting its pairs whose ends differ in bar length (Period × Window) and naming the first, with
-their timeframes. Such a pair has no common bars, so a pair feature reading history calls it in its
-factory.
+sameBars checks the pairs the composition root injects as _pairs, over the stream table in _streams: nil
+without them, otherwise an error counting those whose ends differ in bar length (Period × Window) and
+naming the first, with their timeframes. Such a pair has no common bars, so a pair feature reading
+history calls it in its factory.
 */
 func sameBars(opts map[string]any) error {
-	u, ok, err := config.OptDep[proto.Universe](opts, "_universe")
+	pairs, ok, err := config.OptDep[[][2]int](opts, "_pairs")
 	if err != nil || !ok {
+		return err
+	}
+	st, err := config.Dep[*proto.Streams](opts, "_streams")
+	if err != nil {
 		return err
 	}
 
 	var first [2]int
 	n := 0
-	for _, p := range u.Pairs {
-		a, b := u.Streams.All[p[0]], u.Streams.All[p[1]]
+	for _, p := range pairs {
+		a, b := st.All[p[0]], st.All[p[1]]
 		if a.Period*a.Window != b.Period*b.Window {
 			if n == 0 {
 				first = p
@@ -107,9 +111,9 @@ func sameBars(opts map[string]any) error {
 		return nil
 	}
 
-	a, b := u.Streams.All[first[0]], u.Streams.All[first[1]]
+	a, b := st.All[first[0]], st.All[first[1]]
 	return fmt.Errorf("pairs must share a bar length, but %d of %d do not; the first: %s (%s) and %s (%s)",
-		n, len(u.Pairs), a.ID(), a.Timeframe, b.ID(), b.Timeframe)
+		n, len(pairs), a.ID(), a.Timeframe, b.ID(), b.Timeframe)
 }
 
 /*

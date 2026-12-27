@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"path"
 	"strings"
 	"time"
 )
@@ -44,9 +43,7 @@ func Decode(opts map[string]any, dst any) error {
 		return fmt.Errorf("re-encoding options: %w", err)
 	}
 
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
+	if err := decodeStrict(raw, dst); err != nil {
 		return err
 	}
 
@@ -55,6 +52,13 @@ func Decode(opts map[string]any, dst any) error {
 	}
 
 	return nil
+}
+
+// decodeStrict decodes raw into dst, an unknown field being an error.
+func decodeStrict(raw []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
 }
 
 // OptionsKey is the engine block key holding engine-specific tuning. It is
@@ -110,14 +114,6 @@ func OptDep[T any](opts map[string]any, key string) (T, bool, error) {
 		return zero, false, fmt.Errorf("dependency %q is %T, want %T", key, v, zero)
 	}
 	return dep, true, nil
-}
-
-// CheckGlob returns an error, prefixed at, for a glob path.Match cannot read.
-func CheckGlob(at, glob string) error {
-	if _, err := path.Match(glob, ""); err != nil {
-		return fmt.Errorf("%s: invalid glob %q", at, glob)
-	}
-	return nil
 }
 
 // Duration is a time.Duration that decodes from a Go duration string such as

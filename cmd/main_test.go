@@ -183,18 +183,17 @@ func TestParts(t *testing.T) {
 	}
 }
 
-func TestBuildReportsUniverseErrors(t *testing.T) {
+func TestBuildReportsRuleErrors(t *testing.T) {
 	cfg := &config.Config{
-		Data:     []config.DataConfig{dataEntry("binance", btc, proto.Timeframe1h)},
-		Features: []config.FeatureConfig{{Type: "ghost_feature", Universe: "btc"}},
-		Universes: []config.UniverseConfig{
-			rulesUniverse("btc", map[string]any{"references": []string{"BTCUSDT:1h:ghost"}}),
+		Data: []config.DataConfig{dataEntry("binance", btc, proto.Timeframe1h)},
+		Features: []config.FeatureConfig{
+			{Type: "ghost_feature", Rules: []config.Rule{{References: []string{"BTCUSDT:1h:ghost"}}}},
 		},
 		Engine: config.EngineConfig{Type: "data_logger"},
 	}
 	_, errs := build(cfg, testLogger())
 	for _, want := range []string{
-		`universe "btc": rules[0].references[0]: no stream has ID "BTCUSDT:1h:ghost"`,
+		`features[0] (ghost_feature).rules[0].references[0]: no stream has ID "BTCUSDT:1h:ghost"`,
 		`features[0] (ghost_feature): type not registered`,
 	} {
 		if !hasError(errs, want) {

@@ -59,19 +59,12 @@
     },
     {
       "type": "corr",
-      "universe": "same_bar",
-      "variants": [
-        { "period": 100 }
-      ]
-    }
-  ],
-  "universes": [
-    {
-      "name": "same_bar",
-      "type": "rules",
       "rules": [
         { "pairs": "*", "timeframe": ["5m"] },
         { "pairs": "*", "timeframe": ["1h"] }
+      ],
+      "variants": [
+        { "period": 100 }
       ]
     }
   ],

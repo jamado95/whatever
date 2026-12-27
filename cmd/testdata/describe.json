@@ -17,14 +17,10 @@
   "features": [
     { "type": "engulfing_candle" },
     { "type": "returns", "variants": [{ "period": 1 }] },
-    { "type": "rsi", "universe": "btc_5m", "variants": [{ "period": 14 }] },
+    { "type": "rsi", "rules": [{ "symbol": ["BTCUSDT"], "timeframe": ["5m"] }], "variants": [{ "period": 14 }] },
     { "type": "zscore", "variants": [{ "period": 50 }] },
-    { "type": "corr", "universe": "pairs_5m", "variants": [{ "period": 100 }] },
+    { "type": "corr", "rules": [{ "pairs": "*", "timeframe": ["5m"] }], "variants": [{ "period": 100 }] },
     { "type": "sma", "disabled": true, "variants": [{ "period": 20 }] }
-  ],
-  "universes": [
-    { "name": "btc_5m", "type": "rules", "rules": [{ "symbol": ["BTCUSDT"], "timeframe": ["5m"] }] },
-    { "name": "pairs_5m", "type": "rules", "rules": [{ "pairs": "*", "timeframe": ["5m"] }] }
   ],
   "engine": {
     "type": "data_logger",

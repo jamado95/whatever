@@ -14,11 +14,10 @@ import (
 
 // components holds every instantiated component, keyed the way wiring resolves them.
 type components struct {
-	streams   *proto.Streams            // built once from the data entries; nil when one failed, or without any
-	providers []proto.DataProvider      // one instance per direct stream, by its index; nil without streams
-	features  []feature.Spec            // the feature engine's variants, from reg.Features
-	universes map[string]proto.Universe // the universes built without error, by name
-	exporter  proto.Exporter            // nil when absent or disabled
+	streams   *proto.Streams       // built once from the data entries; nil when one failed, or without any
+	providers []proto.DataProvider // one instance per direct stream, by its index; nil without streams
+	features  []feature.Spec       // the feature engine's variants, from reg.Features
+	exporter  proto.Exporter       // nil when absent or disabled
 }
 
 // instantiate constructs every enabled component from the registries,
@@ -27,20 +26,12 @@ type components struct {
 // the same pass.
 func instantiate(cfg *config.Config, log *logger.Logger) (*components, []error) {
 	var errs []error
-	c := &components{
-		universes: make(map[string]proto.Universe),
-	}
+	c := &components{}
 
-	// 0. Data entries: the stream table and its providers, then, given a table, the universes built from
-	// the registry over it; feature specs use only those built.
+	// 0. Data entries: the stream table and its providers
 	errs = append(errs, c.addData(cfg.Data, log)...)
-	if c.streams != nil {
-		for _, uc := range cfg.Universes {
-			errs = append(errs, c.addUniverse(uc, cfg.Features)...)
-		}
-	}
 
-	// 1. Feature specs: the feature engine's variants
+	// 1. Feature specs: the feature engine's variants, each where its entry's rules place it
 	for i, fc := range cfg.Features {
 		errs = append(errs, c.addFeature(i, fc, log)...)
 	}
@@ -134,81 +125,6 @@ func (c *components) addData(cfg []config.DataConfig, log *logger.Logger) []erro
 	return nil
 }
 
-/*
-addUniverse builds cfg from reg.Universes over the stream table, validates the universe it returns
-and keeps it in c.universes when both pass. A universe an enabled feature of fcfg names that selects
-no stream is an error. Errors are prefixed universe "name", a joined one per part: Load has validated
-the name.
-*/
-func (c *components) addUniverse(cfg config.UniverseConfig, fcfg []config.FeatureConfig) []error {
-	if !reg.Universes.Has(cfg.Type) {
-		return []error{fmt.Errorf("universe %q: type %q not registered", cfg.Name, cfg.Type)}
-	}
-
-	opts := make(map[string]any, len(cfg.Opts)+1)
-	maps.Copy(opts, cfg.Opts)
-	opts["_streams"] = c.streams
-
-	// a factory's joined error per part, then what the universe it returns breaks of its contract
-	u, err := reg.Universes.Create(cfg.Type, opts)
-	var verrs []error
-	if err != nil {
-		verrs = parts(err)
-	} else {
-		verrs = u.Validate()
-	}
-	if len(verrs) > 0 {
-		errs := make([]error, len(verrs))
-		for i, e := range verrs {
-			errs[i] = fmt.Errorf("universe %q: %w", cfg.Name, e)
-		}
-		return errs
-	}
-
-	// an unmatched name already explains an empty universe
-	for _, f := range fcfg {
-		if !f.Disabled && f.Universe == cfg.Name && len(u.Index) == 0 {
-			return []error{fmt.Errorf("universe %q: selects no streams", cfg.Name)}
-		}
-	}
-
-	c.universes[cfg.Name] = u
-	return nil
-}
-
-/*
-withUniverse returns a copy of a feature variant's opts with universe name, as addUniverse built it,
-under _universe, for factories checking its streams or pairs. Without a name, or for one that failed
-to resolve, it returns opts.
-*/
-func (c *components) withUniverse(name string, opts map[string]any) map[string]any {
-	u, ok := c.universes[name]
-	if name == "" || !ok {
-		return opts
-	}
-	out := make(map[string]any, len(opts)+1)
-	maps.Copy(out, opts)
-	out["_universe"] = u
-	return out
-}
-
-// selected returns the streams and pairs of universe name, every stream and no pair without one. It is
-// false without a stream table or on a universe that failed to resolve, either already reported.
-func (c *components) selected(name string) (streams []int, pairs [][2]int, ok bool) {
-	if c.streams == nil {
-		return nil, nil, false
-	}
-	if name == "" {
-		streams = make([]int, len(c.streams.All))
-		for i := range streams {
-			streams[i] = i
-		}
-		return streams, nil, true
-	}
-	u, ok := c.universes[name]
-	return u.Index, u.Pairs, ok
-}
-
 // coordinates is a spec's At: pairs for a pair feature, otherwise streams.
 func coordinates(pair bool, streams []int, pairs [][2]int) [][2]int {
 	if pair {
@@ -223,10 +139,11 @@ func coordinates(pair bool, streams []int, pairs [][2]int) [][2]int {
 
 /*
 addFeature builds feature entry i, if enabled: its variants from reg.Features, each validated, as specs
-on the streams or pairs of the entry's universe (selected). An entry without variants is one without
-options. On a resolved universe, each variant's options carry it (withUniverse). A pair feature without
-a pair to run on is an error, once per entry; where selected is false, variants are only checked. Errors
-are prefixed features[i] (type), then .variants[j] for a variant given.
+on the streams or pairs its rules select from the stream table. An entry without variants is one without
+options. Each variant's options are a copy carrying the table as _streams and the pairs as _pairs, for
+factories checking them. A pair feature without a pair to run on is an error, once per entry. Without a
+table, or with an error in the rules, variants get neither and are only checked. Errors are prefixed
+features[i] (type), then .rules[j] or .variants[j].
 */
 func (c *components) addFeature(i int, cfg config.FeatureConfig, log *logger.Logger) []error {
 	if cfg.Disabled {
@@ -234,12 +151,19 @@ func (c *components) addFeature(i int, cfg config.FeatureConfig, log *logger.Log
 		return nil
 	}
 	at := config.FeaturePath(i, cfg.Type)
+	var (
+		streams []int
+		pairs   [][2]int
+		errs    []error
+	)
+	if c.streams != nil {
+		streams, pairs, errs = cfg.Select(at, c.streams)
+	}
+	selected := c.streams != nil && len(errs) == 0
 	if !reg.Features.Has(cfg.Type) {
-		return []error{fmt.Errorf("%s: type not registered", at)}
+		return append(errs, fmt.Errorf("%s: type not registered", at))
 	}
 
-	var errs []error
-	streams, pairs, ok := c.selected(cfg.Universe)
 	noPair := false
 	variants := []map[string]any{nil}
 	if len(cfg.Variants) != 0 {
@@ -247,7 +171,13 @@ func (c *components) addFeature(i int, cfg config.FeatureConfig, log *logger.Log
 	}
 
 	for j, opts := range variants {
-		f, err := reg.Features.Create(cfg.Type, c.withUniverse(cfg.Universe, opts))
+		vopts := make(map[string]any, len(opts)+2)
+		maps.Copy(vopts, opts)
+		if selected {
+			vopts["_streams"], vopts["_pairs"] = c.streams, pairs
+		}
+
+		f, err := reg.Features.Create(cfg.Type, vopts)
 		if err == nil {
 			err = f.Validate()
 		}
@@ -259,7 +189,7 @@ func (c *components) addFeature(i int, cfg config.FeatureConfig, log *logger.Log
 			errs = append(errs, fmt.Errorf("%s: %w", vat, err))
 			continue
 		}
-		if !ok {
+		if !selected {
 			continue
 		}
 		if f.Pair && len(pairs) == 0 {
