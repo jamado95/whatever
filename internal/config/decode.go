@@ -43,9 +43,7 @@ func Decode(opts map[string]any, dst any) error {
 		return fmt.Errorf("re-encoding options: %w", err)
 	}
 
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
+	if err := decodeStrict(raw, dst); err != nil {
 		return err
 	}
 
@@ -54,6 +52,13 @@ func Decode(opts map[string]any, dst any) error {
 	}
 
 	return nil
+}
+
+// decodeStrict decodes raw into dst, an unknown field being an error.
+func decodeStrict(raw []byte, dst any) error {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	return dec.Decode(dst)
 }
 
 // OptionsKey is the engine block key holding engine-specific tuning. It is

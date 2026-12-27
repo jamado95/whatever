@@ -243,9 +243,21 @@ func init() {
 	}
 }
 
-// spec is f as a variant of typ on universe u, "" for none.
-func spec(typ, u string, f feature.Feature) feature.Spec {
-	return feature.Spec{Type: typ, Universe: u, Feature: f}
+// spec is f as a variant of typ at each coordinate, every stream of the test table without any.
+func spec(typ string, f feature.Feature, ats ...[2]int) feature.Spec {
+	if len(ats) == 0 {
+		ats = everyStream(testStreams())
+	}
+	return feature.Spec{Type: typ, Feature: f, At: ats}
+}
+
+// everyStream is the coordinate of each stream of st.
+func everyStream(st *proto.Streams) [][2]int {
+	ats := make([][2]int, len(st.All))
+	for i := range ats {
+		ats[i] = stream(i)
+	}
+	return ats
 }
 
 // variant is a feature type's options.
@@ -309,11 +321,12 @@ const (
 
 // testStreams is BTCUSDT 5m deriving 1h, BTCUSDT 1h and ETHUSDT 5m.
 func testStreams() *proto.Streams {
-	return proto.NewStreams([]proto.Subscription{
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m",
-			Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
+	return proto.NewStreams([]proto.Stream{
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m"},
 		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"},
 		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "eth_5m"},
+	}, map[string]map[proto.Timeframe]proto.TimeframeDerivationSet{
+		"btc_5m": {proto.Timeframe5m: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
 	})
 }
 

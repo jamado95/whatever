@@ -22,7 +22,7 @@ import (
 // temp dir.
 type Sample struct {
 	Start, End time.Time
-	files      map[series]string
+	dir        string // holds <symbol>-<timeframe>.csv per series
 }
 
 // series is a symbol's timeframe in the dataset.
@@ -64,27 +64,21 @@ func ReferenceOf(t testing.TB, symbols []string, tfs ...proto.Timeframe) *Sample
 	end := start.AddDate(0, 4, 0)
 	t.Logf("sample %s … %s", start.Format(time.DateOnly), end.Format(time.DateOnly))
 
-	s := &Sample{Start: start, End: end, files: make(map[series]string, len(all))}
+	s := &Sample{Start: start, End: end, dir: t.TempDir()}
 	for _, k := range all {
-		file := filepath.Join(t.TempDir(), k.symbol+"-"+string(k.tf)+".csv")
+		file := filepath.Join(s.dir, k.symbol+"-"+string(k.tf)+".csv")
 		sampleCSV(t, src(k), file, start.UnixMilli(), end.UnixMilli())
-		s.files[k] = file
 	}
 	return s
 }
 
-// Provider is a binance_csv provider over sub's symbol and timeframe in the sample, initialised for sub.
-func (s *Sample) Provider(t testing.TB, sub proto.Subscription) proto.DataProvider {
+// Provider is a binance_csv provider over the sample's files, unopened: the data layer opens it, for one
+// of the sampled symbols and timeframes.
+func (s *Sample) Provider(t testing.TB) proto.DataProvider {
 	t.Helper()
-	file, ok := s.files[series{sub.Symbol, sub.Timeframe}]
-	if !ok {
-		t.Fatalf("datatest: %s %s not sampled", sub.Symbol, sub.Timeframe)
-	}
+	file := filepath.Join(s.dir, "{symbol}-{timeframe}.csv")
 	p, err := reg.Providers.Create(provider.BinanceCSVID, map[string]any{"file": file})
 	if err != nil {
-		t.Fatal(err)
-	}
-	if err := p.Init(sub); err != nil { // the engine's part
 		t.Fatal(err)
 	}
 	return p

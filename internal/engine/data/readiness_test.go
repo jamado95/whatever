@@ -119,7 +119,7 @@ func TestReadiness(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newFixtureWith(t, testSubs(), 20, 600)
+			f := newFixtureWith(t, testDirects(), 20, 600)
 			want := frames(f.buf, tt.want...)
 			for i, order := range orders(stageAll(f, tt.cols)) {
 				r := newReadiness(f.buf)
@@ -185,7 +185,7 @@ func TestReadinessHold(t *testing.T) {
 // TestReadinessRun covers the stage: it emits step's frames in order and closes once its input does.
 func TestReadinessRun(t *testing.T) {
 	const d = day0
-	f := newFixtureWith(t, testSubs(), 20, 600)
+	f := newFixtureWith(t, testDirects(), 20, 600)
 	s5m, s1h, s1d := f.idx(idBTC5m), f.idx(idBTC1h), f.idx(idETH1d)
 	seqs := stageAll(f, map[int][]int64{s5m: span(d, d+24, 1), s1h: span(d, d+24, 12), s1d: {d}})
 
@@ -208,25 +208,25 @@ func TestReadinessRun(t *testing.T) {
 func TestReadinessCapacity(t *testing.T) {
 	tests := []struct {
 		name     string
-		subs     []proto.Subscription
+		directs  []directStream
 		headroom int64
 		want     int
 	}{
-		{"a coarse stream beyond headroom: 1d, 2 spare × 288", testSubs(), 4, 576},
+		{"a coarse stream beyond headroom: 1d, 2 spare × 288", testDirects(), 4, 576},
 		{"1h, 12 spare × 12, over 5m's 129",
-			[]proto.Subscription{
-				sub("BTCUSDT", proto.Timeframe5m, "btc_5m"),
-				sub("BTCUSDT", proto.Timeframe1h, "btc_1h"),
+			[]directStream{
+				direct("BTCUSDT", proto.Timeframe5m, "btc_5m"),
+				direct("BTCUSDT", proto.Timeframe1h, "btc_1h"),
 			}, 128, 144},
 		{"same period: headroom + 1",
-			[]proto.Subscription{
-				sub("BTCUSDT", proto.Timeframe5m, "btc_5m"),
-				sub("ETHUSDT", proto.Timeframe5m, "eth_5m"),
+			[]directStream{
+				direct("BTCUSDT", proto.Timeframe5m, "btc_5m"),
+				direct("ETHUSDT", proto.Timeframe5m, "eth_5m"),
 			}, 200, 201},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			f := newFixtureWith(t, tt.subs, 20, tt.headroom)
+			f := newFixtureWith(t, tt.directs, 20, tt.headroom)
 			in := make(chan evaluate)
 			close(in)
 			if out := newReadiness(f.buf).run(in); cap(out) != tt.want {
@@ -243,9 +243,9 @@ hold full history, the output holds every frame align resolved past the engine's
 */
 func TestReadinessBacklog(t *testing.T) {
 	const d, lead = day0, 201
-	f := newFixtureWith(t, []proto.Subscription{
-		sub("BTCUSDT", proto.Timeframe5m, "btc_5m"),
-		sub("ETHUSDT", proto.Timeframe5m, "eth_5m"),
+	f := newFixtureWith(t, []directStream{
+		direct("BTCUSDT", proto.Timeframe5m, "btc_5m"),
+		direct("ETHUSDT", proto.Timeframe5m, "eth_5m"),
 	}, 20, 200)
 
 	g := newGate()
@@ -297,11 +297,11 @@ consumes every event as the engine would. ns/evaluate is the time per column div
 func BenchmarkReadiness(b *testing.B) {
 	for _, n := range []int{10, 100, 1000} {
 		b.Run(fmt.Sprintf("n=%d", n), func(b *testing.B) {
-			subs := make([]proto.Subscription, n)
-			for i := range subs {
-				subs[i] = sub(fmt.Sprintf("S%04d", i), proto.Timeframe1m, "bench")
+			directs := make([]directStream, n)
+			for i := range directs {
+				directs[i] = direct(fmt.Sprintf("S%04d", i), proto.Timeframe1m, "bench")
 			}
-			buf, err := newFrameBuffer(proto.NewStreams(subs), 1, defaultHeadroom)
+			buf, err := newFrameBuffer(table(directs), 1, defaultHeadroom)
 			if err != nil {
 				b.Fatal(err)
 			}

@@ -14,20 +14,17 @@ normalise, then align, one goroutine each. The live lane (iteration 2) adds the 
 between normalise and align.
 */
 type lane struct {
-	provider  proto.DataProvider // initialised by the engine
-	data      <-chan proto.MarketData
-	errs      <-chan error
+	provider  proto.DataProvider // opened by run
+	asset     proto.Asset        // the stream's, opened by its provider
+	id        string             // the stream's ID
+	log       *logger.Logger     // the layer's, with the stream
 	normalise *normaliser
 	align     *aligner
 	closing   *sync.WaitGroup // the layer's: done once the provider is closed
 }
 
-func (ln *lane) Subscription() proto.Subscription {
-	return ln.provider.Subscription()
-}
-
-// newLane builds direct stream s's lane over its initialised provider; its align stage waits on g for
-// ring capacity.
+// newLane builds direct stream s's lane over its provider; its align stage waits on g for ring
+// capacity.
 func newLane(
 	buf *FrameBuffer,
 	g *gate,
@@ -36,11 +33,12 @@ func newLane(
 	closing *sync.WaitGroup,
 	log *logger.Logger,
 ) *lane {
-	data, errs := p.Streams()
+	st := buf.streams.All[s]
 	return &lane{
 		provider:  p,
-		data:      data,
-		errs:      errs,
+		asset:     proto.Asset{Symbol: st.Symbol, Timeframe: st.Timeframe},
+		id:        st.ID(),
+		log:       log.With("stream", st.ID()),
 		normalise: newNormaliser(buf.streams, s, log),
 		align:     newAligner(buf, g, s),
 		closing:   closing,
@@ -48,12 +46,13 @@ func newLane(
 }
 
 /*
-run starts the lane's provider, then chains normalise and align over its output; it returns the
-lane's evaluates and the provider's errors. Once ctx is done the provider is closed. Nothing runs if
-the provider fails to start.
+run opens the lane's provider with its asset, then chains normalise and align over its data; it
+returns the lane's evaluates and the provider's errors. Once ctx is done the provider is closed.
+Nothing runs if the provider fails to open.
 */
 func (ln *lane) run(ctx context.Context) (<-chan evaluate, <-chan error, error) {
-	if err := ln.provider.Start(); err != nil {
+	data, errs, err := ln.provider.Open(ln.asset)
+	if err != nil {
 		return nil, nil, err
 	}
 
@@ -65,6 +64,6 @@ func (ln *lane) run(ctx context.Context) (<-chan evaluate, <-chan error, error) 
 	})
 
 	// ingestion -> normalise -> align
-	composition := ln.align.run(ln.normalise.run(ln.data))
-	return composition, ln.errs, nil
+	composition := ln.align.run(ln.normalise.run(data))
+	return composition, errs, nil
 }

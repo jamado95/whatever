@@ -45,9 +45,9 @@ func (f Feature) Validate() error {
 
 // Spec is one configured variant: what the composition root builds from a feature entry.
 type Spec struct {
-	Type     string  // the entry's type: the base ID other types' Deps name
-	Universe string  // the entry's universe; "" runs a single-stream feature on every stream
-	Feature  Feature // the variant reg.Features built from the entry's options
+	Type    string   // the entry's type: the base ID other types' Deps name
+	Feature Feature  // the variant reg.Features built from the entry's options
+	At      [][2]int // where it runs: {stream, -1} each, or a pair a < b each for a pair feature
 }
 
 /*

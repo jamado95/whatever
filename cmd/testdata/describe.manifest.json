@@ -1,21 +1,38 @@
 {
   "version": 1,
   "config": {
-    "providers": [
+    "data": [
       {
-        "type": "binance_csv",
-        "name": "btc_5m",
-        "file": "./testdata/BTCUSDT-5m.csv"
+        "name": "btc",
+        "provider": {
+          "type": "binance_csv",
+          "file": "./testdata/{symbol}-{timeframe}.csv"
+        },
+        "symbol": [
+          "BTCUSDT"
+        ],
+        "timeframe": [
+          "5m",
+          "1d"
+        ],
+        "derive": {
+          "5m": [
+            "1h"
+          ]
+        }
       },
       {
-        "type": "binance_csv",
-        "name": "btc_1d",
-        "file": "./testdata/BTCUSDT-1d.csv"
-      },
-      {
-        "type": "binance_csv",
-        "name": "eth_5m",
-        "file": "./testdata/ETHUSDT-5m.csv"
+        "name": "eth",
+        "provider": {
+          "type": "binance_csv",
+          "file": "./testdata/{symbol}-{timeframe}.csv"
+        },
+        "symbol": [
+          "ETH*"
+        ],
+        "timeframe": [
+          "5m"
+        ]
       }
     ],
     "features": [
@@ -32,7 +49,16 @@
       },
       {
         "type": "rsi",
-        "universe": "btc_5m",
+        "rules": [
+          {
+            "symbol": [
+              "BTCUSDT"
+            ],
+            "timeframe": [
+              "5m"
+            ]
+          }
+        ],
         "variants": [
           {
             "period": 14
@@ -49,7 +75,14 @@
       },
       {
         "type": "corr",
-        "universe": "pairs_5m",
+        "rules": [
+          {
+            "pairs": "*",
+            "timeframe": [
+              "5m"
+            ]
+          }
+        ],
         "variants": [
           {
             "period": 100
@@ -64,54 +97,6 @@
             "period": 20
           }
         ]
-      }
-    ],
-    "universes": [
-      {
-        "name": "btc_5m",
-        "type": "rules",
-        "rules": [
-          {
-            "symbol": [
-              "BTCUSDT"
-            ],
-            "timeframe": [
-              "5m"
-            ]
-          }
-        ]
-      },
-      {
-        "name": "pairs_5m",
-        "type": "rules",
-        "rules": [
-          {
-            "pairs": "*",
-            "timeframe": [
-              "5m"
-            ]
-          }
-        ]
-      }
-    ],
-    "subscriptions": [
-      {
-        "symbol": "BTCUSDT",
-        "timeframe": "5m",
-        "provider": "btc_5m",
-        "derive": [
-          "1h"
-        ]
-      },
-      {
-        "symbol": "BTCUSDT",
-        "timeframe": "1d",
-        "provider": "btc_1d"
-      },
-      {
-        "symbol": "ETHUSDT",
-        "timeframe": "5m",
-        "provider": "eth_5m"
       }
     ],
     "engine": {
@@ -141,74 +126,51 @@
     "stride_ms": 300000,
     "streams": [
       {
-        "id": "BTCUSDT:1d:btc_1d",
+        "id": "BTCUSDT:1d:btc",
         "symbol": "BTCUSDT",
         "timeframe": "1d",
-        "provider": "btc_1d",
+        "provider": "btc",
         "kind": "direct",
         "source": "",
         "period": 288,
         "window": 1
       },
       {
-        "id": "BTCUSDT:5m:btc_5m",
+        "id": "BTCUSDT:5m:btc",
         "symbol": "BTCUSDT",
         "timeframe": "5m",
-        "provider": "btc_5m",
+        "provider": "btc",
         "kind": "direct",
         "source": "",
         "period": 1,
         "window": 1
       },
       {
-        "id": "ETHUSDT:5m:eth_5m",
+        "id": "ETHUSDT:5m:eth",
         "symbol": "ETHUSDT",
         "timeframe": "5m",
-        "provider": "eth_5m",
+        "provider": "eth",
         "kind": "direct",
         "source": "",
         "period": 1,
         "window": 1
       },
       {
-        "id": "BTCUSDT:1h:derived_BTCUSDT:5m:btc_5m",
+        "id": "BTCUSDT:1h:derived_BTCUSDT:5m:btc",
         "symbol": "BTCUSDT",
         "timeframe": "1h",
-        "provider": "btc_5m",
+        "provider": "btc",
         "kind": "derived",
-        "source": "BTCUSDT:5m:btc_5m",
+        "source": "BTCUSDT:5m:btc",
         "period": 1,
         "window": 12
       }
     ],
-    "universes": {
-      "btc_5m": {
-        "name": "btc_5m",
-        "streams": [
-          "BTCUSDT:5m:btc_5m"
-        ],
-        "pairs": []
-      },
-      "pairs_5m": {
-        "name": "pairs_5m",
-        "streams": [
-          "BTCUSDT:5m:btc_5m",
-          "ETHUSDT:5m:eth_5m"
-        ],
-        "pairs": [
-          [
-            "BTCUSDT:5m:btc_5m",
-            "ETHUSDT:5m:eth_5m"
-          ]
-        ]
-      }
-    },
     "features": {
       "corr_100-returns_1": {
         "id": "corr_100-returns_1",
         "type": "corr",
         "variant": "corr_100",
-        "universe": "pairs_5m",
         "pair": true,
         "lookback": 100,
         "value": {
@@ -219,8 +181,8 @@
         },
         "pairs": [
           [
-            "BTCUSDT:5m:btc_5m",
-            "ETHUSDT:5m:eth_5m"
+            "BTCUSDT:5m:btc",
+            "ETHUSDT:5m:eth"
           ]
         ]
       },
@@ -228,24 +190,22 @@
         "id": "engulfing_candle",
         "type": "engulfing_candle",
         "variant": "engulfing_candle",
-        "universe": "",
         "pair": false,
         "lookback": 2,
         "value": {
           "kind": "int"
         },
         "streams": [
-          "BTCUSDT:1d:btc_1d",
-          "BTCUSDT:5m:btc_5m",
-          "ETHUSDT:5m:eth_5m",
-          "BTCUSDT:1h:derived_BTCUSDT:5m:btc_5m"
+          "BTCUSDT:1d:btc",
+          "BTCUSDT:5m:btc",
+          "ETHUSDT:5m:eth",
+          "BTCUSDT:1h:derived_BTCUSDT:5m:btc"
         ]
       },
       "returns_1": {
         "id": "returns_1",
         "type": "returns",
         "variant": "returns_1",
-        "universe": "",
         "pair": false,
         "lookback": 2,
         "value": {
@@ -256,34 +216,32 @@
           ]
         },
         "streams": [
-          "BTCUSDT:1d:btc_1d",
-          "BTCUSDT:5m:btc_5m",
-          "ETHUSDT:5m:eth_5m",
-          "BTCUSDT:1h:derived_BTCUSDT:5m:btc_5m"
+          "BTCUSDT:1d:btc",
+          "BTCUSDT:5m:btc",
+          "ETHUSDT:5m:eth",
+          "BTCUSDT:1h:derived_BTCUSDT:5m:btc"
         ]
       },
       "rsi_14": {
         "id": "rsi_14",
         "type": "rsi",
         "variant": "rsi_14",
-        "universe": "btc_5m",
         "pair": false,
         "lookback": 15,
         "value": {
           "kind": "float"
         },
         "streams": [
-          "BTCUSDT:1d:btc_1d",
-          "BTCUSDT:5m:btc_5m",
-          "ETHUSDT:5m:eth_5m",
-          "BTCUSDT:1h:derived_BTCUSDT:5m:btc_5m"
+          "BTCUSDT:1d:btc",
+          "BTCUSDT:5m:btc",
+          "ETHUSDT:5m:eth",
+          "BTCUSDT:1h:derived_BTCUSDT:5m:btc"
         ]
       },
       "zscore_50-rsi_14": {
         "id": "zscore_50-rsi_14",
         "type": "zscore",
         "variant": "zscore_50",
-        "universe": "",
         "pair": false,
         "lookback": 50,
         "value": {
@@ -293,10 +251,10 @@
           "rsi": "rsi_14"
         },
         "streams": [
-          "BTCUSDT:1d:btc_1d",
-          "BTCUSDT:5m:btc_5m",
-          "ETHUSDT:5m:eth_5m",
-          "BTCUSDT:1h:derived_BTCUSDT:5m:btc_5m"
+          "BTCUSDT:1d:btc",
+          "BTCUSDT:5m:btc",
+          "ETHUSDT:5m:eth",
+          "BTCUSDT:1h:derived_BTCUSDT:5m:btc"
         ]
       }
     }

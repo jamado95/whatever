@@ -1,0 +1,88 @@
+package proto
+
+import (
+	"encoding/json"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+func TestTimeframeMs(t *testing.T) {
+	for _, tf := range ValidTimeframes() {
+		if got, want := tf.TimeframeMs(), int64(tf.TimeframeS())*1000; got != want {
+			t.Errorf("%s: TimeframeMs = %d, want %d", tf, got, want)
+		}
+	}
+}
+
+/*
+TestTimeframeInvariants checks what code relies on across ValidTimeframes: strictly ascending
+durations, as TimeframeDerivationSet.List assumes; no more timeframes than a TimeframeDerivationSet has
+bits; and each duration dividing the next, so each divides every longer one: the divisibility chain
+stream periods, pair rings and the feature engine's due patterns rely on.
+*/
+func TestTimeframeInvariants(t *testing.T) {
+	tfs := ValidTimeframes()
+	if bits := reflect.TypeFor[TimeframeDerivationSet]().Bits(); len(tfs) > bits {
+		t.Errorf("%d timeframes, more than a TimeframeDerivationSet's %d bits", len(tfs), bits)
+	}
+	for i := 1; i < len(tfs); i++ {
+		prev, cur := tfs[i-1].TimeframeMs(), tfs[i].TimeframeMs()
+		switch {
+		case prev >= cur:
+			t.Errorf("%s (%d ms) is not shorter than %s (%d ms)", tfs[i-1], prev, tfs[i], cur)
+		case cur%prev != 0:
+			t.Errorf("%s (%d ms) does not divide %s (%d ms)", tfs[i-1], prev, tfs[i], cur)
+		}
+	}
+}
+
+func TestTimeframeDerivationSetUnmarshal(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want []Timeframe
+		err  string
+	}{
+		{name: "list", in: `["1h", "1d"]`, want: []Timeframe{Timeframe1h, Timeframe1d}},
+		{name: "ascending regardless of order", in: `["1d", "5m", "1h"]`,
+			want: []Timeframe{Timeframe5m, Timeframe1h, Timeframe1d}},
+		{name: "empty", in: `[]`},
+		{name: "null", in: `null`},
+		{name: "unknown timeframe", in: `["2h"]`, err: "invalid timeframe"},
+		{name: "repeated timeframe", in: `["1h", "1h"]`, err: "repeated"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var s TimeframeDerivationSet
+			err := json.Unmarshal([]byte(c.in), &s)
+			if c.err != "" {
+				if err == nil || !strings.Contains(err.Error(), c.err) {
+					t.Fatalf("err = %v, want one containing %q", err, c.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Unmarshal: %v", err)
+			}
+			if got := s.List(); !slices.Equal(got, c.want) {
+				t.Errorf("List() = %v, want %v", got, c.want)
+			}
+		})
+	}
+}
+
+func TestTimeframeDerivationSetBits(t *testing.T) {
+	s := NewTimeframeDerivationSet(Timeframe1m, Timeframe1d)
+	if s != 1|1<<4 {
+		t.Fatalf("bits = %08b, want 00010001", s)
+	}
+	if !s.Has(Timeframe1m) || !s.Has(Timeframe1d) || s.Has(Timeframe1h) {
+		t.Errorf("Has: got 1m=%v 1d=%v 1h=%v, want true true false",
+			s.Has(Timeframe1m), s.Has(Timeframe1d), s.Has(Timeframe1h))
+	}
+	if s.Has(Timeframe("2h")) {
+		t.Error("Has reports an invalid timeframe")
+	}
+}

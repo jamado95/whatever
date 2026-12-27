@@ -30,12 +30,12 @@ type fixture struct {
 // newFixture is the shared fixture: a 5m grid, BTCUSDT 5m deriving 1h, BTCUSDT 1h deriving 1d,
 // ETHUSDT 1d; lookback 20, headroom 4.
 func newFixture(t *testing.T) fixture {
-	return newFixtureWith(t, testSubs(), 20, 4)
+	return newFixtureWith(t, testDirects(), 20, 4)
 }
 
-func newFixtureWith(t *testing.T, subs []proto.Subscription, lookback int, headroom int64) fixture {
+func newFixtureWith(t *testing.T, directs []directStream, lookback int, headroom int64) fixture {
 	t.Helper()
-	st := proto.NewStreams(subs)
+	st := table(directs)
 	buf, err := newFrameBuffer(st, lookback, headroom)
 	if err != nil {
 		t.Fatalf("newFrameBuffer: %v", err)
@@ -96,7 +96,7 @@ func TestNewFrameBuffer(t *testing.T) {
 	})
 
 	t.Run("lookback 0 keeps one bar, a source its window plus one", func(t *testing.T) {
-		f := newFixtureWith(t, testSubs(), 0, 4)
+		f := newFixtureWith(t, testDirects(), 0, 4)
 		want := map[string]int64{idBTC5m: 13, idBTC1h: 25, idETH1d: 1, idRoll1h: 1, idRoll1d: 1}
 		for id, n := range want {
 			if got := bars(f, id); got != n {
@@ -106,10 +106,10 @@ func TestNewFrameBuffer(t *testing.T) {
 	})
 
 	t.Run("headroom 0 and below the period", func(t *testing.T) {
-		if got := slots(newFixtureWith(t, testSubs(), 20, 0), idETH1d); got != 21 {
+		if got := slots(newFixtureWith(t, testDirects(), 20, 0), idETH1d); got != 21 {
 			t.Errorf("1d with headroom 0: %d slots, want 21", got)
 		}
-		if got := slots(newFixtureWith(t, testSubs(), 20, 0), idBTC5m); got != 21 {
+		if got := slots(newFixtureWith(t, testDirects(), 20, 0), idBTC5m); got != 21 {
 			t.Errorf("5m with headroom 0: %d slots, want 21", got)
 		}
 		if got := slots(newFixture(t), idETH1d); got != 22 {
@@ -118,10 +118,10 @@ func TestNewFrameBuffer(t *testing.T) {
 	})
 
 	t.Run("1m grid rescales period, window and slots", func(t *testing.T) {
-		f := newFixtureWith(t, []proto.Subscription{
-			sub("BTCUSDT", proto.Timeframe1m, "btc_1m", proto.Timeframe1h),
-			sub("BTCUSDT", proto.Timeframe1h, "btc_1h", proto.Timeframe1d),
-			sub("ETHUSDT", proto.Timeframe1d, "eth_1d"),
+		f := newFixtureWith(t, []directStream{
+			direct("BTCUSDT", proto.Timeframe1m, "btc_1m", proto.Timeframe1h),
+			direct("BTCUSDT", proto.Timeframe1h, "btc_1h", proto.Timeframe1d),
+			direct("ETHUSDT", proto.Timeframe1d, "eth_1d"),
 		}, 20, 4)
 		roll1h := "BTCUSDT:1h:derived_BTCUSDT:1m:btc_1m"
 		if p := f.st.All[f.idx(idBTC1h)].Period; p != 60 {
@@ -139,7 +139,7 @@ func TestNewFrameBuffer(t *testing.T) {
 	})
 
 	t.Run("365 days of bars pass, one more fails naming the stream", func(t *testing.T) {
-		st := proto.NewStreams(testSubs())
+		st := table(testDirects())
 		if _, err := newFrameBuffer(st, 365, 4); err != nil {
 			t.Fatalf("365 days: %v", err)
 		}
@@ -150,7 +150,7 @@ func TestNewFrameBuffer(t *testing.T) {
 	})
 
 	t.Run("a derived stream over the cap is named, not its source", func(t *testing.T) {
-		st := proto.NewStreams([]proto.Subscription{sub("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1d)})
+		st := table([]directStream{direct("BTCUSDT", proto.Timeframe5m, "btc_5m", proto.Timeframe1d)})
 		if _, err := newFrameBuffer(st, 365, 4); err != nil {
 			t.Fatalf("365 days: %v", err)
 		}
@@ -161,7 +161,7 @@ func TestNewFrameBuffer(t *testing.T) {
 	})
 
 	t.Run("negative lookback or headroom fails", func(t *testing.T) {
-		st := proto.NewStreams(testSubs())
+		st := table(testDirects())
 		if _, err := newFrameBuffer(st, -1, 4); err == nil {
 			t.Error("lookback -1: no error")
 		}
@@ -252,7 +252,7 @@ on a channel; the reader checks views pinned at the published columns. Meaningfu
 */
 func TestFrameBufferConcurrency(t *testing.T) {
 	const headroom, last = 4, 2000
-	f := newFixtureWith(t, testSubs(), 20, headroom)
+	f := newFixtureWith(t, testDirects(), 20, headroom)
 	s := f.idx(idBTC5m)
 
 	pub := make(chan int64, headroom-1) // with one column in hand, the writer is ≤ headroom ahead
@@ -341,7 +341,7 @@ newest column and up to headroom columns behind it, as the engine may be.
 */
 func TestFrameBufferModel(t *testing.T) {
 	const lookback, headroom = 20, 4
-	f := newFixtureWith(t, testSubs(), lookback, headroom)
+	f := newFixtureWith(t, testDirects(), lookback, headroom)
 	rng := rand.New(rand.NewPCG(1, 2))
 
 	type write struct {
@@ -417,12 +417,12 @@ func TestFrameBufferModel(t *testing.T) {
 			}
 
 			if c, st, age := view.Latest(i); c != wc || st != ws || age != wa {
-				t.Fatalf("%s at %d: Leg = %+v %d %d, want %+v %d %d", s.Sub.ID(), v, c, st, age, wc, ws, wa)
+				t.Fatalf("%s at %d: Leg = %+v %d %d, want %+v %d %d", s.ID(), v, c, st, age, wc, ws, wa)
 			}
 			for _, nb := range []int{1, lookback, 2 * lookback} {
 				want := wbars[:min(nb, len(wbars))]
 				if got, _ := view.Data(i, nb, nil); !slices.Equal(got, want) {
-					t.Fatalf("%s at %d: Candles(%d) = %d bars, want %d", s.Sub.ID(), v, nb, len(got), len(want))
+					t.Fatalf("%s at %d: Candles(%d) = %d bars, want %d", s.ID(), v, nb, len(got), len(want))
 				}
 			}
 		}

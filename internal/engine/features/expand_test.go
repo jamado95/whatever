@@ -6,33 +6,17 @@ import (
 	"strings"
 	"testing"
 
-	proto "whatever/internal/protocol"
 	"whatever/internal/protocol/feature"
 )
 
 // names are the test table's streams, short.
 var names = [...]string{direct1h: "d1h", btc5m: "btc5m", eth5m: "eth5m", rolling1h: "r1h"}
 
-// universe is a universe over st: its streams, and its pairs.
-func universe(st *proto.Streams, index []int, pairs ...[2]int) proto.Universe {
-	return proto.Universe{Streams: st, Index: index, Pairs: pairs}
-}
+// testPairs are the pairs the tests' pair features run on.
+var testPairs = [][2]int{pair(direct1h, rolling1h), pair(btc5m, eth5m)}
 
-// testUniverses are the universes the tests bind to, over st.
-func testUniverses(st *proto.Streams) map[string]proto.Universe {
-	return map[string]proto.Universe{
-		"btc":   universe(st, []int{btc5m}),
-		"eth":   universe(st, []int{eth5m}),
-		"d1h":   universe(st, []int{direct1h}),
-		"pairs": universe(st, []int{direct1h, btc5m, eth5m, rolling1h}, pair(direct1h, rolling1h), pair(btc5m, eth5m)),
-	}
-}
-
-// expandTest is Expand over a test table and the test universes over it.
-func expandTest(specs []feature.Spec) (*Graph, error) {
-	st := testStreams()
-	return Expand(st, testUniverses(st), specs)
-}
+// expandTest is Expand over a test table.
+func expandTest(specs []feature.Spec) (*Graph, error) { return Expand(testStreams(), specs) }
 
 // rendered is each instance as id@stream or id@a,b, with its dependencies in Deps order; sorted.
 func rendered(instances []instance) []string {
@@ -61,8 +45,7 @@ func mustExpand(t *testing.T, specs ...feature.Spec) []string {
 	if _, err := expandTest(specs); err != nil {
 		t.Fatal(err)
 	}
-	st := testStreams()
-	instances, err := expand(st, testUniverses(st), specs)
+	instances, err := expand(specs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,13 +69,13 @@ func every(id string) []string {
 	return out
 }
 
-// TestExpandPlacement covers where a spec runs: every stream without a universe, its universe's
-// streams, or its universe's pairs, which are then the pair table.
+// TestExpandPlacement covers where a spec runs: at its coordinates, every stream, one, or pairs, which
+// are then the pair table.
 func TestExpandPlacement(t *testing.T) {
 	specs := []feature.Spec{
-		spec("last", "", last()),
-		spec("sum", "eth", sum(2)),
-		spec("spread", "pairs", spread()),
+		spec("last", last()),
+		spec("sum", sum(2), stream(eth5m)),
+		spec("spread", spread(), testPairs...),
 	}
 	wantInstances(t, mustExpand(t, specs...),
 		slices.Concat(every("last"), []string{"sum_2@eth5m", "spread@d1h,r1h", "spread@btc5m,eth5m"})...)
@@ -113,10 +96,10 @@ func TestExpandPlacement(t *testing.T) {
 }
 
 // TestExpandDependencies covers dependencies following their dependents: onto every stream they run
-// on, beyond the dependency's own universe, down a chain, and onto both ends of a pair.
+// on, beyond the dependency's own, down a chain, and onto both ends of a pair.
 func TestExpandDependencies(t *testing.T) {
-	t.Run("beyond the dependency's universe", func(t *testing.T) {
-		got := mustExpand(t, spec("last", "eth", last()), spec("diff", "", diff()))
+	t.Run("beyond the dependency's streams", func(t *testing.T) {
+		got := mustExpand(t, spec("last", last(), stream(eth5m)), spec("diff", diff()))
 		wantInstances(t, got, slices.Concat(every("last"), []string{
 			"diff-last@d1h [last=last]", "diff-last@btc5m [last=last]",
 			"diff-last@eth5m [last=last]", "diff-last@r1h [last=last]",
@@ -124,7 +107,8 @@ func TestExpandDependencies(t *testing.T) {
 	})
 
 	t.Run("down a chain", func(t *testing.T) {
-		got := mustExpand(t, spec("last", "eth", last()), spec("diff", "eth", diff()), spec("ddiff", "btc", ddiff()))
+		got := mustExpand(t, spec("last", last(), stream(eth5m)), spec("diff", diff(), stream(eth5m)),
+			spec("ddiff", ddiff(), stream(btc5m)))
 		wantInstances(t, got,
 			"ddiff-diff-last@btc5m [diff=diff-last]",
 			"diff-last@btc5m [last=last]", "diff-last@eth5m [last=last]",
@@ -132,7 +116,7 @@ func TestExpandDependencies(t *testing.T) {
 	})
 
 	t.Run("onto both ends of a pair", func(t *testing.T) {
-		got := mustExpand(t, spec("last", "eth", last()), spec("pdiff", "pairs", pdiff()))
+		got := mustExpand(t, spec("last", last(), stream(eth5m)), spec("pdiff", pdiff(), testPairs...))
 		wantInstances(t, got,
 			"pdiff-last@d1h,r1h [last=last]", "pdiff-last@btc5m,eth5m [last=last]",
 			"last@d1h", "last@btc5m", "last@eth5m", "last@r1h")
@@ -140,12 +124,12 @@ func TestExpandDependencies(t *testing.T) {
 }
 
 // TestExpandVariants covers composition: one composed ID per combination of dependency variants, in
-// Deps order, and a type configured in two entries, each on its own universe.
+// Deps order, and a type configured in two entries, each on its own stream.
 func TestExpandVariants(t *testing.T) {
 	t.Run("every combination, in Deps order", func(t *testing.T) {
 		got := mustExpand(t,
-			spec("sum", "btc", sum(2)), spec("sum", "btc", sum(3)),
-			spec("last", "btc", last()), spec("ratio", "btc", ratio()))
+			spec("sum", sum(2), stream(btc5m)), spec("sum", sum(3), stream(btc5m)),
+			spec("last", last(), stream(btc5m)), spec("ratio", ratio(), stream(btc5m)))
 		wantInstances(t, got,
 			"ratio-sum_2-last@btc5m [sum=sum_2 last=last]",
 			"ratio-sum_3-last@btc5m [sum=sum_3 last=last]",
@@ -154,8 +138,8 @@ func TestExpandVariants(t *testing.T) {
 
 	t.Run("a type in two entries", func(t *testing.T) {
 		got := mustExpand(t,
-			spec("sum", "btc", sum(2)), spec("sum", "eth", sum(3)),
-			spec("last", "d1h", last()), spec("ratio", "d1h", ratio()))
+			spec("sum", sum(2), stream(btc5m)), spec("sum", sum(3), stream(eth5m)),
+			spec("last", last(), stream(direct1h)), spec("ratio", ratio(), stream(direct1h)))
 		wantInstances(t, got,
 			"sum_2@btc5m", "sum_3@eth5m", "last@d1h",
 			"ratio-sum_2-last@d1h [sum=sum_2 last=last]",
@@ -172,7 +156,8 @@ func TestExpandLookback(t *testing.T) {
 		specs []feature.Spec
 		want  int
 	}{
-		{"the longest", []feature.Spec{spec("last", "", last()), spec("sum", "eth", sum(9)), spec("ratio", "btc", ratio())}, 9},
+		{"the longest", []feature.Spec{spec("last", last()), spec("sum", sum(9), stream(eth5m)),
+			spec("ratio", ratio(), stream(btc5m))}, 9},
 		{"none", nil, 1},
 	} {
 		g, err := expandTest(c.specs)
@@ -197,33 +182,29 @@ func TestExpandErrors(t *testing.T) {
 		specs []feature.Spec
 		want  string
 	}{
-		{"a variant ID twice", []feature.Spec{spec("sum", "", sum(2)), spec("sum", "eth", sum(2))},
+		{"a variant ID twice", []feature.Spec{spec("sum", sum(2)), spec("sum", sum(2), stream(eth5m))},
 			"features: sum_2 is configured twice"},
-		{"variants of one type unlike in Pair", []feature.Spec{spec("sum", "", sum(2)), spec("sum", "pairs", pairSum)},
+		{"variants of one type unlike in Pair", []feature.Spec{
+			spec("sum", sum(2)), spec("sum", pairSum, testPairs...)},
 			"features: sum: sum_3 declares Pair or Deps unlike sum_2"},
 		{"variants of one type unlike in Deps", []feature.Spec{
-			spec("last", "", last()), spec("sum", "", sum(2)), spec("sum", "", depSum)},
+			spec("last", last()), spec("sum", sum(2)), spec("sum", depSum)},
 			"features: sum: sum_3 declares Pair or Deps unlike sum_2"},
-		{"an unregistered dependency type", []feature.Spec{spec("diff", "", diffOf("diff", "ghost"))},
+		{"an unregistered dependency type", []feature.Spec{spec("diff", diffOf("diff", "ghost"))},
 			`features: diff: dependency type "ghost" is not registered`},
-		{"a dependency type with no variant", []feature.Spec{spec("diff", "", diff())},
+		{"a dependency type with no variant", []feature.Spec{spec("diff", diff())},
 			`features: diff: no variant of dependency type "last" is configured`},
-		{"a pair dependency type", []feature.Spec{spec("spread", "pairs", spread()), spec("diff", "", diffOf("diff", "spread"))},
+		{"a pair dependency type", []feature.Spec{
+			spec("spread", spread(), testPairs...), spec("diff", diffOf("diff", "spread"))},
 			`features: diff: dependency type "spread" is a pair feature, not supported yet`},
 		{"a cycle, its dependent adding nothing", []feature.Spec{
-			spec("loop_a", "", follow("loop_a", "loop_b")), spec("loop_b", "", follow("loop_b", "loop_a")),
-			spec("tail", "", follow("tail", "loop_a"))},
+			spec("loop_a", follow("loop_a", "loop_b")), spec("loop_b", follow("loop_b", "loop_a")),
+			spec("tail", follow("tail", "loop_a"))},
 			"features: dependency cycle: loop_a -> loop_b -> loop_a"},
-		{"a type depending on itself", []feature.Spec{spec("loop_self", "", follow("loop_self", "loop_self"))},
+		{"a type depending on itself", []feature.Spec{spec("loop_self", follow("loop_self", "loop_self"))},
 			"features: dependency cycle: loop_self -> loop_self"},
-		{"a pair feature without a universe", []feature.Spec{spec("spread", "", spread())},
-			"features: spread: a pair feature needs a universe"},
-		{"a universe without pairs", []feature.Spec{spec("spread", "eth", spread())},
-			`features: spread: universe "eth" has no pairs`},
-		{"an unknown universe", []feature.Spec{spec("last", "ghost", last())},
-			`features: last: unknown universe "ghost"`},
 		{"a dependent of a type with an error adds none", []feature.Spec{
-			spec("diff", "", diffOf("diff", "ghost")), spec("ddiff", "", ddiff())},
+			spec("diff", diffOf("diff", "ghost")), spec("ddiff", ddiff())},
 			`features: diff: dependency type "ghost" is not registered`},
 	} {
 		g, err := expandTest(c.specs)
@@ -236,21 +217,13 @@ func TestExpandErrors(t *testing.T) {
 	}
 }
 
-// A universe over a table other than the one expanded over is an error.
-func TestExpandUniverseOverAnotherTable(t *testing.T) {
-	_, err := Expand(testStreams(), testUniverses(testStreams()), []feature.Spec{spec("last", "btc", last())})
-	if want := `features: last: universe "btc" is over another stream table`; err == nil || err.Error() != want {
-		t.Errorf("got %v, want %s", err, want)
-	}
-}
-
 // TestExpandStages covers the check stages: a stage's errors arrive together and stop expansion, the
 // same on every call.
 func TestExpandStages(t *testing.T) {
-	btcID := testStreams().All[btc5m].Sub.ID()
+	btcID := testStreams().All[btc5m].ID()
 	bindErrSpecs := []feature.Spec{
-		spec("last", "", sign()), // an int variant of the type diff reads as float64
-		spec("diff", "btc", diff()),
+		spec("last", sign()), // an int variant of the type diff reads as float64
+		spec("diff", diff(), stream(btc5m)),
 	}
 
 	for _, c := range []struct {
@@ -258,21 +231,15 @@ func TestExpandStages(t *testing.T) {
 		specs []feature.Spec
 		want  []string
 	}{
-		{"placement errors together, hiding a bind error", slices.Concat([]feature.Spec{
-			spec("spread", "", spread()), spec("sum", "ghost", sum(2))}, bindErrSpecs),
-			[]string{
-				"features: spread: a pair feature needs a universe",
-				`features: sum_2: unknown universe "ghost"`,
-			}},
 		{"a duplicate hiding a cycle", []feature.Spec{
-			spec("sum", "", sum(2)), spec("sum", "", sum(2)),
-			spec("loop_a", "", follow("loop_a", "loop_b")), spec("loop_b", "", follow("loop_b", "loop_a"))},
+			spec("sum", sum(2)), spec("sum", sum(2)),
+			spec("loop_a", follow("loop_a", "loop_b")), spec("loop_b", follow("loop_b", "loop_a"))},
 			[]string{"features: sum_2 is configured twice"}},
-		{"a dependency error hiding a placement error", []feature.Spec{
-			spec("diff", "", diff()), spec("spread", "", spread())},
+		{"a dependency error hiding a coordinate error", []feature.Spec{
+			spec("diff", diff()), spec("spread", spread())},
 			[]string{`features: diff: no variant of dependency type "last" is configured`}},
 		{"newGraph's value type and bind errors together", slices.Concat([]feature.Spec{
-			spec("label", "", label())}, bindErrSpecs),
+			spec("label", label())}, bindErrSpecs),
 			[]string{
 				"features: label: unsupported Bind func(*feature.Binder) func() (string, bool)",
 				fmt.Sprintf(`features: diff-sign on %s: feature: dependency "last" is not float64`, btcID),

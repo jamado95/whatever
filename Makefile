@@ -13,8 +13,8 @@ run:
 lint:
 	staticcheck ./...
 
-# Validate a config without running the engine. No market data is fetched and
-# no export files are written.
+# Validate a config without running the engine: its data must exist and its
+# export directory be writable. No candles are read and no files are written.
 validate:
 	$(GO) run ./cmd --config $(CONFIG) --validate-only
 

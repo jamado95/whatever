@@ -1,8 +1,11 @@
 package config
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,30 +35,69 @@ func writeConfig(t *testing.T, body string) string {
 }
 
 const validConfig = `{
-  "providers": [{ "type": "binance_csv", "file": "x.csv" }],
+  "data": [{ "name": "binance", "provider": { "type": "binance_csv", "file": "x.csv" }, "symbol": ["BTCUSDT"], "timeframe": ["1h"] }],
   "features": [],
-  "subscriptions": [{ "symbol": "BTCUSDT", "timeframe": "1h", "provider": "binance_csv" }],
   "engine": { "type": "data_logger" }
 }`
 
-func TestLoadSubscriptions(t *testing.T) {
-	cfg, err := Load(writeConfig(t, validConfig))
+// dataConfig is a valid config around a data block.
+func dataConfig(data string) string {
+	return `{ "data": ` + data + `, "engine": { "type": "data_logger" } }`
+}
+
+// TestLoadData covers a full entry: the provider block's type apart from its options, the lists in
+// order, and derive per direct timeframe.
+func TestLoadData(t *testing.T) {
+	body := dataConfig(`[{
+      "name": "binance",
+      "provider": { "type": "binance_csv", "file": "./{symbol}-{timeframe}.csv" },
+      "symbol": ["BTCUSDT", "ETHUSDT"],
+      "timeframe": ["5m", "1h", "1d"],
+      "derive": { "5m": ["1h", "1d"], "1h": ["1d"] }
+    }]`)
+	cfg, err := Load(writeConfig(t, body))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(cfg.Subscriptions) != 1 {
-		t.Fatalf("got %d subscriptions, want 1", len(cfg.Subscriptions))
+
+	d := cfg.Data[0]
+	if d.Name != "binance" || d.Provider.Type != "binance_csv" {
+		t.Errorf("name, type = %q, %q; want binance, binance_csv", d.Name, d.Provider.Type)
 	}
-	s := cfg.Subscriptions[0]
-	if s.Symbol != "BTCUSDT" || s.Timeframe != proto.Timeframe1h || s.Provider != "binance_csv" {
-		t.Errorf("subscription = %+v, want BTCUSDT/1h/binance_csv", s)
+	if want := map[string]any{"file": "./{symbol}-{timeframe}.csv"}; !maps.Equal(d.Provider.Opts, want) {
+		t.Errorf("provider options = %v, want %v", d.Provider.Opts, want)
+	}
+	if !slices.Equal(d.Symbol, []string{"BTCUSDT", "ETHUSDT"}) ||
+		!slices.Equal(d.Timeframe, []proto.Timeframe{proto.Timeframe5m, proto.Timeframe1h, proto.Timeframe1d}) {
+		t.Errorf("lists = %v %v, want them as written", d.Symbol, d.Timeframe)
+	}
+	want := map[proto.Timeframe]proto.TimeframeDerivationSet{
+		proto.Timeframe5m: proto.NewTimeframeDerivationSet(proto.Timeframe1h, proto.Timeframe1d),
+		proto.Timeframe1h: proto.NewTimeframeDerivationSet(proto.Timeframe1d),
+	}
+	if !maps.Equal(d.Derive, want) {
+		t.Errorf("derive = %v, want %v", d.Derive, want)
+	}
+}
+
+// TestProviderBlockKeysLeftToFactory covers type as the provider block's only reserved key: name and
+// disabled are its factory's to reject.
+func TestProviderBlockKeysLeftToFactory(t *testing.T) {
+	body := dataConfig(`[{ "name": "b", "provider": { "type": "binance_csv", "name": "p", "disabled": true },
+      "symbol": ["BTCUSDT"], "timeframe": ["1h"] }]`)
+	cfg, err := Load(writeConfig(t, body))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if want := map[string]any{"name": "p", "disabled": true}; !maps.Equal(cfg.Data[0].Provider.Opts, want) {
+		t.Errorf("provider options = %v, want %v", cfg.Data[0].Provider.Opts, want)
 	}
 }
 
 // TestLoadKeepsRaw covers Raw: the file's bytes unchanged, whitespace and key order included.
 func TestLoadKeepsRaw(t *testing.T) {
-	body := "{\"engine\":{\"type\":\"data_logger\"},\n\n  \"subscriptions\": [{ \"symbol\": \"BTCUSDT\", " +
-		"\"timeframe\": \"1h\", \"provider\": \"binance_csv\" }]}\n"
+	body := "{\"engine\":{\"type\":\"data_logger\"},\n\n  \"data\": [{ \"name\": \"b\", \"provider\": " +
+		"{ \"type\": \"binance_csv\" }, \"symbol\": [\"BTCUSDT\"], \"timeframe\": [\"1h\"] }]}\n"
 	cfg, err := Load(writeConfig(t, body))
 	if err != nil {
 		t.Fatalf("Load: %v", err)
@@ -79,58 +121,23 @@ func TestLoadRejectsTrailingContent(t *testing.T) {
 	}
 }
 
-func TestSubscriptionID(t *testing.T) {
-	s := proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "binance_csv"}
-	if got := s.ID(); got != "BTCUSDT:1h:binance_csv" {
-		t.Errorf("ID() = %q, want BTCUSDT:1h:binance_csv", got)
-	}
-}
-
-func TestProviderNameDefaultsToType(t *testing.T) {
-	cfg, err := Load(writeConfig(t, validConfig))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Providers[0].Name != "binance_csv" {
-		t.Errorf("provider name = %q, want the type as default", cfg.Providers[0].Name)
-	}
-}
-
-func TestProviderExplicitNameStrippedFromOpts(t *testing.T) {
-	body := `{
-      "providers": [{ "type": "binance_csv", "name": "primary", "file": "x.csv" }],
-      "subscriptions": [{ "symbol": "BTCUSDT", "timeframe": "1h", "provider": "primary" }],
-      "engine": { "type": "data_logger" }
-    }`
-	cfg, err := Load(writeConfig(t, body))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Providers[0].Name != "primary" {
-		t.Errorf("provider name = %q, want primary", cfg.Providers[0].Name)
-	}
-	if _, ok := cfg.Providers[0].Opts["name"]; ok {
-		t.Error("'name' should be a reserved key, not left in Opts")
-	}
-	if _, ok := cfg.Providers[0].Opts["file"]; !ok {
-		t.Error("'file' should remain in Opts for the factory")
-	}
-}
-
-// TestStrategiesRejected covers the retired strategies blocks: each is an unknown field.
-func TestStrategiesRejected(t *testing.T) {
-	for _, block := range []string{
-		`"strategies": [{ "type": "pairs" }],`,
-		`"engine": { "type": "data_logger", "strategies": [] },`,
+// TestRetiredBlocksRejected covers blocks and keys the config no longer has: each is an unknown field.
+func TestRetiredBlocksRejected(t *testing.T) {
+	for block, field := range map[string]string{
+		`"strategies": [{ "type": "pairs" }],`:                                                  "strategies",
+		`"engine": { "type": "data_logger", "strategies": [] },`:                                "strategies",
+		`"providers": [{ "type": "binance_csv", "file": "x.csv" }],`:                            "providers",
+		`"subscriptions": [{ "symbol": "BTCUSDT", "timeframe": "1h", "provider": "binance" }],`: "subscriptions",
+		`"universes": [{ "name": "u", "type": "rules", "rules": [{}] }],`:                       "universes",
+		`"features": [{ "type": "rsi", "universe": "u" }],`:                                     "universe",
 	} {
 		body := `{
-      "providers": [{ "type": "binance_csv", "file": "x.csv" }],
-      "subscriptions": [{ "symbol": "BTCUSDT", "timeframe": "1h", "provider": "binance_csv" }],
+      "data": [{ "name": "b", "provider": { "type": "binance_csv" }, "symbol": ["BTCUSDT"], "timeframe": ["1h"] }],
       ` + block + `
       "features": []
     }`
 		_, err := Load(writeConfig(t, body))
-		if err == nil || !strings.Contains(err.Error(), `unknown field "strategies"`) {
+		if err == nil || !strings.Contains(err.Error(), `unknown field "`+field+`"`) {
 			t.Errorf("%s: %v, want an unknown-field error", block, err)
 		}
 	}
@@ -138,8 +145,7 @@ func TestStrategiesRejected(t *testing.T) {
 
 func TestEngineProviderKeyRejected(t *testing.T) {
 	body := `{
-      "providers": [{ "type": "binance_csv", "file": "x.csv" }],
-      "subscriptions": [{ "symbol": "BTCUSDT", "timeframe": "1h", "provider": "binance_csv" }],
+      "data": [{ "name": "b", "provider": { "type": "binance_csv" }, "symbol": ["BTCUSDT"], "timeframe": ["1h"] }],
       "engine": { "type": "data_logger", "provider": "binance_csv" }
     }`
 	_, err := Load(writeConfig(t, body))
@@ -148,137 +154,57 @@ func TestEngineProviderKeyRejected(t *testing.T) {
 	}
 }
 
-func TestNoSubscriptionsRejected(t *testing.T) {
-	body := `{
-      "providers": [{ "type": "binance_csv", "file": "x.csv" }],
-      "subscriptions": [],
-      "engine": { "type": "data_logger" }
-    }`
-	_, err := Load(writeConfig(t, body))
-	if err == nil || !strings.Contains(err.Error(), "at least one subscription") {
-		t.Fatalf("expected an empty-subscriptions error, got: %v", err)
-	}
-}
-
-func TestLoadDerive(t *testing.T) {
-	body := `{
-      "providers": [{ "type": "binance_csv", "file": "x.csv" }],
-      "subscriptions": [
-        { "symbol": "BTCUSDT", "timeframe": "5m", "provider": "binance_csv", "derive": ["1h", "1d"] },
-        { "symbol": "ETHUSDT", "timeframe": "5m", "provider": "binance_csv" }
-      ],
-      "engine": { "type": "data_logger" }
-    }`
-	cfg, err := Load(writeConfig(t, body))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if got, want := cfg.Subscriptions[0].Derive, proto.NewTimeframeDerivationSet(proto.Timeframe1h, proto.Timeframe1d); got != want {
-		t.Errorf("derive = %v, want %v", got.List(), want.List())
-	}
-	if got := cfg.Subscriptions[1].Derive; got != 0 {
-		t.Errorf("absent derive = %v, want empty", got.List())
-	}
-}
-
-func TestDerivedProviderPrefixRejected(t *testing.T) {
-	body := `{
-      "providers": [{ "type": "binance_csv", "name": "derived_x", "file": "x.csv" }],
-      "subscriptions": [{ "symbol": "BTCUSDT", "timeframe": "1h", "provider": "derived_x" }],
-      "engine": { "type": "data_logger" }
-    }`
-	_, err := Load(writeConfig(t, body))
-	if err == nil || !strings.Contains(err.Error(), "must not start with") {
-		t.Fatalf("expected a reserved-prefix error, got: %v", err)
-	}
-}
-
-// universeConfig is a valid config around a universes block and a features block.
-func universeConfig(universes, features string) string {
-	return `{
-      "providers": [{ "type": "binance_csv", "file": "x.csv" }],
-      "subscriptions": [{ "symbol": "BTCUSDT", "timeframe": "1h", "provider": "binance_csv" }],
-      "universes": ` + universes + `,
-      "features": ` + features + `,
-      "engine": { "type": "data_logger" }
-    }`
-}
-
-func TestLoadUniverses(t *testing.T) {
-	body := universeConfig(`[
-      { "name": "usdt", "type": "rules", "rules": [{ "symbol": ["*USDT"], "kind": ["direct"] }] },
-      { "name": "all_pairs", "type": "rules", "rules": [{ "pairs": "*" }] }
-    ]`, `[{ "type": "rsi", "universe": "usdt" }]`)
-	cfg, err := Load(writeConfig(t, body))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-
-	if len(cfg.Universes) != 2 {
-		t.Fatalf("got %d universes, want 2", len(cfg.Universes))
-	}
-	for i, name := range []string{"usdt", "all_pairs"} {
-		u := cfg.Universes[i]
-		if u.Name != name || u.Type != "rules" {
-			t.Errorf("universes[%d] = %s %s, want %s rules", i, u.Name, u.Type, name)
-		}
-		if _, ok := u.Opts["rules"]; !ok {
-			t.Errorf("%s: 'rules' should remain in Opts for the factory", name)
-		}
-		for _, key := range []string{"name", "type"} {
-			if _, ok := u.Opts[key]; ok {
-				t.Errorf("%s: '%s' should be a reserved key, not left in Opts", name, key)
-			}
-		}
-	}
-	if cfg.Features[0].Universe != "usdt" {
-		t.Errorf("feature universe = %q, want usdt", cfg.Features[0].Universe)
-	}
-}
-
-// A universe's options are its type's: Load leaves a misspelt rule key to the factory.
-func TestUniverseOptionsLeftToFactory(t *testing.T) {
-	body := universeConfig(`[{ "name": "u", "type": "rules", "rules": [{ "refrences": ["BTCUSDT:1h:binance_csv"] }] }]`, `[]`)
-	cfg, err := Load(writeConfig(t, body))
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if _, ok := cfg.Universes[0].Opts["rules"]; !ok {
-		t.Error("'rules' should remain in Opts for the factory")
-	}
-}
-
-func TestUniverseNameNotString(t *testing.T) {
-	body := universeConfig(`[{ "name": 3, "type": "rules", "rules": [{}] }]`, `[]`)
-	_, err := Load(writeConfig(t, body))
-	if err == nil || !strings.Contains(err.Error(), "universe 'name' must be a string") {
-		t.Fatalf("expected a non-string name to fail the parse, got: %v", err)
-	}
-}
-
-func TestUniverseErrors(t *testing.T) {
+func TestDataErrors(t *testing.T) {
 	cases := []struct {
-		name      string
-		universes string
-		features  string
-		want      []string
+		name string
+		data string
+		want []string
 	}{
-		{"empty and duplicate names",
-			`[{ "type": "rules" }, { "name": "u", "type": "rules" }, { "name": "u", "type": "rules" }]`, `[]`,
-			[]string{"universes[0]: missing required 'name' field", `universes[2]: duplicate universe name "u"`}},
-		{"a missing type", `[{ "name": "u", "rules": [{}] }, { "type": "", "rules": [{}] }]`, `[]`,
+		{"no entries", `[]`, []string{"data: at least one entry is required"}},
+		{"names: missing, reserved, duplicate", `[
+          { "provider": { "type": "t" }, "symbol": ["BTCUSDT"], "timeframe": ["1h"] },
+          { "name": "derived_x", "provider": { "type": "t" }, "symbol": ["BTCUSDT"], "timeframe": ["1h"] },
+          { "name": "b", "provider": { "type": "t" }, "symbol": ["BTCUSDT"], "timeframe": ["1h"] },
+          { "name": "b", "provider": { "type": "t" }, "symbol": ["ETHUSDT"], "timeframe": ["1h"] }]`,
 			[]string{
-				"universes[0] (u): missing required 'type' field",
-				"universes[1]: missing required 'name' field",
-				"universes[1]: missing required 'type' field",
+				"data[0]: missing required 'name' field",
+				`data[1] (derived_x): name must not start with "derived_"`,
+				`data[3] (b): duplicate name "b"`,
 			}},
-		{"an unknown universe on an enabled feature",
-			`[]`, `[{ "type": "rsi", "universe": "usdt" }, { "type": "ema", "universe": "usdt", "disabled": true }]`,
-			[]string{`features[0] (rsi): unknown universe "usdt"`}},
+		{"a provider without type", `[
+          { "name": "a", "provider": { "file": "x.csv" }, "symbol": ["BTCUSDT"], "timeframe": ["1h"] },
+          { "name": "b", "symbol": ["BTCUSDT"], "timeframe": ["1h"] }]`,
+			[]string{
+				"data[0] (a).provider: missing required 'type' field",
+				"data[1] (b).provider: missing required 'type' field",
+			}},
+		{"lists: absent, empty, empty and repeated values", `[
+          { "name": "a", "provider": { "type": "t" }, "timeframe": [] },
+          { "name": "b", "provider": { "type": "t" }, "symbol": ["BTCUSDT", "", "BTCUSDT"], "timeframe": ["1h", "1h"] }]`,
+			[]string{
+				"data[0] (a).symbol: at least one value is required",
+				"data[0] (a).timeframe: at least one value is required",
+				"data[1] (b).symbol[1]: empty value",
+				`data[1] (b).symbol[2]: repeated value "BTCUSDT"`,
+				`data[1] (b).timeframe[1]: repeated value "1h"`,
+			}},
+		{"invalid globs among valid ones", `[{ "name": "a", "provider": { "type": "t" }, "symbol": ["*USDT", "[A", "[A]X", "BTC[]"], "timeframe": ["1h"] }]`,
+			[]string{
+				`data[0] (a).symbol[1]: invalid glob "[A"`,
+				`data[0] (a).symbol[3]: invalid glob "BTC[]"`,
+			}},
+		{"derive: keys outside the timeframes, windows not coarser", `[{ "name": "a", "provider": { "type": "t" },
+          "symbol": ["BTCUSDT"], "timeframe": ["5m", "1h"], "derive": { "1hr": ["1d"], "1d": [], "1h": ["5m", "1h", "1d"] } }]`,
+			[]string{
+				`data[0] (a).derive: "1d" is not one of the entry's timeframes`,
+				`data[0] (a).derive: "1hr" is not one of the entry's timeframes`,
+				`data[0] (a).derive.1h: "5m" must be coarser than "1h"`,
+				`data[0] (a).derive.1h: "1h" must be coarser than "1h"`,
+			}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := Load(writeConfig(t, universeConfig(tc.universes, tc.features)))
+			_, err := Load(writeConfig(t, dataConfig(tc.data)))
 			if err == nil {
 				t.Fatal("Load succeeded, want errors")
 			}
@@ -287,20 +213,123 @@ func TestUniverseErrors(t *testing.T) {
 	}
 }
 
-// TestValidateCollectsErrors covers Load's checks reported together; subscriptions are checked when
-// built, so its invalid ones are not reported here.
+/*
+TestDirects covers a data entry's streams over its provider's assets: each asset a glob matches at one
+of the entry's timeframes, once, named by the entry; a glob matching nothing at every timeframe an
+error, at some a warning, both naming those timeframes, all reported together.
+*/
+func TestDirects(t *testing.T) {
+	const m5, h1, d1 = proto.Timeframe5m, proto.Timeframe1h, proto.Timeframe1d
+	assets := []proto.Asset{
+		{Symbol: "BTCUSDT", Timeframe: m5}, {Symbol: "ETHUSDT", Timeframe: m5}, {Symbol: "ETHBTC", Timeframe: m5},
+		{Symbol: "BTCUSDT", Timeframe: h1}, {Symbol: "ETHUSDT", Timeframe: h1},
+		{Symbol: "BTCUSDT", Timeframe: d1},
+	}
+	tests := []struct {
+		name       string
+		symbols    []string
+		timeframes []proto.Timeframe
+		want       []string // stream IDs
+		warnings   []string
+		errs       []string
+	}{
+		{"a literal", []string{"BTCUSDT"}, []proto.Timeframe{m5, h1},
+			[]string{"BTCUSDT:5m:e", "BTCUSDT:1h:e"}, nil, nil},
+		{"a glob", []string{"*USDT"}, []proto.Timeframe{h1},
+			[]string{"BTCUSDT:1h:e", "ETHUSDT:1h:e"}, nil, nil},
+		{"overlapping globs", []string{"BTC*", "*USDT", "ETHUSDT"}, []proto.Timeframe{h1},
+			[]string{"BTCUSDT:1h:e", "ETHUSDT:1h:e"}, nil, nil},
+		{"a glob one symbol meets at a timeframe", []string{"*USDT"}, []proto.Timeframe{h1, d1},
+			[]string{"BTCUSDT:1h:e", "ETHUSDT:1h:e", "BTCUSDT:1d:e"}, nil, nil},
+		{"nothing at some timeframes", []string{"BTCUSDT", "ETHBTC"}, []proto.Timeframe{m5, h1, d1},
+			[]string{"BTCUSDT:5m:e", "BTCUSDT:1h:e", "BTCUSDT:1d:e", "ETHBTC:5m:e"},
+			[]string{`at.symbol[1]: "ETHBTC" matches no asset at [1h 1d], skipped`}, nil},
+		{"nothing at every timeframe", []string{"SOL*", "BTCUSDT", "ETHUSDT", "ETHBTC"}, []proto.Timeframe{h1, d1},
+			[]string{"BTCUSDT:1h:e", "BTCUSDT:1d:e", "ETHUSDT:1h:e"},
+			[]string{`at.symbol[2]: "ETHUSDT" matches no asset at [1d], skipped`},
+			[]string{
+				`at.symbol[0]: "SOL*" matches no asset at [1h 1d]`,
+				`at.symbol[3]: "ETHBTC" matches no asset at [1h 1d]`,
+			}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			d := DataConfig{Name: "e", Symbol: tc.symbols, Timeframe: tc.timeframes}
+			directs, warnings, errs := d.Directs("at", assets)
+
+			var ids []string
+			for _, s := range directs {
+				ids = append(ids, s.ID())
+			}
+			if !slices.Equal(ids, tc.want) {
+				t.Errorf("streams %q, want %q", ids, tc.want)
+			}
+			if !slices.Equal(warnings, tc.warnings) {
+				t.Errorf("warnings %q, want %q", warnings, tc.warnings)
+			}
+			wantErrs(t, errs, tc.errs...)
+		})
+	}
+}
+
+// featuresConfig is a valid config around a features block.
+func featuresConfig(features string) string {
+	return strings.Replace(validConfig, `"features": []`, `"features": `+features, 1)
+}
+
+// TestLoadRules covers an entry's rules: decoded in order, none when absent or null, and a disabled
+// entry's left unread.
+func TestLoadRules(t *testing.T) {
+	cfg, err := Load(writeConfig(t, featuresConfig(`[
+      { "type": "corr", "rules": [{ "pairs": "*", "timeframe": ["5m"] }, { "references": ["BTCUSDT:1h:binance"] }] },
+      { "type": "rsi" },
+      { "type": "sma", "rules": null },
+      { "type": "ema", "disabled": true, "rules": [{ "refrences": [] }] }
+    ]`)))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+
+	want := []Rule{
+		{Timeframe: []proto.Timeframe{proto.Timeframe5m}, Pairs: &Pairs{All: true}},
+		{References: []string{"BTCUSDT:1h:binance"}},
+	}
+	if got := cfg.Features[0].Rules; !reflect.DeepEqual(got, want) {
+		t.Errorf("rules = %+v, want %+v", got, want)
+	}
+	for _, f := range cfg.Features[1:] {
+		if f.Rules != nil {
+			t.Errorf("%s: rules = %+v, want none", f.Type, f.Rules)
+		}
+	}
+}
+
+// TestLoadRulesErrors covers the bad rules of every entry reported in one pass, by path, an empty list
+// among them.
+func TestLoadRulesErrors(t *testing.T) {
+	_, err := Load(writeConfig(t, featuresConfig(`[
+      { "type": "corr", "rules": [{ "refrences": ["BTCUSDT:1h:binance"] }, {}, { "symbol": [] }] },
+      { "type": "rsi", "rules": [{ "provider": ["binance"] }] },
+      { "type": "sma", "rules": [] }
+    ]`)))
+	if err == nil {
+		t.Fatal("Load succeeded, want errors")
+	}
+	wantErrs(t, err.(interface{ Unwrap() []error }).Unwrap(),
+		`features[0] (corr).rules[0]: json: unknown field "refrences"`,
+		"features[0] (corr).rules[2].symbol: at least one value is required",
+		`features[1] (rsi).rules[0]: json: unknown field "provider"`,
+		"features[2] (sma).rules: at least one rule is required")
+}
+
+// TestValidateCollectsErrors covers Load's checks reported together, in block order.
 func TestValidateCollectsErrors(t *testing.T) {
 	body := `{
-      "providers": [
-        { "type": "binance_csv", "name": "p", "file": "x.csv" },
-        { "type": "binance_csv", "name": "p", "file": "y.csv" }
+      "data": [
+        { "name": "p", "provider": { "type": "binance_csv" }, "symbol": ["BTCUSDT"], "timeframe": ["1h"] },
+        { "name": "p", "provider": {}, "symbol": ["BTCUSDT"], "timeframe": ["1h"], "derive": { "1h": ["5m"] } }
       ],
-      "features": [{ "type": "" }],
-      "universes": [{ "name": "u", "rules": [{ "kind": [] }] }],
-      "subscriptions": [
-        { "symbol": "BTCUSDT", "timeframe": "1h" },
-        { "symbol": "BTCUSDT", "timeframe": "1h", "provider": "p", "derive": ["5m"] }
-      ],
+      "features": [{ "type": "", "rules": [{ "kind": [] }] }],
       "engine": {}
     }`
 	_, err := Load(writeConfig(t, body))
@@ -309,7 +338,9 @@ func TestValidateCollectsErrors(t *testing.T) {
 	}
 	wantErrs(t, err.(interface{ Unwrap() []error }).Unwrap(),
 		"features[0]: missing required 'type' field",
-		`providers[1]: duplicate provider name "p"`,
-		"universes[0] (u): missing required 'type' field",
+		"features[0].rules[0].kind: at least one value is required",
+		"data[1] (p).provider: missing required 'type' field",
+		`data[1] (p).derive.1h: "5m" must be coarser than "1h"`,
+		`data[1] (p): duplicate name "p"`,
 		"engine: missing required 'type' field")
 }

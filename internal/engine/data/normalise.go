@@ -60,9 +60,9 @@ func newNormaliser(streams *proto.Streams, stream int, log *logger.Logger) *norm
 	return &normaliser{
 		streams: streams,
 		stream:  stream,
-		tfMs:    s.Sub.Timeframe.TimeframeMs(),
+		tfMs:    s.Timeframe.TimeframeMs(),
 		lastCol: -1,
-		log:     log.With("stream", s.Sub.ID()),
+		log:     log.With("stream", s.ID()),
 	}
 }
 

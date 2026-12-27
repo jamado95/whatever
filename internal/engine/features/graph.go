@@ -15,12 +15,11 @@ import (
 // instance is a feature at one coordinate: its composed ID, and the composed ID feeding each of its
 // dependencies there — on each end, for a pair.
 type instance struct {
-	feature  feature.Feature
-	id       string
-	typ      string            // its spec's type
-	universe string            // its spec's universe; "" for every stream
-	at       [2]int            // a stream, or a pair a < b; the second is -1 on a stream
-	deps     map[string]string // dependency type → composed ID
+	feature feature.Feature
+	id      string
+	typ     string            // its spec's type
+	at      [2]int            // a stream, or a pair a < b; the second is -1 on a stream
+	deps    map[string]string // dependency type → composed ID
 }
 
 // node is a bound instance: its column's ring at its coordinate, due every period columns, and the
@@ -111,9 +110,9 @@ func newGraph(streams *proto.Streams, instances []instance) (*Graph, error) {
 }
 
 /*
-Describe returns each composed ID of the graph, by ID: its spec's type and universe, its variant, pair
-flag, lookback, value type and dependencies, and the streams or pairs it runs on, by stream ID, in
-table order. st is the table the graph was built over.
+Describe returns each composed ID of the graph, by ID: its spec's type, its variant, pair flag,
+lookback, value type and dependencies, and the streams or pairs it runs on, by stream ID, in table
+order. st is the table the graph was built over.
 */
 func (g *Graph) Describe(st *proto.Streams) map[string]proto.FeatureDescription {
 	out := make(map[string]proto.FeatureDescription, len(g.columns))
@@ -127,7 +126,6 @@ func (g *Graph) Describe(st *proto.Streams) map[string]proto.FeatureDescription 
 			ID:       in.id,
 			Type:     in.typ,
 			Variant:  in.feature.ID,
-			Universe: in.universe,
 			Pair:     in.feature.Pair,
 			Lookback: in.feature.Lookback,
 			Value:    g.columns[in.id].value(),
@@ -142,9 +140,9 @@ func (g *Graph) Describe(st *proto.Streams) map[string]proto.FeatureDescription 
 		d := out[id]
 		for _, a := range at {
 			if a[1] < 0 {
-				d.Streams = append(d.Streams, st.All[a[0]].Sub.ID())
+				d.Streams = append(d.Streams, st.All[a[0]].ID())
 			} else {
-				d.Pairs = append(d.Pairs, [2]string{st.All[a[0]].Sub.ID(), st.All[a[1]].Sub.ID()})
+				d.Pairs = append(d.Pairs, [2]string{st.All[a[0]].ID(), st.All[a[1]].ID()})
 			}
 		}
 		out[id] = d
@@ -190,7 +188,7 @@ func coordinate(st *proto.Streams, at [2]int) string {
 		if i < 0 || i >= len(st.All) {
 			return fmt.Sprintf("stream %d", i)
 		}
-		return st.All[i].Sub.ID()
+		return st.All[i].ID()
 	}
 	if at[1] < 0 {
 		return name(at[0])

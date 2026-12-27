@@ -31,14 +31,14 @@ type reference struct {
 		got any, state frame.State, want any, ok, equal bool)
 }
 
-// specOf builds a variant of typ from reg.Features as a spec without a universe.
-func specOf(t *testing.T, typ string, opts map[string]any) feature.Spec {
+// specOf builds a variant of typ from reg.Features as a spec at each coordinate.
+func specOf(t *testing.T, typ string, opts map[string]any, ats [][2]int) feature.Spec {
 	t.Helper()
 	f, err := reg.Features.Create(typ, opts)
 	if err != nil {
 		t.Fatalf("%s %v: %v", typ, opts, err)
 	}
-	return feature.Spec{Type: typ, Feature: f}
+	return feature.Spec{Type: typ, Feature: f, At: ats}
 }
 
 // returnsReference evaluates returns_<p> from the stream's last p+1 closes.
@@ -265,39 +265,39 @@ func TestFeaturesReference(t *testing.T) {
 	sample := datatest.ReferenceOf(t, []string{"BTCUSDT", "ETHUSDT"},
 		proto.Timeframe5m, proto.Timeframe1h, proto.Timeframe1d)
 
-	derived := proto.NewTimeframeDerivationSet(proto.Timeframe1h, proto.Timeframe1d)
-	subs := []proto.Subscription{
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m", Derive: derived},
+	derived := map[proto.Timeframe]proto.TimeframeDerivationSet{
+		proto.Timeframe5m: proto.NewTimeframeDerivationSet(proto.Timeframe1h, proto.Timeframe1d)}
+	st := proto.NewStreams([]proto.Stream{
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "btc_5m"},
 		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"},
 		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1d, Provider: "btc_1d"},
-		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "eth_5m", Derive: derived},
+		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "eth_5m"},
 		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "eth_1h"},
 		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1d, Provider: "eth_1d"},
-	}
-	st := proto.NewStreams(subs)
+	}, map[string]map[proto.Timeframe]proto.TimeframeDerivationSet{"btc_5m": derived, "eth_5m": derived})
 
 	// every pair of one bar length below a day: the two 5m streams, and the six of the four 1h-bar streams
-	u := proto.Universe{Streams: st}
+	var pairs [][2]int
 	bar := func(s int) int64 { return st.All[s].Period * st.All[s].Window }
 	day := (24 * time.Hour).Milliseconds() / st.Stride
 	for a := range st.All {
 		if bar(a) >= day {
 			continue
 		}
-		u.Index = append(u.Index, a)
 		for b := a + 1; b < len(st.All); b++ {
 			if bar(a) == bar(b) {
-				u.Pairs = append(u.Pairs, [2]int{a, b})
+				pairs = append(pairs, [2]int{a, b})
 			}
 		}
 	}
-	if errs := u.Validate(); len(errs) > 0 || len(u.Pairs) != 7 {
-		t.Fatalf("universe pairs %v, errors %v; want 7 pairs", u.Pairs, errs)
+	if len(pairs) != 7 {
+		t.Fatalf("pairs %v, want 7", pairs)
 	}
 
+	streams := everyStream(st)
 	var specs []feature.Spec
 	add := func(typ string, opts map[string]any) feature.Feature {
-		s := specOf(t, typ, opts)
+		s := specOf(t, typ, opts, streams)
 		specs = append(specs, s)
 		return s.Feature
 	}
@@ -323,12 +323,11 @@ func TestFeaturesReference(t *testing.T) {
 	add(feat.ZScoreID, period(50))
 	add(feat.ZScoreID, period(5))
 	for _, p := range []int{20, 100} {
-		s := specOf(t, feat.CorrID, map[string]any{"period": p, "_universe": u}) // as the composition root does
-		s.Universe = "same_bars"
-		specs = append(specs, s)
+		opts := map[string]any{"period": p, "_streams": st, "_pairs": pairs} // as the composition root does
+		specs = append(specs, specOf(t, feat.CorrID, opts, pairs))
 	}
 
-	g, err := Expand(st, map[string]proto.Universe{"same_bars": u}, specs)
+	g, err := Expand(st, specs)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -345,26 +344,22 @@ func TestFeaturesReference(t *testing.T) {
 		}
 	}
 
-	streams := make([][2]int, len(st.All))
-	for s := range streams {
-		streams[s] = [2]int{s, -1}
-	}
 	coords := func(r reference) [][2]int {
 		if r.pair {
-			return u.Pairs
+			return pairs
 		}
 		return streams
 	}
 	name := func(at [2]int) string {
 		if at[1] < 0 {
-			return st.All[at[0]].Sub.ID()
+			return st.All[at[0]].ID()
 		}
-		return st.All[at[0]].Sub.ID() + " / " + st.All[at[1]].Sub.ID()
+		return st.All[at[0]].ID() + " / " + st.All[at[1]].ID()
 	}
 
-	provs := make(map[proto.Subscription]proto.DataProvider, len(subs))
-	for _, s := range subs {
-		provs[s] = sample.Provider(t, s)
+	provs := make([]proto.DataProvider, st.Directs)
+	for i := range provs {
+		provs[i] = sample.Provider(t)
 	}
 	dp, err := data.New(st, provs, g.Lookback(), quietLog())
 	if err != nil {
@@ -434,5 +429,5 @@ func TestFeaturesReference(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("%d frames, %d results on %d streams and %d pairs", frames, len(refs), len(st.All), len(u.Pairs))
+	t.Logf("%d frames, %d results on %d streams and %d pairs", frames, len(refs), len(st.All), len(pairs))
 }

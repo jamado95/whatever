@@ -69,9 +69,6 @@ func NewLogger(cfg LoggerConfig) *Logger {
 func (l *Logger) MarketData(data proto.MarketData) {
 	l.zl.Info().
 		Str("event", "market_data").
-		Str("symbol", data.Subscription.Symbol).
-		Str("provider", data.Subscription.Provider).
-		Str("timeframe", string(data.Subscription.Timeframe)).
 		Float64("open", data.Candle.Open).
 		Float64("high", data.Candle.High).
 		Float64("low", data.Candle.Low).

@@ -4,7 +4,9 @@ import (
 	"encoding/csv"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"sync"
 
 	"whatever/internal/config"
@@ -15,6 +17,12 @@ import (
 )
 
 const BinanceCSVID = "binance_csv"
+
+// The file template's placeholders.
+const (
+	symbolKey    = "{symbol}"
+	timeframeKey = "{timeframe}"
+)
 
 func init() {
 	reg.Providers.Register(BinanceCSVID, func(opts map[string]any) (proto.DataProvider, error) {
@@ -37,82 +45,132 @@ func init() {
 			file: cfg.File,
 			mu:   sync.Mutex{},
 		}, nil
+	}, func(opts map[string]any) (proto.ProviderAssetIndex, error) {
+		cfg := BinanceCSVConfig{}
+		if err := config.Decode(opts, &cfg); err != nil {
+			return nil, err
+		}
+		return &BinanceCSVAssetIndex{file: cfg.File}, nil
 	})
 }
 
 type BinanceCSVConfig struct {
-	File string `json:"file"`
+	File string `json:"file"` // a path template; {symbol} and {timeframe} are filled from the asset at Open
 }
 
+// Validate requires both placeholders: the asset index reads each asset from its file's path.
 func (c *BinanceCSVConfig) Validate() error {
 	if c.File == "" {
 		return fmt.Errorf("'file' is required")
+	}
+	if !strings.Contains(c.File, symbolKey) || !strings.Contains(c.File, timeframeKey) {
+		return fmt.Errorf("'file' must name %s and %s", symbolKey, timeframeKey)
 	}
 	return nil
 }
 
 type BinanceCSVProvider struct {
 	baseProvider
-	file    string
-	started bool
-	done    chan struct{}
-	mu      sync.Mutex
+	file   string // the configured template
+	path   string // file, filled at Open
+	opened bool
+	closed bool
+	done   chan struct{}
+	mu     sync.Mutex
 }
 
-func (p *BinanceCSVProvider) Init(sub proto.Subscription) error {
-	p.sub = sub
-
-	if p.file == "" {
-		return fmt.Errorf("no file configured")
-	}
-	if _, err := os.Stat(p.file); os.IsNotExist(err) {
-		return fmt.Errorf("file does not exist: %s", p.file)
-	}
-
-	p.data = make(chan proto.MarketData, 100)
-	p.errs = make(chan error, 10)
-	p.done = make(chan struct{})
-
-	return nil
+// fill returns template with a's symbol and timeframe in place of its placeholders.
+func fill(template string, a proto.Asset) string {
+	return strings.NewReplacer(symbolKey, a.Symbol, timeframeKey, string(a.Timeframe)).Replace(template)
 }
 
-func (p *BinanceCSVProvider) Start() error {
+// globEscaper escapes what filepath.Glob would read as a pattern.
+var globEscaper = strings.NewReplacer(`\`, `\\`, `*`, `\*`, `?`, `\?`, `[`, `\[`)
+
+// BinanceCSVAssetIndex indexes the files its template matches.
+type BinanceCSVAssetIndex struct {
+	file string // the configured template
+}
+
+/*
+List returns the assets whose files the template matches, by timeframe, then path. A path's symbol
+is what the template's own text leaves of it, kept only if filling the template with it gives the path
+back: a symbol the template repeats must agree with itself. A template matching no file is an error.
+*/
+func (x *BinanceCSVAssetIndex) List() ([]proto.Asset, error) {
+	template := filepath.Clean(x.file) // Glob returns clean paths
+	pattern := globEscaper.Replace(template)
+	repeats := strings.Count(template, symbolKey)
+
+	var assets []proto.Asset
+	for _, tf := range proto.ValidTimeframes() {
+		paths, err := filepath.Glob(fill(pattern, proto.Asset{Symbol: "*", Timeframe: tf}))
+		if err != nil {
+			return nil, fmt.Errorf("matching %s: %w", x.file, err)
+		}
+
+		start := strings.Index(fill(template, proto.Asset{Symbol: symbolKey, Timeframe: tf}), symbolKey)
+		text := len(fill(template, proto.Asset{Timeframe: tf}))
+		for _, path := range paths {
+			size := (len(path) - text) / repeats
+			a := proto.Asset{Symbol: path[start : start+size], Timeframe: tf}
+			if a.Symbol != "" && fill(template, a) == path {
+				assets = append(assets, a)
+			}
+		}
+	}
+
+	if len(assets) == 0 {
+		return nil, fmt.Errorf("no file matches %s", x.file)
+	}
+	return assets, nil
+}
+
+// Open fills the file template from a, checks the file exists and starts reading it.
+func (p *BinanceCSVProvider) Open(a proto.Asset) (<-chan proto.MarketData, <-chan error, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if p.started {
-		return fmt.Errorf("provider already started")
+	if p.opened {
+		return nil, nil, fmt.Errorf("provider already opened")
+	}
+	if p.file == "" {
+		return nil, nil, fmt.Errorf("no file configured")
+	}
+	p.path = fill(p.file, a)
+	if _, err := os.Stat(p.path); os.IsNotExist(err) {
+		return nil, nil, fmt.Errorf("file does not exist: %s", p.path)
 	}
 
-	p.logger.Info("starting provider...")
-	p.started = true
+	p.data = make(chan proto.MarketData, 1000)
+	p.errs = make(chan error, 1000)
+	p.done = make(chan struct{})
+
+	p.logger.Info("opening provider...")
+	p.opened = true
 
 	go p.run()
-	return nil
+	return p.data, p.errs, nil
 }
 
 func (p *BinanceCSVProvider) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	if !p.started {
-		p.logger.Warn("attepting to close provider that is not started")
+	if !p.opened || p.closed {
 		return
 	}
-
-	if p.done != nil {
-		close(p.done)
-	}
-	p.started = false
+	close(p.done)
+	p.closed = true
 }
 
 func (p *BinanceCSVProvider) run() {
 	defer close(p.data)
 	defer close(p.errs)
 
-	file, err := os.Open(p.file)
+	file, err := os.Open(p.path)
 	if err != nil {
-		p.errs <- fmt.Errorf("failed to open file %s: %w", p.file, err)
+		p.errs <- fmt.Errorf("failed to open file %s: %w", p.path, err)
 		return
 	}
 	defer func() {
@@ -147,10 +205,7 @@ func (p *BinanceCSVProvider) run() {
 			continue
 		}
 
-		md := proto.MarketData{
-			Subscription: p.sub,
-			Candle:       candle,
-		}
+		md := proto.MarketData{Candle: candle}
 
 		select {
 		case p.data <- md:

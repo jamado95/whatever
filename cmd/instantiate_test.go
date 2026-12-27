@@ -1,12 +1,15 @@
 package main
 
 import (
-	"maps"
+	"bytes"
+	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 
 	"whatever/internal/config"
+	"whatever/internal/logger"
 	proto "whatever/internal/protocol"
 	"whatever/internal/protocol/feature"
 	reg "whatever/internal/registry"
@@ -14,16 +17,17 @@ import (
 
 func TestInstantiateAccumulatesErrors(t *testing.T) {
 	cfg := &config.Config{
-		Providers: []config.ComponentConfig{{Type: "ghost_provider", Name: "p"}},
-		Features:  []config.FeatureConfig{{Type: "ghost_feature"}},
+		Data: []config.DataConfig{{Name: "p", Provider: config.ComponentConfig{Type: "ghost_provider"},
+			Symbol: btc, Timeframe: []proto.Timeframe{proto.Timeframe1h}}},
+		Features: []config.FeatureConfig{{Type: "ghost_feature"}},
 	}
 	c, errs := instantiate(cfg, testLogger())
 	if c == nil {
 		t.Fatal("expected non-nil components")
 	}
 	for _, want := range []string{
-		`provider "ghost_provider" not registered`,
-		`feature "ghost_feature" not registered`,
+		`data[0] (p).provider: type "ghost_provider" not registered`,
+		`features[0] (ghost_feature): type not registered`,
 	} {
 		if !hasError(errs, want) {
 			t.Errorf("missing error %q, got: %v", want, errs)
@@ -33,14 +37,13 @@ func TestInstantiateAccumulatesErrors(t *testing.T) {
 
 func TestInstantiateSkipsDisabled(t *testing.T) {
 	cfg := &config.Config{
-		Providers: []config.ComponentConfig{{Type: "ghost_provider", Name: "p", Disabled: true}},
-		Features:  []config.FeatureConfig{{Type: "ghost_feature", Disabled: true}},
+		Features: []config.FeatureConfig{{Type: "ghost_feature", Disabled: true}},
 	}
 	c, errs := instantiate(cfg, testLogger())
 	if len(errs) != 0 {
 		t.Fatalf("expected disabled components to be skipped, got: %v", errs)
 	}
-	if len(c.providers)+len(c.features) != 0 {
+	if len(c.features) != 0 {
 		t.Fatal("expected no instantiated components")
 	}
 }
@@ -70,6 +73,28 @@ func TestInstantiateExporterFailure(t *testing.T) {
 	}
 }
 
+// TestInstantiateExporterCheck covers an exporter that could not write: reported beside a data entry's
+// error, and not checked when disabled.
+func TestInstantiateExporterCheck(t *testing.T) {
+	const dir = "testdata/describe.json" // a file
+	cfg := &config.Config{
+		Data:   []config.DataConfig{dataEntry("a", []string{"SOL*"}, proto.Timeframe1h)},
+		Engine: config.EngineConfig{Exporter: map[string]any{"type": "jsonl", "output_dir": dir}},
+	}
+	c, errs := instantiate(cfg, testLogger())
+	wantErrs(t, errs,
+		`data[0] (a).symbol[0]: "SOL*" matches no asset at [1h]`,
+		`exporter "jsonl": output_dir `+dir+`: `+dir+` is not a directory`)
+	if c.exporter != nil {
+		t.Error("an exporter that failed its check was kept")
+	}
+
+	cfg.Data = nil
+	cfg.Engine.Exporter["disabled"] = true
+	_, errs = instantiate(cfg, testLogger())
+	wantErrs(t, errs)
+}
+
 // TestInstantiateExporter covers the exporter: built from reg.Exporters, and not when disabled.
 func TestInstantiateExporter(t *testing.T) {
 	cfg := &config.Config{
@@ -95,50 +120,67 @@ func TestInstantiateExporter(t *testing.T) {
 
 /*
 TestInstantiateSpecs covers the feature engine's variants: one spec per enabled variant with its type
-and universe, none for a disabled entry, none on a universe that failed to resolve; an unregistered
-type and a variant failing Validate are reported, once each.
+and where it runs, the streams its rules select, every stream without rules, or their pairs; none for a
+disabled entry, none for one whose rules fail. An unregistered type, a variant failing Validate and bad
+options are reported, once each, by their entry, two entries of one type apart, each beside its entry's
+rule errors; a pair feature without a pair once per entry.
 */
 func TestInstantiateSpecs(t *testing.T) {
 	reg.Features.Register("dash_test", func(map[string]any) (feature.Feature, error) {
 		return feature.Feature{ID: "dash-1"}, nil
 	})
 
+	onBTC := []config.Rule{{Symbol: []string{"BTC*"}}}
+	onSOL := []config.Rule{{Symbol: []string{"SOL*"}}}
 	cfg := &config.Config{
-		Subscriptions: []config.SubscriptionConfig{{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"}},
-		Universes: []config.UniverseConfig{
-			rulesUniverse("btc", map[string]any{"symbol": []string{"BTC*"}}),
-			rulesUniverse("typo", map[string]any{"references": []string{"BTCUSDT:1h:ghost"}}),
-		},
+		Data: []config.DataConfig{dataEntry("p", []string{"BTCUSDT", "ETHUSDT"}, proto.Timeframe1h)},
 		Features: []config.FeatureConfig{
-			{Type: "rsi", Universe: "btc", Variants: []map[string]any{{"period": 14}, {"period": 21}}},
+			{Type: "rsi", Rules: onBTC, Variants: []map[string]any{{"period": 14}, {"period": 21}}},
 			{Type: "engulfing_candle"},
 			{Type: "ema", Disabled: true, Variants: []map[string]any{{"period": 20}}},
-			{Type: "vwap", Universe: "typo", Variants: []map[string]any{{"period": 20}}},
+			{Type: "vwap", Rules: onSOL, Variants: []map[string]any{{"period": 20}, {"periodd": 50}}},
 			{Type: "dash_test"},
-			{Type: "ghost"},
+			{Type: "ghost", Rules: onSOL},
+			{Type: "sma", Variants: []map[string]any{{"period": 20}, {"periodd": 50}}},
+			{Type: "sma", Variants: []map[string]any{{"periodd": 50}}},
+			{Type: "sma"},
+			{Type: "corr", Rules: []config.Rule{{Pairs: &config.Pairs{All: true}}}, Variants: []map[string]any{{"period": 20}}},
+			{Type: "corr", Rules: onBTC, Variants: []map[string]any{{"period": 50}, {"period": 100}}},
+			{Type: "corr", Variants: []map[string]any{{"period": 30}}},
 		},
 	}
 	c, errs := instantiate(cfg, testLogger())
 
-	got := make([]string, len(c.features))
-	for i, s := range c.features {
-		got[i] = s.Type + " " + s.Feature.ID + " " + s.Universe
-	}
-	want := []string{"rsi rsi_14 btc", "rsi rsi_21 btc", "engulfing_candle engulfing_candle "}
-	if !slices.Equal(got, want) {
-		t.Errorf("specs %q, want %q", got, want)
-	}
-	if _, ok := c.universes["typo"]; ok {
-		t.Error("a universe that failed to resolve is in the map")
-	}
-
+	wantSpecs(t, c, "rsi rsi_14 [[0 -1]]", "rsi rsi_21 [[0 -1]]",
+		"engulfing_candle engulfing_candle [[0 -1] [1 -1]]", "sma sma_20 [[0 -1] [1 -1]]", "corr corr_20 [[0 1]]")
 	for want, n := range map[string]int{
-		`feature "ghost" not registered`:                                   1,
-		`feature "dash_test" variant 0: feature: ID "dash-1" contains '-'`: 1,
+		`features[3] (vwap).rules[0].symbol[0]: "SOL*" matches no stream`:  1,
+		`features[3] (vwap).variants[1]: json: unknown field "periodd"`:    1,
+		`features[5] (ghost).rules[0].symbol[0]: "SOL*" matches no stream`: 1,
+		`features[4] (dash_test): feature: ID "dash-1" contains '-'`:       1,
+		`features[5] (ghost): type not registered`:                         1,
+		`features[6] (sma).variants[1]: json: unknown field "periodd"`:     1,
+		`features[7] (sma).variants[0]: json: unknown field "periodd"`:     1,
+		`features[8] (sma): 'period' is required`:                          1,
+		`features[10] (corr): a pair feature, but no pair is selected`:     1,
+		`features[11] (corr): a pair feature, but no pair is selected`:     1,
+		`no pair is selected`: 2,
 	} {
 		if got := countErrors(errs, want); got != n {
 			t.Errorf("%d errors with %q, want %d; got: %v", got, want, n, errs)
 		}
+	}
+}
+
+// wantSpecs fails unless c's specs are exactly want, in order, each as its type, ID and coordinates.
+func wantSpecs(t *testing.T, c *components, want ...string) {
+	t.Helper()
+	got := make([]string, len(c.features))
+	for i, s := range c.features {
+		got[i] = fmt.Sprintf("%s %s %v", s.Type, s.Feature.ID, s.At)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("specs %q, want %q", got, want)
 	}
 }
 
@@ -154,209 +196,180 @@ func countErrors(errs []error, substr string) int {
 }
 
 /*
-TestInstantiateUniverseDep covers the universe a feature factory is given: a variant on a resolved
-universe gets it as _universe, the configured options left as they are; one without a universe, or on
-one that failed to resolve, gets none. corr's factory rejects a universe pairing different bar lengths,
-naming the first such pair, and builds on one that does not.
+TestInstantiatePairsDep covers what a feature factory is given: the stream table as _streams and the
+pairs its entry's rules select as _pairs, none without rules, the configured options left as they are;
+neither when the rules fail. corr's factory rejects pairs of different bar lengths, naming the first, and
+builds on others.
 */
-func TestInstantiateUniverseDep(t *testing.T) {
-	given := make(map[string]any) // by variant tag: its _universe, nil when it had none
-	reg.Features.Register("universe_dep_test", func(opts map[string]any) (feature.Feature, error) {
+func TestInstantiatePairsDep(t *testing.T) {
+	type deps struct{ streams, pairs any }
+	given := make(map[string]deps) // by variant tag; nil for one it did not have
+	reg.Features.Register("pairs_dep_test", func(opts map[string]any) (feature.Feature, error) {
 		tag, _ := opts["tag"].(string)
-		given[tag] = opts["_universe"]
-		return feature.Feature{ID: "universe_dep_" + tag}, nil
+		given[tag] = deps{opts["_streams"], opts["_pairs"]}
+		return feature.Feature{ID: "pairs_dep_" + tag}, nil
 	})
 
+	hourly := config.Rule{Timeframe: []proto.Timeframe{proto.Timeframe1h}, Pairs: &config.Pairs{All: true}}
+	every := config.Rule{Pairs: &config.Pairs{All: true}}
+	typo := config.Rule{References: []string{"BTCUSDT:1h:ghost"}}
+	period := []map[string]any{{"period": 20}}
 	cfg := &config.Config{
-		Subscriptions: []config.SubscriptionConfig{
-			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p"},
-			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
-			{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
-		},
-		Universes: []config.UniverseConfig{
-			rulesUniverse("all", map[string]any{"symbol": []string{"*"}, "pairs": "*"}),
-			rulesUniverse("hourly", map[string]any{"timeframe": []string{"1h"}, "pairs": "*"}),
-			rulesUniverse("typo", map[string]any{"references": []string{"BTCUSDT:1h:ghost"}}),
+		Data: []config.DataConfig{
+			dataEntry("p", btc, proto.Timeframe5m, proto.Timeframe1h),
+			dataEntry("q", []string{"ETHUSDT"}, proto.Timeframe1h),
 		},
 		Features: []config.FeatureConfig{
-			{Type: "universe_dep_test", Universe: "all", Variants: []map[string]any{{"tag": "all"}}},
-			{Type: "universe_dep_test", Variants: []map[string]any{{"tag": "none"}}},
-			{Type: "universe_dep_test", Universe: "typo", Variants: []map[string]any{{"tag": "typo"}}},
-			{Type: "corr", Universe: "all", Variants: []map[string]any{{"period": 20}}},
-			{Type: "corr", Universe: "hourly", Variants: []map[string]any{{"period": 20}}},
+			{Type: "pairs_dep_test", Rules: []config.Rule{hourly}, Variants: []map[string]any{{"tag": "hourly"}}},
+			{Type: "pairs_dep_test", Variants: []map[string]any{{"tag": "none"}}},
+			{Type: "pairs_dep_test", Rules: []config.Rule{typo}, Variants: []map[string]any{{"tag": "typo"}}},
+			{Type: "corr", Rules: []config.Rule{every}, Variants: period},
+			{Type: "corr", Rules: []config.Rule{hourly}, Variants: period},
 		},
 	}
 	c, errs := instantiate(cfg, testLogger())
 
-	all, ok := c.universes["all"]
-	if !ok {
-		t.Fatalf("universe all not built: %v", errs)
+	wantErrs(t, errs,
+		`features[2] (pairs_dep_test).rules[0].references[0]: no stream has ID "BTCUSDT:1h:ghost"`,
+		`features[3] (corr).variants[0]: pairs must share a bar length, but 2 of 3 do not; `+
+			`the first: BTCUSDT:1h:p (1h) and BTCUSDT:5m:p (5m)`) // the table sorts by ID
+	want := map[string]deps{
+		"hourly": {c.streams, [][2]int{{0, 2}}},
+		"none":   {c.streams, [][2]int(nil)},
+		"typo":   {},
 	}
-	if u, ok := given["all"].(proto.Universe); !ok || u.Streams != all.Streams ||
-		!slices.Equal(u.Index, all.Index) || !slices.Equal(u.Pairs, all.Pairs) {
-		t.Errorf("on all: _universe = %+v, want %+v", given["all"], all)
+	if !reflect.DeepEqual(given, want) {
+		t.Errorf("given %+v, want %+v", given, want)
 	}
-	for _, tag := range []string{"none", "typo"} {
-		if u, ok := given[tag]; !ok || u != nil {
-			t.Errorf("%s: _universe = %+v (called %v), want none", tag, u, ok)
-		}
-	}
-	if _, ok := cfg.Features[0].Variants[0]["_universe"]; ok {
-		t.Error("_universe written into the configured options")
+	if opts := cfg.Features[0].Variants[0]; len(opts) != 1 {
+		t.Errorf("configured options %v, want them as written", opts)
 	}
 
-	want := `feature "corr" variant 0: pairs must share a bar length, but 2 of 3 do not; ` +
-		`the first: BTCUSDT:1h:p (1h) and BTCUSDT:5m:p (5m)` // the table sorts by ID
-	if n := countErrors(errs, want); n != 1 || len(errs) != 2 {
-		t.Errorf("%d errors with %q, want 1 beside typo's; got: %v", n, want, errs)
-	}
-	var specs []string
-	for _, s := range c.features {
-		specs = append(specs, s.Feature.ID+" "+s.Universe)
-	}
-	if want := []string{"universe_dep_all all", "universe_dep_none ", "corr_20 hourly"}; !slices.Equal(specs, want) {
-		t.Errorf("specs %q, want %q", specs, want)
-	}
-}
-
-// rulesUniverse is a rules universe entry, as Load decodes it.
-func rulesUniverse(name string, rules ...map[string]any) config.UniverseConfig {
-	return config.UniverseConfig{Name: name, Type: "rules", Opts: map[string]any{"rules": rules}}
+	wantSpecs(t, c, "pairs_dep_test pairs_dep_hourly [[0 -1] [2 -1]]",
+		"pairs_dep_test pairs_dep_none [[0 -1] [1 -1] [2 -1]]", "corr corr_20 [[0 2]]")
 }
 
 /*
-TestInstantiateUniverses covers building universes: an unregistered type, a universe breaking its
-contract, shape errors, an unmatched name and a used universe selecting no stream are errors, each
-prefixed with its universe, a joined error per part, and kept out of the map; an unused or
-disabled-only empty universe is built.
+TestInstantiateData covers building data entries: the direct streams their filters choose, named by
+their entry, and the windows each entry's derive gives them, in the stream table, and one provider instance per direct stream at its index. A glob without an asset at some timeframe is a
+warning. An entry failing, once per cause, leaves no table, no provider, and neither a rule's error nor
+a missing pair.
 */
-func TestInstantiateUniverses(t *testing.T) {
-	btc := proto.Subscription{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "btc_1h"}
-	eth := proto.Subscription{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "eth_1h"}
-	c := &components{
-		streams:   proto.NewStreams([]proto.Subscription{btc, eth}),
-		universes: make(map[string]proto.Universe),
-	}
-	// a type breaking the universe contract: its index not ascending
-	reg.Universes.Register("unsorted_test", func(opts map[string]any) (proto.Universe, error) {
-		st, err := config.Dep[*proto.Streams](opts, "_streams")
-		return proto.Universe{Streams: st, Index: []int{1, 0}}, err
-	})
-	sol := map[string]any{"symbol": []string{"SOL*"}}
-	universes := []config.UniverseConfig{
-		rulesUniverse("btc", map[string]any{"symbol": []string{"BTC*"}}),
-		{Name: "ghost", Type: "ghost_type"},
-		{Name: "unsorted", Type: "unsorted_test"},
-		rulesUniverse("shape", map[string]any{"symbol": []string{}}, map[string]any{"references": []string{"x"}, "pairs": "*"}),
-		rulesUniverse("typo", map[string]any{"references": []string{"BTCUSDT:1h:binance"}}),
-		rulesUniverse("empty", sol),
-		rulesUniverse("unused", sol),
-		rulesUniverse("disabled_only", sol),
-	}
-	features := []config.FeatureConfig{
-		{Type: "rsi", Universe: "btc"},
-		{Type: "sma", Universe: "typo"},
-		{Type: "ema", Universe: "empty"},
-		{Type: "ema", Universe: "empty"}, // reported once
-		{Type: "vwap", Universe: "disabled_only", Disabled: true},
-	}
-
-	var got []string
-	for _, u := range universes {
-		for _, err := range c.addUniverse(u, features) {
-			got = append(got, err.Error())
-		}
-	}
-	want := []string{
-		`universe "ghost": type "ghost_type" not registered`,
-		`universe "unsorted": index not ascending and unique at 1`,
-		`universe "shape": rules[0].symbol: empty list`,
-		`universe "shape": rules[1]: references and pairs are exclusive`,
-		`universe "typo": rules[0].references[0]: no stream has ID "BTCUSDT:1h:binance"`,
-		`universe "empty": selects no streams`,
-	}
-	if !slices.Equal(got, want) {
-		t.Errorf("errors %q, want %q", got, want)
-	}
-
-	if names := slices.Sorted(maps.Keys(c.universes)); !slices.Equal(names, []string{"btc", "disabled_only", "unused"}) {
-		t.Errorf("resolved %v, want btc, disabled_only and unused", names)
-	}
-	if i, _ := c.streams.Index(btc.ID()); c.universes["btc"].Streams != c.streams || !slices.Equal(c.universes["btc"].Index, []int{i}) {
-		t.Errorf("btc = %+v, want stream %d over the components' table", c.universes["btc"], i)
-	}
-}
-
-/*
-TestInstantiateSubscriptions covers building the subscriptions: valid ones are built in order, with the
-stream table and the universes over it. An invalid entry and a duplicate are errors, an invalid entry
-not checked for duplicates but a later valid copy of it is; any of them leaves no subscriptions, table
-or universes.
-*/
-func TestInstantiateSubscriptions(t *testing.T) {
-	btcUniverse := []config.UniverseConfig{rulesUniverse("btc", map[string]any{"symbol": []string{"BTC*"}})}
+func TestInstantiateData(t *testing.T) {
+	derive1h := proto.NewTimeframeDerivationSet(proto.Timeframe1h)
 
 	t.Run("built", func(t *testing.T) {
+		a := dataEntry("a", []string{"BTCUSDT", "*USDT"}, proto.Timeframe5m, proto.Timeframe1h)
+		a.Derive = map[proto.Timeframe]proto.TimeframeDerivationSet{proto.Timeframe5m: derive1h}
 		cfg := &config.Config{
-			Subscriptions: []config.SubscriptionConfig{
-				{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p", Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
-				{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
-			},
-			Universes: btcUniverse,
+			Data: []config.DataConfig{a, dataEntry("b", btc, proto.Timeframe1d)},
 		}
 		c, errs := instantiate(cfg, testLogger())
 		if len(errs) != 0 {
 			t.Fatalf("errors: %v", errs)
 		}
-		ids := make([]string, len(c.subscriptions))
-		for i, s := range c.subscriptions {
-			ids[i] = s.ID()
+
+		if c.streams == nil {
+			t.Fatal("no stream table")
 		}
-		if want := []string{"BTCUSDT:5m:p", "BTCUSDT:1h:p"}; !slices.Equal(ids, want) {
-			t.Errorf("subscriptions %v, want %v", ids, want)
+		var ids []string
+		for _, s := range c.streams.All {
+			ids = append(ids, s.ID())
 		}
-		if c.streams == nil || len(c.streams.All) != 3 {
-			t.Errorf("stream table %+v, want 3 streams", c.streams)
+		want := []string{"BTCUSDT:1d:b", "BTCUSDT:1h:a", "BTCUSDT:5m:a", "ETHUSDT:1h:a", "ETHUSDT:5m:a",
+			"BTCUSDT:1h:derived_BTCUSDT:5m:a", "ETHUSDT:1h:derived_ETHUSDT:5m:a"}
+		if !slices.Equal(ids, want) || c.streams.Directs != 5 {
+			t.Errorf("streams %v, %d direct; want %v, 5 direct", ids, c.streams.Directs, want)
 		}
-		if _, ok := c.universes["btc"]; !ok {
-			t.Error("universe btc not resolved")
+		instances := make(map[proto.DataProvider]bool)
+		for _, p := range c.providers {
+			instances[p] = true
+		}
+		if delete(instances, nil); len(c.providers) != c.streams.Directs || len(instances) != c.streams.Directs {
+			t.Errorf("%d providers, %d distinct; want one instance per direct stream", len(c.providers), len(instances))
 		}
 	})
 
-	for _, tc := range []struct {
-		name string
-		subs []config.SubscriptionConfig
-		want []string
-	}{
-		{"invalid entries and duplicates", []config.SubscriptionConfig{
-			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p", Derive: proto.NewTimeframeDerivationSet(proto.Timeframe5m)},
-			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p", Derive: proto.NewTimeframeDerivationSet(proto.Timeframe5m)},
-			{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
-			{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h},
-			{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h},
-		}, []string{
-			`subscriptions[0]: derive "5m" of BTCUSDT:1h:p must be coarser than "1h"`,
-			`subscriptions[1]: derive "5m" of BTCUSDT:1h:p must be coarser than "1h"`,
-			`subscriptions[2]: duplicate subscription "BTCUSDT:1h:p"`,
-			"subscriptions[3]: missing required 'provider' field",
-			"subscriptions[4]: missing required 'provider' field",
-		}},
-		{"a missing timeframe, derivations unchecked", []config.SubscriptionConfig{
-			{Symbol: "BTCUSDT", Provider: "p", Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
-		}, []string{"subscriptions[0]: missing required 'timeframe' field"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c, errs := instantiate(&config.Config{Subscriptions: tc.subs, Universes: btcUniverse}, testLogger())
-			got := make([]string, len(errs))
-			for i, err := range errs {
-				got[i] = err.Error()
-			}
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("errors %q, want %q", got, tc.want)
-			}
-			if c.subscriptions != nil || c.streams != nil || len(c.universes) != 0 {
-				t.Errorf("subscriptions %v, table %v, universes %v; want none", c.subscriptions, c.streams, c.universes)
-			}
-		})
+	t.Run("providers failing", func(t *testing.T) {
+		ghost := dataEntry("a", btc, proto.Timeframe1h, proto.Timeframe1d)
+		ghost.Provider.Type = "ghost"
+		noFile := dataEntry("b", btc, proto.Timeframe1h, proto.Timeframe1d)
+		noFile.Provider.Opts = nil
+		noList := dataEntry("c", btc, proto.Timeframe1h, proto.Timeframe1d)
+		noList.Provider = config.ComponentConfig{Type: "binance_historical"}
+		c, errs := instantiate(&config.Config{Data: []config.DataConfig{ghost, noFile, noList}}, testLogger())
+
+		wantErrs(t, errs,
+			`data[0] (a).provider: type "ghost" not registered`,
+			`data[1] (b).provider: 'file' is required`,
+			`data[2] (c).provider: listing assets is not supported yet`)
+		if c.streams != nil || c.providers != nil {
+			t.Errorf("table %v, providers %v; want neither", c.streams, c.providers)
+		}
+	})
+
+	t.Run("assets missing", func(t *testing.T) {
+		noFiles := dataEntry("b", btc, proto.Timeframe1h)
+		noFiles.Provider.Opts = map[string]any{"file": "testdata/none/{symbol}-{timeframe}.csv"}
+		c, errs := instantiate(&config.Config{
+			Data: []config.DataConfig{
+				dataEntry("a", []string{"BTCUSDT", "SOL*"}, proto.Timeframe1h),
+				noFiles,
+				dataEntry("c", []string{"ETHUSDT"}, proto.Timeframe1h),
+			},
+			Features: []config.FeatureConfig{
+				{Type: "ghost", Rules: []config.Rule{{References: []string{"BTCUSDT:1h:b"}}}},
+				{Type: "corr", Variants: []map[string]any{{"period": 20}}},
+			},
+		}, testLogger())
+
+		wantErrs(t, errs,
+			`data[0] (a).symbol[1]: "SOL*" matches no asset at [1h]`,
+			"data[1] (b).provider: no file matches testdata/none/{symbol}-{timeframe}.csv",
+			`features[0] (ghost): type not registered`)
+		if c.streams != nil || c.providers != nil {
+			t.Errorf("table %v, providers %v; want neither", c.streams, c.providers)
+		}
+	})
+
+	t.Run("a timeframe missing", func(t *testing.T) {
+		var out bytes.Buffer
+		log := logger.NewLogger(logger.LoggerConfig{Level: "info", Output: &out})
+		c, errs := instantiate(&config.Config{Data: []config.DataConfig{
+			dataEntry("a", []string{"BTCUSDT", "ETHUSDT"}, proto.Timeframe5m, proto.Timeframe1d),
+		}}, log)
+		wantErrs(t, errs)
+
+		want := []string{`data[0] (a).symbol[1]: "ETHUSDT" matches no asset at [1d], skipped`}
+		if got := logLines(t, &out, "warn"); !slices.Equal(got, want) {
+			t.Errorf("warnings %q, want %q", got, want)
+		}
+		if c.streams == nil || c.streams.Directs != 3 || len(c.providers) != 3 {
+			t.Errorf("table %v, %d providers; want 3 direct streams, each with its provider", c.streams, len(c.providers))
+		}
+	})
+
+	t.Run("a provider declared twice", func(t *testing.T) {
+		other := dataEntry("c", btc, proto.Timeframe1h)
+		other.Provider.Opts = map[string]any{"file": "testdata/{symbol}-{timeframe}.csv"} // as written, another option
+		_, errs := instantiate(&config.Config{Data: []config.DataConfig{
+			dataEntry("a", btc, proto.Timeframe5m, proto.Timeframe1h),
+			dataEntry("b", []string{"BTCUSDT", "ETHUSDT"}, proto.Timeframe1h),
+			other,
+		}}, testLogger())
+
+		wantErrs(t, errs, "data[1] (b): BTCUSDT 1h is declared by data[0] (a) too")
+	})
+}
+
+// wantErrs fails unless errs are exactly want, in order.
+func wantErrs(t *testing.T, errs []error, want ...string) {
+	t.Helper()
+	got := make([]string, len(errs))
+	for i, err := range errs {
+		got[i] = err.Error()
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("errors %q, want %q", got, want)
 	}
 }

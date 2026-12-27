@@ -186,17 +186,18 @@ func closes(cs ...float64) []proto.Candle {
 }
 
 /*
-TestSameBars covers the bar-length check over an injected universe: none without _universe; none on
-pairs of one bar length, a rolling 1h with a direct 1h among them; an error counting the pairs of
-different bar lengths and naming the first, and one for a _universe that is not a universe.
+TestSameBars covers the bar-length check over injected pairs: none without _pairs; none on pairs of one
+bar length, a rolling 1h with a direct 1h among them; an error counting the pairs of different bar
+lengths and naming the first, one for _pairs that are not pairs, and one for pairs without a table.
 */
 func TestSameBars(t *testing.T) {
-	st := proto.NewStreams([]proto.Subscription{
-		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p",
-			Derive: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
+	st := proto.NewStreams([]proto.Stream{
+		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe5m, Provider: "p"},
 		{Symbol: "BTCUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
 		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe5m, Provider: "p"},
 		{Symbol: "ETHUSDT", Timeframe: proto.Timeframe1h, Provider: "p"},
+	}, map[string]map[proto.Timeframe]proto.TimeframeDerivationSet{
+		"p": {proto.Timeframe5m: proto.NewTimeframeDerivationSet(proto.Timeframe1h)},
 	})
 	at := func(id string) int {
 		i, ok := st.Index(id)
@@ -207,8 +208,8 @@ func TestSameBars(t *testing.T) {
 	}
 	btc5m, btc1h, eth5m, eth1h := at("BTCUSDT:5m:p"), at("BTCUSDT:1h:p"), at("ETHUSDT:5m:p"), at("ETHUSDT:1h:p")
 	rolling := at("BTCUSDT:1h:derived_BTCUSDT:5m:p")
-	universe := func(pairs ...[2]int) map[string]any {
-		return map[string]any{"period": 3, "_universe": proto.Universe{Streams: st, Pairs: pairs}}
+	over := func(pairs ...[2]int) map[string]any {
+		return map[string]any{"period": 3, "_streams": st, "_pairs": pairs}
 	}
 
 	for _, tc := range []struct {
@@ -216,14 +217,15 @@ func TestSameBars(t *testing.T) {
 		opts map[string]any
 		want string // "" for none
 	}{
-		{"no _universe", map[string]any{"period": 3}, ""},
+		{"no _pairs", map[string]any{"period": 3}, ""},
 		{"no options", nil, ""},
-		{"pairs of one bar length", universe([2]int{btc1h, eth1h}, [2]int{btc5m, eth5m}), ""},
-		{"a rolling 1h with a direct 1h", universe([2]int{btc1h, rolling}), ""},
-		{"5m with 1h", universe([2]int{btc1h, btc5m}, [2]int{btc1h, eth1h}, [2]int{eth1h, eth5m}),
+		{"pairs of one bar length", over([2]int{btc1h, eth1h}, [2]int{btc5m, eth5m}), ""},
+		{"a rolling 1h with a direct 1h", over([2]int{btc1h, rolling}), ""},
+		{"5m with 1h", over([2]int{btc1h, btc5m}, [2]int{btc1h, eth1h}, [2]int{eth1h, eth5m}),
 			"pairs must share a bar length, but 2 of 3 do not; the first: BTCUSDT:1h:p (1h) and BTCUSDT:5m:p (5m)"},
-		{"not a universe", map[string]any{"_universe": "all"},
-			`dependency "_universe" is string, want proto.Universe`},
+		{"no pair", over(), ""},
+		{"not pairs", map[string]any{"_pairs": "all"}, `dependency "_pairs" is string, want [][2]int`},
+		{"no table", map[string]any{"_pairs": [][2]int{{btc1h, eth1h}}}, `missing dependency "_streams"`},
 	} {
 		err := sameBars(tc.opts)
 		if got := fmt.Sprint(err); (tc.want == "" && err != nil) || (tc.want != "" && got != tc.want) {
