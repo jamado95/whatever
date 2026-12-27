@@ -10,7 +10,7 @@ A UI for the whole project, outside the Go engine. Three areas:
    analysis (a *study*), one visualisation per statistical model. No study exists yet; the view must
    take new study types without reworking the shell.
 3. **Config view** (secondary) — the config a run used, and the engine it describes: providers,
-   streams, universes, features and their graph, engine and exporter.
+   streams, features and their graph, engine and exporter.
 
 Objective of this discussion: the stack, the contract between producers and the UI — the engine's
 rows and the run manifest describing what it built — and the Data view's scope, ahead of a tiered
@@ -66,8 +66,8 @@ by `docs/plans/v1-retirement.md`):
 - **Derived (rolling) streams** emit a row per source bar: the rolling 1h of a 5m stream has a row
   every 5m, each covering the trailing hour.
 - **No link to the config.** The file is `data_logger_<start>_<end>.jsonl`; the config that
-  produced it is not recorded, and `configs/data_logger.json` changes between runs. Resolved
-  universes, pairs and composed IDs exist only inside the engine. The run manifest (Decisions)
+  produced it is not recorded, and `configs/data_logger.json` changes between runs. Composed IDs, and
+  the streams and pairs each feature runs on, exist only inside the engine. The run manifest (Decisions)
   closes this.
 
 Size: the current config's export (BTCUSDT and ETHUSDT, 10 streams, 10,000 frames) is 43,400 rows,
@@ -82,8 +82,7 @@ What a run built is resolved in two places on the way through `build` (`cmd/main
 |---|---|---|
 | Raw config | `config.Load` | `cmd` only; never injected |
 | Stream table | `instantiate` (`proto.NewStreams`) | `cmd`, and the engine (`_streams`, kept) |
-| Resolved universes: streams, pairs | `instantiate` (`addUniverse`) | `cmd`, and the engine (`_universes`, received, not kept) |
-| Feature variants (variant IDs) | `instantiate` (`addFeature`) | `cmd`, and the engine (`_features`) |
+| Feature variants (variant IDs), each on the streams or pairs its entry's rules select | `instantiate` (`addFeature`) | `cmd`, and the engine (`_features`) |
 | Composed IDs, placement (dependencies pulled onto their dependents' streams), dependency edges, value types | `features.Expand`, in `data_logger`'s factory, called from `wire` | the engine only: its `*features.Graph` is unexported |
 
 `cmd` reaches the core only through protocol and the registry, so it cannot run `Expand` or read
@@ -146,9 +145,8 @@ Python backtesting ────────▶ data/studies/<study>/… ──�
   and any declared charts.
 - **Config view**, from a manifest: the config as loaded, collapsible, disabled blocks greyed, beside
   what was built — summary cards; stream topology (providers → direct streams → derived windows);
-  the feature graph (composed IDs, dependency edges, where each runs); universes with their resolved
-  streams and pairs. Config blocks and built sections are linked by name (provider, universe,
-  feature type).
+  the feature graph (composed IDs, dependency edges, the streams or pairs each runs on), beside the
+  rules of its entry. Config blocks and built sections are linked by name (provider, feature type).
 
 ## Decisions
 
@@ -179,13 +177,13 @@ from rows, the Config view showing only a config file the user picks, unresolved
     root, so the root cannot hold a `feature` type).
   - Two `Describe` methods. `DataLogger.Describe()`, declared on `reg.Runnable`, returns the
     whole manifest, pure: `Version`, the config, and the engine section — its options (`limit`, `pacer`),
-    the lookback, the stride, the streams, the universes and the features.
-    `Graph.Describe(st)` returns the features: per composed ID, its type, variant, universe, pair or
+    the lookback, the stride, the streams and the features.
+    `Graph.Describe(st)` returns the features: per composed ID, its type, variant, pair or
     not, lookback, value kind (`float`, `int`, or a struct with its `json` field names), its
     dependencies' composed IDs by type, and the streams or pairs it runs on, as stream IDs.
-  - Streams and universes are described inside `DataLogger.Describe()` from their exported fields
-    (`Streams.All`, `Stride`; `Universe.Index`, `Pairs`, the name as the map key). The engine keeps
-    the `_universes` it already receives. `Streams` and `Universe` get no methods.
+  - Streams are described inside `DataLogger.Describe()` from their exported fields (`Streams.All`,
+    `Stride`). `Streams` gets no method.
+  - A feature's streams or pairs say where it runs; its entry's rules are in the embedded config.
   - Providers and the exporter do not describe themselves: the config holds their options.
   - The engine's instance ID is left out: it changes per build.
 - **The config is embedded as loaded.** `config.Load` keeps the bytes it read; no second read.
@@ -212,7 +210,9 @@ from rows, the Config view showing only a config file the user picks, unresolved
     depending on `main` calling it before `Run`.
 - **The manifest embeds the config, not its path.**
 - **Versioning.** `Version` starts at 1 and is bumped when a reader of the previous version would
-  misread a manifest: a field removed, renamed or changing meaning. Added fields do not bump it.
+  misread a manifest: a field renamed or changing meaning. One added or removed does not bump it: a
+  reader needing a removed one fails, naming it. Revised 2026-12-24, when `engine.universes` and a
+  feature's `universe` went ([[sources]]).
 - **The UI reads semantics from the manifest.** Feature types, pair or not and struct fields come
   from it; the UI's registry holds presentation only. Exports without a manifest fall back to the
   values' shape.
@@ -230,6 +230,10 @@ the JSONL exporter writing the manifest beside the rows; the config injected int
 is done.
 
 ## Open Questions
+
+To adapt, since the manifest lost its universes (`docs/plans/sources/stage-4-rules.md`): the manifest
+parser, which requires `engine.universes` and a feature's `universe`, so a run exported since does not
+open; and the Config view, planned with universes in `docs/plans/ui/main.md`.
 
 1. **Scale.** JSONL in a worker for now. When to move to a columnar format (Parquet / Arrow), and who
    converts: an engine-side Parquet exporter, a Python script, or DuckDB-WASM in the browser.
@@ -259,7 +263,7 @@ is done.
 - `scripts/plot_market_data.py`, `docs/plans/simple-python-viz-script.md` — the script.
 - `docs/plans/features-layer-v2/stage-11-pair-export.md` — the row; `docs/plans/v1-retirement.md` — the
   renames.
-- `configs/README.md` — the config schema, stream IDs, composed IDs, universes.
+- `configs/README.md` — the config schema, stream IDs, composed IDs, rules.
 - `cmd/main.go`, `cmd/instantiate.go`, `cmd/wire.go` — `build`; `internal/engine/data_logger.go` —
   the factory calling `features.Expand`; `internal/engine/features/expand.go`, `graph.go` — what the
   graph holds.

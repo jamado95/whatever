@@ -115,7 +115,7 @@ A top-level `data` block replaced the `providers` and `subscriptions` lists
 - **The provider block is a template**, as this section decided: the composition root builds one
   instance per stream from it, and `binance_csv` fills `{symbol}` and `{timeframe}` in its `file`.
   Multiplexing venues ([[data-layer]]) remain open in [[sources]].
-- **Features: per-stream sets through universes** ([[features]] § Universes).
+- **Features: per-stream sets through each entry's rules** ([[features]] § Rules).
 - **Strategy→sub assignment** went with the strategy contract (`docs/plans/v1-retirement.md`,
   [[strategy-layer]]).
 

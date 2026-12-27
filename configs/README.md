@@ -23,11 +23,8 @@ A complete `data_logger` config: BTCUSDT 5m with a rolling 1h derived from it, p
       "derive": { "5m": ["1h"] }
     }
   ],
-  "universes": [
-    { "name": "intraday", "type": "rules", "rules": [{ "timeframe": ["5m", "1h"] }] }
-  ],
   "features": [
-    { "type": "rsi", "universe": "intraday", "variants": [{ "period": 14 }] },
+    { "type": "rsi", "rules": [{ "timeframe": ["5m", "1h"] }], "variants": [{ "period": 14 }] },
     { "type": "ema", "variants": [{ "period": 20 }, { "period": 50 }] }
   ],
   "engine": {
@@ -48,8 +45,8 @@ The config is strict:
 
 - Unknown keys and invalid values are errors, never ignored.
 - Errors name their path. File errors are reported together first; once they are fixed, construction
-  errors are (data entries, universes, features and the exporter among them). A data entry's error, such
-  as a symbol without data, holds back the universes and the engine until it is fixed.
+  errors are (data entries, features and the exporter among them). A data entry's error, such as a
+  symbol without data, holds back what the features' rules select, and the engine, until it is fixed.
 - Feature entries and the exporter with `"disabled": true` are skipped and not checked.
 
 ## Blocks
@@ -57,8 +54,7 @@ The config is strict:
 | Block | Required | Holds |
 |---|---|---|
 | `data` | yes, at least one entry | The data to read: each entry a provider and the streams it serves |
-| `features` | no | Indicators computed on the streams |
-| `universes` | no | Named sets of streams and pairs that features bind to |
+| `features` | no | Indicators, each entry computed on the streams or pairs its rules select |
 | `engine` | yes | Which engine runs, its exporter and options |
 
 ## Data
@@ -91,7 +87,7 @@ Per provider type:
 `binance_csv`'s assets are the files matching `file`: each symbol and timeframe is read from the path,
 and `{symbol}` written twice must be the same symbol. Files at other timeframes, as `4h`, are ignored.
 
-Every stream has an ID, the name universes use:
+Every stream has an ID, the name rules use:
 
 - A direct stream's ID is `symbol:timeframe:name`: `BTCUSDT:5m:binance`.
 - A derived stream's is `symbol:timeframe:derived_<source ID>`: `BTCUSDT:1h:derived_BTCUSDT:5m:binance`.
@@ -102,7 +98,7 @@ Every stream has an ID, the name universes use:
 |---|---|
 | `type` | The feature type, below |
 | `disabled` | `true` skips the entry |
-| `universe` | Optional: the name of the universe it runs on |
+| `rules` | The streams it runs on, or the pairs for a pair feature: [Rules](#rules). Absent: every stream; a pair feature needs them |
 | `variants` | One instance per entry, each its own options. Absent: one instance without options |
 
 | Type | Options | Instance ID |
@@ -117,30 +113,31 @@ Every stream has an ID, the name universes use:
 | `corr` | `period`, at least 2; reads `returns`; a pair feature | `corr_100-returns_1`: one instance per `returns` variant |
 
 Two instances with the same ID are an error: they are configured identically. A type may appear in
-several entries, each with its own universe (`rsi` 14 on one, 21 on another); an ID configured
+several entries, each with its own rules (`rsi` 14 on some streams, 21 on others); an ID configured
 twice, in one entry or across entries, is still an error.
 
 A type that reads another (`zscore` reads `rsi`) runs once per variant of it, its ID naming the
 variant after a `-`; the type read needs an enabled entry, or the config is an error.
 
-`corr` correlates the log returns of a pair's two streams over their last `period` bars. Its
-universe's pairs must share a bar timeframe: a 5m stream paired with a 1h one is an error, while a
+`corr` correlates the log returns of a pair's two streams over their last `period` bars. The pairs
+its rules make must share a bar timeframe: a 5m stream paired with a 1h one is an error, while a
 rolling 1h paired with a direct 1h is fine. It has no value while either stream's last `period` bars
 have a gap.
 
-## Universes
+## Rules
 
-`data_logger` places its features on them when it is built, so `make validate` checks the
-placement, and runs them there on the feature engine, with the feature types of
-`internal/domains/features`.
+A feature entry's `rules` select the streams it runs on and pair them. Its streams and pairs are the
+union of what each rule selects:
 
-A universe is a `name`, a `type` and the type's options. Names are unique and `type` is required.
-`rules`, the one type, takes a list of `rules`; its streams and pairs are the union of what its rules
-select. A rules universe needs at least one rule; an unused universe is valid. Universes are built
-with the other components, so their errors are reported with construction errors.
+- A single-stream feature runs on the streams. Without `rules`, it runs on every stream.
+- A pair feature, as `corr`, runs on the pairs, so its entry needs a rule that pairs.
+- The types a feature reads run on every stream it runs on, both ends of a pair included, beyond
+  what their own rules select.
+
+A selection several entries use is written in each.
 
 **Filters** choose streams. A list is OR, fields are AND, an absent field does not constrain, and
-an empty list or value is an error.
+an empty list, an empty value or a repeated one is an error.
 
 | Filter | Matches | Example |
 |---|---|---|
@@ -149,7 +146,7 @@ an empty list or value is an error.
 | `data` | The data entry's name; globs; a derived stream matches its source's | `["binance*"]` |
 | `kind` | `direct` or `derived` | `["direct"]` |
 
-**Rules** take filters and at most one pairing:
+A **rule** takes filters and at most one pairing:
 
 | Rule | Selects |
 |---|---|
@@ -162,11 +159,13 @@ an empty list or value is an error.
   included, choose partners only. A name that is no stream's ID is an error.
 - Pairs are unordered; a stream is never paired with itself; duplicates collapse.
 
-**Binding.** `universe` on a feature entry runs it on the universe's streams; without one, a
-single-stream feature runs on every stream. A pair feature runs on the universe's pairs, so it must
-name a universe that has pairs, as `corr` does. A feature's dependencies run on every
-stream it runs on, both ends of a pair included, beyond their own universe. A universe a feature
-uses must select at least one stream.
+A rule that matches nothing is an error, reported once every data entry is right:
+
+- a `symbol` or `data` value matching no stream, even beside one that does;
+- filters that together match no stream.
+
+A `timeframe` or `kind` matching no stream beside one that does is not reported. Nor is a pairing rule
+that makes no pair, unless the entry of a pair feature makes none at all.
 
 ### Examples
 
@@ -212,25 +211,24 @@ One rule each:
 | `{"pairs": "*", "symbol": ["*USDT"], "timeframe": ["1h"], "kind": ["direct"]}` | C F | CF | `kind` keeps one stream per symbol here |
 | `{"pairs": "*", "symbol": ["BTCUSDT"]}` | A B C | AB AC BC | pairs across timeframes |
 
-A universe of three rules:
+Three rules together:
 
 ```json
-{ "name": "majors", "type": "rules", "rules": [
+"rules": [
   { "pairs": "*", "symbol": ["*USDT"], "timeframe": ["1h"], "kind": ["direct"] },
   { "pairs": [["SOLUSDT:1h:hourly", "BTCUSDT:1h:hourly"]] },
   { "symbol": ["ETHBTC"] }
-] }
+]
 ```
 
-resolves to streams C F G and the single pair CF: rules union, a pair written either way is one pair,
+select streams C F G and the single pair CF: rules union, a pair written either way is one pair,
 and a rule without a pairing adds streams only.
 
-Bound to features:
+On features:
 
 ```json
-"universes": [{ "name": "usdt", "type": "rules", "rules": [{ "symbol": ["*USDT"] }] }],
 "features": [
-  { "type": "rsi", "universe": "usdt", "variants": [{ "period": 14 }] },
+  { "type": "rsi", "rules": [{ "symbol": ["*USDT"] }], "variants": [{ "period": 14 }] },
   { "type": "ema", "variants": [{ "period": 20 }] }
 ]
 ```
@@ -240,10 +238,12 @@ Bound to features:
 Pairing by bar length, as `corr` needs, with one rule per timeframe (`configs/data_logger.json`):
 
 ```json
-{ "name": "same_bar", "type": "rules", "rules": [
-  { "pairs": "*", "timeframe": ["5m"] },
-  { "pairs": "*", "timeframe": ["1h"] }
-] }
+{ "type": "corr",
+  "rules": [
+    { "pairs": "*", "timeframe": ["5m"] },
+    { "pairs": "*", "timeframe": ["1h"] }
+  ],
+  "variants": [{ "period": 100 }] }
 ```
 
 Each rule pairs only its own streams, so no 5m stream is paired with a 1h one.
@@ -286,8 +286,7 @@ own beside its rows, when the exporter closes. A run killed hard leaves neither 
 | `engine.type`, `engine.options` | The engine and its parsed options, defaults included |
 | `engine.lookback`, `engine.stride_ms` | Bars every result ring holds; ms per column |
 | `engine.streams` | The stream table in order: `id`, `symbol`, `timeframe`, `provider` (its data entry's name; a derived stream's source's), `kind`, `source` (a derived stream's source ID), `period`, `window` |
-| `engine.universes` | By name: `streams` and `pairs`, by stream ID |
-| `engine.features` | By composed ID: `type`, `variant`, `universe` (its entry's), `pair`, `lookback`, `value` (`kind` `float`, `int` or `struct`, with a struct's `fields`), `deps` (type → composed ID), and the `streams` or `pairs` it runs on, dependencies pulled beyond their universe included |
+| `engine.features` | By composed ID: `type`, `variant`, `pair`, `lookback`, `value` (`kind` `float`, `int` or `struct`, with a struct's `fields`), `deps` (type → composed ID), and the `streams` or `pairs` it runs on, by stream ID, those it runs on only for a type that reads it included. Its rules are in `config` |
 
 ## Common errors
 
@@ -295,11 +294,9 @@ own beside its rows, when the exporter closes. A run killed hard leaves neither 
 |---|---|
 | A misspelt key | `failed to parse config: json: unknown field "timeframes"` |
 | A `providers` or `subscriptions` block, replaced by `data` | `failed to parse config: json: unknown field "providers"` |
+| A `universes` block, or `universe` on a feature, replaced by `rules` | `failed to parse config: json: unknown field "universes"` |
 | A `strategies` block, retired with the strategy contract | `failed to parse config: json: unknown field "strategies"` |
-| A misspelt universe option | `universe "btc": json: unknown field "refrences"` |
-| An invalid timeframe | `failed to parse config: invalid timeframe "1hr", want one of [1m 5m 15m 1h 1d]` |
-| An invalid `kind` | `universe "btc": invalid stream kind "window", want one of [direct derived]` |
-| `pairs` neither `"*"` nor a list | `universe "btc": pairs must be "*" or a list of pairs, got "all"` |
+| An invalid timeframe in a data entry | `failed to parse config: invalid timeframe "1hr", want one of [1m 5m 15m 1h 1d]` |
 | A data entry without a name | `data[1]: missing required 'name' field` |
 | Two data entries with one name | `data[1] (binance): duplicate name "binance"` |
 | A data entry named `derived_…` | `data[1] (derived_1d): name must not start with "derived_"` |
@@ -308,14 +305,14 @@ own beside its rows, when the exporter closes. A run killed hard leaves neither 
 | An invalid glob in `symbol` | `data[0] (binance).symbol[0]: invalid glob "[BTC"` |
 | A `derive` key not among the timeframes | `data[0] (binance).derive: "1d" is not one of the entry's timeframes` |
 | A derived window not coarser | `data[0] (binance).derive.1d: "1h" must be coarser than "1d"` |
-| A feature naming an unknown universe | `features[0] (rsi): unknown universe "usdt"` |
-| A universe without a type | `universes[0] (btc): missing required 'type' field` |
-| An unknown universe type | `universe "btc": type "rulez" not registered` |
-| An empty list in a rule | `universe "btc": rules[0].symbol: empty list` |
-| `references` and `pairs` in one rule | `universe "btc": rules[1]: references and pairs are exclusive` |
-| A filter on explicit pairs | `universe "btc": rules[1]: explicit pairs take no filter` |
-| A name that is no stream's ID | `universe "btc": rules[1].references[0]: no stream has ID "BTCUSDT:1h:intraday"` |
-| A used universe selecting nothing | `universe "btc": selects no streams` |
+| `rules` without a rule | `features[0] (rsi).rules: at least one rule is required` |
+| A misspelt key in a rule | `features[7] (corr).rules[0]: json: unknown field "refrences"` |
+| An invalid timeframe in a rule | `features[0] (rsi).rules[0]: invalid timeframe "1hr", want one of [1m 5m 15m 1h 1d]` |
+| An invalid `kind` | `features[0] (rsi).rules[1]: invalid stream kind "window", want one of [direct derived]` |
+| `pairs` neither `"*"` nor a list | `features[7] (corr).rules[1]: pairs must be "*" or a list of pairs, got "all"` |
+| An empty list in a rule | `features[0] (rsi).rules[0].symbol: at least one value is required` |
+| `references` and `pairs` in one rule | `features[7] (corr).rules[1]: references and pairs are exclusive` |
+| A filter on explicit pairs | `features[7] (corr).rules[1]: explicit pairs take no filter` |
 | An unregistered provider type | `data[0] (binance).provider: type "binance_cvs" not registered` |
 | A misspelt provider option | `data[0] (binance).provider: json: unknown field "flie"` |
 | A `binance_csv` file missing a placeholder | `data[0] (binance).provider: 'file' must name {symbol} and {timeframe}` |
@@ -323,9 +320,13 @@ own beside its rows, when the exporter closes. A run killed hard leaves neither 
 | A symbol without data | `data[0] (binance).symbol[1]: "NOPEUSDT" matches no asset at [5m 1h]` |
 | A data entry on `binance_historical` | `data[0] (binance).provider: listing assets is not supported yet` |
 | One provider in two data entries | `data[1] (hourly): BTCUSDT 1h is declared by data[0] (binance) too` |
-| An unregistered feature type | `feature "macd" not registered` |
-| A misspelt feature option | `feature "rsi" variant 0: json: unknown field "periodd"` |
-| `corr` pairing different timeframes | `feature "corr" variant 0: pairs must share a bar length, but 2 of 3 do not; the first: BTCUSDT:1h:binance (1h) and BTCUSDT:5m:binance (5m)` |
+| A name that is no stream's ID | `features[7] (corr).rules[1].references[0]: no stream has ID "BTCUSDT:1h:intraday"` |
+| A `symbol` or `data` value matching no stream | `features[0] (rsi).rules[0].symbol[1]: "BTCUSD" matches no stream` |
+| Filters together matching no stream | `features[0] (rsi).rules[0]: matches no stream` |
+| A pair feature without a rule that pairs | `features[7] (corr): a pair feature, but no pair is selected` |
+| An unregistered feature type | `features[2] (macd): type not registered` |
+| A misspelt feature option | `features[0] (rsi).variants[0]: json: unknown field "periodd"` |
+| `corr` pairing different timeframes | `features[7] (corr).variants[0]: pairs must share a bar length, but 2 of 3 do not; the first: BTCUSDT:1h:binance (1h) and BTCUSDT:5m:binance (5m)` |
 | Two identical variants | `engine "data_logger": features: rsi_14 is configured twice` |
 | An `output_dir` that cannot be written | `exporter "jsonl": output_dir /srv/exports: /srv is not writable: permission denied` |
 | `fixed` pacing without an interval | `engine "data_logger": pacer: 'interval' is required and must be positive when type is "fixed"` |

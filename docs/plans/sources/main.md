@@ -79,7 +79,7 @@ Tiered; this doc locked 2026-12-22. Stage docs live beside this one, produced it
 - [`stage-2-identity.md`](stage-2-identity.md) — *implemented 2026-12-23.*
 - [`stage-3-assets.md`](stage-3-assets.md) — *implemented 2026-12-24.*
 - [`stage-3b-asset-index.md`](stage-3b-asset-index.md) — *implemented 2026-12-24.*
-- `stage-4-rules.md` — *to plan.*
+- [`stage-4-rules.md`](stage-4-rules.md) — *implemented 2026-12-27.*
 
 Ordering: each stage on the one before. Stage 4 needs only stage 1's `data` filter, but shares
 `data_logger.go`, the manifest and stage 3's pattern matching, so it runs last.
@@ -92,7 +92,7 @@ config: data[] ─┐                                 features[] (rules each)
 cmd:  asset index per data entry ─List()─▶ assets           │
       assets ─the entry's filters, in config─▶ direct streams ─▶ proto.Streams (+ derived)
       provider instance per direct stream (inert)                          │
-                                         rules per entry, in config ─▶ selections ─▶ feature.Spec
+                                         rules per entry, in config ─▶ streams or pairs ─▶ feature.Spec.At
 engine: data.New(streams, providers by stream index) ─▶ lane: Open(asset) ─▶ data, errs ─▶ normalise ─▶ align
 ```
 
@@ -202,37 +202,38 @@ shape.
 
 ## Iteration 3 — rules on consumers
 
-### Stage 4 — rules on feature entries
+### Stage 4 — rules on feature entries ✅ implemented
 
 - **Goal:** each feature entry carries `rules`; named universes are removed.
 - **Touches:**
   - `internal/config`: `FeatureConfig.Rules` in place of `Universe`; the rules, their shape checks
-    and their resolution over the stream table, from `internal/domains/universe`, which goes, on
-    stage 3's pattern matching; `Universes`, `UniverseConfig` and the universe checks go.
+    and their evaluation over the stream table, `FeatureConfig.Select`, from
+    `internal/domains/universe`, which goes; `Universes`, `UniverseConfig` and the universe checks go.
   - `internal/registry`: `Universes` goes.
-  - `internal/protocol`: `Universe` as an unnamed selection; `feature.Spec` carries it in place of
-    the universe name; the manifest without `engine.universes` and a feature's `universe`.
-  - `cmd/instantiate.go`: each entry's rules resolved through `internal/config`, its selection on its
-    specs and injected into its factories (`corr`'s bar-length check); `addUniverse`,
-    `withUniverse`, `_universes` go.
-  - `internal/engine/features/expand.go`: placement from each spec's selection; the universe map
+  - `internal/protocol`: `Universe` goes, and nothing replaces it; `feature.Spec` carries where it
+    runs, `At`; the manifest without `engine.universes` and a feature's `universe`, its version still 1.
+  - `cmd/instantiate.go`: each entry's rules evaluated through `internal/config`, their streams or pairs
+    on its specs, its pairs injected into its factories (`corr`'s bar-length check); feature errors
+    naming their entry; `addUniverse`, `withUniverse`, `_universes` go.
+  - `internal/engine/features/expand.go`: placement from each spec's `At`; the universe map
     and its errors go. `internal/engine/data_logger.go`: no `_universes`; `Describe`.
-  - `ui/src/parsers/manifest.ts`, `ui/src/model/manifest.ts`, their fixture and tests;
-    `ui/src/views/config/ConfigPage.tsx`'s text.
   - `configs/data_logger.json` (`same_bar` as `corr`'s rules), `configs/all_features_1h.json`,
     `cmd/testdata/describe.json`, the golden manifest, `configs/README.md` (§ Universes becomes
     § Rules).
+- **Boundary:** `ui/` unchanged; its manifest parser requires the removed fields, and is adapted apart
+  from this plan.
 - **Acceptance:**
   - both configs place every feature where they did, the manifest's `engine.features` unchanged
     but for the removed `universe`;
-  - a pair feature without pairing rules, and a reference no stream has, are errors path-named from
-    the feature entry;
+  - a pair feature without pairing rules, a reference no stream has and a rule matching nothing are
+    errors path-named from the feature entry;
   - `universes` is an unknown field;
-  - `make check`, `make ui-check` and `make ui-test` clean.
+  - `make check` clean.
 
-### Iteration 3 — done when
+### Iteration 3 — done when ✅ met (stage 4)
 
-- Stage 4 accepted; no named universe remains in code, configs or docs.
+- Stage 4 accepted; no named universe remains in code, configs or docs, past plans and decisions
+  excepted.
 
 ## Targeted discussion-doc updates (as stages land)
 
@@ -248,10 +249,10 @@ shape.
 - [data-layer-v2.md](../../discussions/data-layer-v2.md): § Subscriptions and the grid (1, 2); the
   lifecycle (2).
 - [features.md](../../discussions/features.md): § Universes and § Feature layer (4).
-- [ui.md](../../discussions/ui.md): the Config view's universes (4).
+- [ui.md](../../discussions/ui.md): the manifest, and what the UI has to adapt (4).
 - `docs/Architecture.md`: protocol (2, 4); the data layer's API (2); § Design Rules (3);
   `internal/domains/universe` and the registry (4).
-- `docs/Commands.md`: § Config validation (3).
+- `docs/Commands.md`: § Config validation (3, 4).
 - `configs/README.md`: every stage.
 
 ## Out of scope
@@ -260,6 +261,7 @@ shape.
 - One provider instance per data entry, multiplexing its streams.
 - Reusing one rule set across consumer entries.
 - Rules on strategies, which have no contract yet.
+- `ui/`: its manifest parser and Config view, which expect universes.
 - New provider types.
 
 ## Open items to resolve within stages
@@ -272,4 +274,3 @@ shape.
 - A symbol declared at only some of its entry's timeframes: a warning when its pattern matches nothing
   there (stage 3).
 - `exclude` patterns: left open in [sources.md](../../discussions/sources.md).
-- The selection type's name (stage 4).

@@ -199,8 +199,8 @@ construction, one provider stream.
   once by the composition root from each data entry's direct streams and `derive`, and injected into
   `data.New`: one stream per direct stream and per derived window, direct streams first, then
   derived, each sorted by ID. Each stream holds its identity: `Symbol`, `Timeframe` and `Provider`,
-  its data entry's name, joined by `ID()`. Config resolves universes over it and the feature layer indexes its buffers by it, so
-  every layer shares one index space. A derived stream's ID is `symbol:timeframe:derived_<source ID>`,
+  its data entry's name, joined by `ID()`. Feature entries' rules are evaluated over it and the feature
+  layer indexes its buffers by it, so every layer shares one index space. A derived stream's ID is `symbol:timeframe:derived_<source ID>`,
   e.g. `BTCUSDT:1h:derived_BTCUSDT:1m:binance`, assigned only in `NewStreams`. Strategy references
   stay direct-only until the strategy layer decides otherwise. See § Reversed on 2026-11-01.
 - **A frame is the state of every registered stream at one moment** — market legs plus their

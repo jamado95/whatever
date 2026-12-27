@@ -24,7 +24,7 @@ so there is no Python setup step.
 | `make describe [CONFIG=]` | Write a config's manifest to `data/manifests/<config stem>.manifest.json` without running anything. |
 | `./whatever [flags]` | Run a previously built binary. |
 
-The config file format — every block and field, universes by example, common errors — is in
+The config file format — every block and field, rules by example, common errors — is in
 [configs/README.md](../configs/README.md).
 
 Engine type, provider, features, symbol and limits are all set in the config file; the flags
@@ -36,7 +36,7 @@ below only choose *which* file and *whether to run it*. Ctrl-C shuts down cleanl
 |---|---|
 | `--config <path>` | Config file to load. Default `configs/data_logger.json`. |
 | `--validate-only` | Construct every enabled component, checking that its data exists and its exporter can write, report any config errors, then exit without running the engine. |
-| `--describe <path>` | As `--validate-only`, then write the config's manifest to `<path>`, creating its directory: the config as loaded and what the engine builds from it — streams, universes, features by composed ID (`configs/README.md` § Engine). An invalid config writes nothing. Takes precedence over `--validate-only`. |
+| `--describe <path>` | As `--validate-only`, then write the config's manifest to `<path>`, creating its directory: the config as loaded and what the engine builds from it — streams, and features by composed ID with where each runs (`configs/README.md` § Engine). An invalid config writes nothing. Takes precedence over `--validate-only`. |
 
 ```bash
 # Run against an alternative config
@@ -57,7 +57,7 @@ make describe
 each, 5m deriving a rolling 1h, 1h deriving a rolling 1d, and a direct 1d, from the 2024-01
 `binance_csv` files, `unpaced` and `limit` 10000 frames. Its features are
 `engulfing_candle`, `vwap` 20 and 50, `rsi` 14 and 21, `ema` 20 and 50 (`sma` disabled), `returns_1`,
-`zscore_50` over `rsi` and `corr_100-returns_1` on the `same_bar` universe: the 5m pair, and every
+`zscore_50` over `rsi` and `corr_100-returns_1` on the pairs its rules make: the 5m pair, and every
 pair of the four 1h streams. Each frame is logged (`event=frame`); every stream update is exported
 once as a row to one JSONL file in `data/exports/` (`data_logger_<start>_<end>.jsonl`), the streams'
 rows mixed, with the run's manifest beside it (`data_logger_<start>_<end>.manifest.json`, as
@@ -79,7 +79,7 @@ Configs are validated strictly. Unknown keys, wrong value types and out-of-range
 are startup errors naming the offending path, rather than being silently ignored:
 
 ```
-configs/data_logger.json: feature "ema" variant 0: json: unknown field "smoothingg"
+configs/data_logger.json: features[4] (ema).variants[0]: json: unknown field "smoothingg"
 configs/data_logger.json: engine "data_logger": invalid pacer type "fixedinterval", want one of [unpaced fixed]
 configs/data_logger.json: failed to parse config: invalid timeframe "1hr", want one of [1m 5m 15m 1h 1d]
 ```
@@ -100,8 +100,8 @@ streams are skipped:
 data[0] (binance).symbol[0]: "BTCUSDT" matches no asset at [15m], skipped
 ```
 
-A data entry's error holds back the universes and the engine: without that entry's streams, references
-to them would be reported as errors too. Universe errors surface on the next run.
+A data entry's error holds back the features' rules and the engine: without that entry's streams, the
+rules naming or matching them would be reported as errors too. Their errors surface on the next run.
 
 If a component the engine depends on fails to build, the engine is not constructed — building it
 would fail for a reason already reported. The run says so, and errors inside the engine's `options`

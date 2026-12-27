@@ -15,11 +15,9 @@ Core Architecture
 - internal/domains: domain logic (execution, market, monitor, features, provider, risk)
   - internal/domains/features: the feature types on the feature contract (`sma`, `ema`, `rsi`,
     `vwap`, `engulfing_candle`, `returns`, `zscore` and `corr`), registered in `Features`
-  - internal/domains/universe: universe types, registered in `Universes`; `rules` selects streams
-    and pairs by filters, references and pairings
 - internal/engine: orchestration (backtesting, logging); `data_logger`, the one engine, and its
   pacer block (`unpaced` or `fixed`, a `timing.Pacer`); `DataLogger.Describe`, the run manifest,
-  pure, with the config it was built from (`_config`): options, stream table, universes and `Graph.Describe`
+  pure, with the config it was built from (`_config`): options, stream table and `Graph.Describe`
   - internal/engine/data: the data layer — `DataPipeline` is the data layer's pipeline over
     the stream table the composition root injects: FrameBuffer (a `frame.Buffer[proto.Candle]`),
     per-stream lanes (provider, normalise, align), readiness joined with pipe.FanIn, and rolling
@@ -29,8 +27,8 @@ Core Architecture
   - internal/engine/data/datatest: samples the reference dataset, per symbol and timeframe, for
     reference tests
   - internal/engine/features: the feature engine — `Expand`, turning the composition root's specs
-    (one per configured variant) and resolved universes into the feature graph; a typed result ring
-    per composed ID and coordinate, one candle copy per stream that nodes read through
+    (one per configured variant, with the streams or pairs it runs on) into the feature graph; a typed
+    result ring per composed ID and coordinate, one candle copy per stream that nodes read through
     `Input.Last`, and a copy per stream of each dependency's results whose history its dependents
     read, refilled when it fires with a value and read through `Input.Data` when it has no gap;
     `New`, allocating them, building one schedule per due pattern and warning above 1 GiB; `Step`,
@@ -42,12 +40,10 @@ Core Architecture
 - internal/protocol: the types layers exchange, each with its own invariants: domain interfaces,
   the stream table (`Streams`: one entry per direct stream and derived window, each holding its
   identity — symbol, timeframe and data entry — built once by the composition root; a stream's index
-  in it is its index in every layer), and universes
-  (`Universe`: a set of streams and pairs over the stream table — `Streams`, the table by pointer;
-  `Index`, its streams' indices; `Pairs` — filled by a universe type, checked by `Validate`), the
-  exporter's contract (`Exporter`, exporting a `Row` per stream update — its stream, candle
-  and feature results, pair results keyed by the other stream's ID; `Check`, whether it can write,
-  asked when it is built; `Manifest`, the run's manifest handed to it before the run), and the run manifest
+  in it is its index in every layer), the exporter's contract (`Exporter`, exporting a `Row` per
+  stream update — its stream, candle and feature results, pair results keyed by the other stream's ID;
+  `Check`, whether it can write, asked when it is built; `Manifest`, the run's manifest handed to it
+  before the run), and the run manifest
   (`Manifest`: the config as loaded and the engine's description, plain data naming streams and
   features by ID; `docs/plans/ui/stage-0a-describe.md`)
   - internal/protocol/frame: generic rings and buffers, and the read-only views pinned at a frame
@@ -58,8 +54,8 @@ Core Architecture
     `Binder` and returns the node, a function computing its value; `Cell` and `Copy`, a dependency's
     view and the engine's copies of its results, which dependents bind to; `Feature.Validate` checks
     what the contract requires of any variant; `Spec`, one configured variant the composition root
-    hands the engine; `FeaturesView`, the feature layer at a frame that consumers read results through,
-    valid until the next `Step`: `ViewOf` for stream results and `PairViewOf` for pair results, which
+    hands the engine, with where it runs (`At`: streams, or pairs for a pair feature); `FeaturesView`,
+    the feature layer at a frame that consumers read results through, valid until the next `Step`: `ViewOf` for stream results and `PairViewOf` for pair results, which
     `Results` holds apart, and `StreamResults` and `LatestAny` for readers that do not know the value
     type, as an exporter, with `PairResults`, `PairsOf` and `PairLatestAny` for pair results; the
     pair table, `PairTable`, holds each stream's pairs, each other end and the pair's ring entry.
@@ -68,7 +64,7 @@ Core Architecture
 - internal/registry: registers all internal component factories; `Runnable` is an engine: `Run`,
   `Close`, and `Describe`, its manifest; `Providers` holds, per provider type, the factories of its
   provider and of its `ProviderAssetIndex`, both required; `Features` holds the feature contract's
-  factories by base ID; `Universes` holds the universe types; `Exporters` the exporters
+  factories by base ID; `Exporters` the exporters
 
 Design Rules
 - Domains contain business logic only
@@ -83,10 +79,11 @@ Design Rules
   each data entry's direct streams, those of the assets its provider type's index lists
   (`ProviderAssetIndex.List`) that its filters match (`config.DataConfig.Directs`), and its `derive`
   (`proto.NewStreams`); components by registry factories (one provider instance per direct stream, from
-  its entry's provider block), validating the protocol value a factory returns (`feature.Feature`,
-  `Universe`). It injects resolved instances as `_` options (`config.DepPrefix`): the stream table into
-  universe factories as `_streams`, and a feature entry's resolved universe into its factory as
-  `_universe`
+  its entry's provider block), validating the protocol value a factory returns (`feature.Feature`).
+  It evaluates each feature entry's `rules` over the stream table (`config.FeatureConfig.Select`, pure)
+  into the streams and pairs its specs run on; the engine never sees a rule. It injects resolved
+  instances as `_` options (`config.DepPrefix`): a feature factory gets the stream table as `_streams`
+  and its entry's pairs as `_pairs`
 - `cmd` and `config` reach the core only through protocol and the registry; the core imports
   `config` only for the factory helpers
 - `internal/protocol` and its subpackages import nothing outside `internal/protocol`

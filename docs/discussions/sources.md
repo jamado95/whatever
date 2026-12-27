@@ -2,9 +2,9 @@
 
 ## Topic
 
-How a config declares the data a run reads, and the streams each consumer runs on. Three blocks do
-it today, `providers`, `subscriptions` and `universes`, and a large config repeats itself across all
-three.
+How a config declares the data a run reads, and the streams each consumer runs on. Three blocks did
+it when this discussion opened, `providers`, `subscriptions` and `universes`, and a large config
+repeated itself across all three.
 
 Objective of this discussion: one declaration for data, one selection language for consumers,
 fewer types in code, and validation that checks a setup is ready to operate.
@@ -15,7 +15,8 @@ Opened 2026-12-21 from a review of `configs/all_features_1h.json` at commit `4e2
 
 ### Config
 
-Stage 1 replaced `providers` and `subscriptions` with `data`; the table records the starting point.
+Stage 1 replaced `providers` and `subscriptions` with `data`, and stage 4 `universes` with `rules` on
+each feature entry; the table records the starting point.
 
 | Block | Holds | In `all_features_1h.json` |
 |---|---|---|
@@ -32,7 +33,8 @@ carries it.
 
 Stage 2 gave `Stream` its own identity and providers `Open` and `Close`; stages 3 and 3b gave each
 provider type an index of its assets, and stage 3 moved the checks of the data and the export directory
-into the build. The list records the starting point.
+into the build. Stage 4 removed universes: the composition root evaluates each feature entry's rules,
+and the engine knows streams and features only. The list records the starting point.
 
 - `proto.Subscription{Symbol, Timeframe, Provider, Derive}` is a direct stream's identity, carried by
   `Stream.Sub`, `MarketData`, the exporter's `Row`, provider `Init` and the data layer's provider
@@ -79,8 +81,8 @@ Agreed 2026-12-21 to 2026-12-24.
   the run goes on without those streams. The filters are resolved in `internal/config`, a pure
   function over the assets (`DataConfig.Directs`). A run's manifest records the streams they resolved
   to, in `engine.streams`.
-- **An error in a data entry holds back the stream table**, and so the universes and the engine: a
-  table missing its streams would make references to them errors too.
+- **An error in a data entry holds back the stream table**, and so what the features' rules select, and
+  the engine: a table missing its streams would make the rules naming or matching them errors too.
 - **One provider instance per direct stream**, built from its entry's provider options as written.
   Templates are a provider's own: `binance_csv` fills `{symbol}` and `{timeframe}` in its `file`
   from the asset `Open` receives. Factories stay inert; the index's `List` and the provider's `Open` do
@@ -109,9 +111,18 @@ Agreed 2026-12-21 to 2026-12-24.
   strategies later. The rules language is kept: filters, `references`, `pairs`. Without rules a
   single-stream feature runs on every stream; a pair feature needs rules that pair. A selection used
   by several entries is written in each, accepted for now.
-- **Rules are parsed and resolved in `internal/config`**: an entry's rules resolve over the stream
-  table, a pure function, into stream and pair indices, which the composition root hands the
-  feature engine. `internal/domains/universe` and `reg.Universes` go.
+- **Rules are parsed and evaluated in `internal/config`**: `FeatureConfig.Select`, a pure function over
+  the stream table, gives the streams an entry's rules select and the pairs they make, as indices. No
+  type replaces the universe: the two lists live in the composition root only.
+- **A feature spec says where it runs**: `feature.Spec.At`, the coordinates of its streams, or of its
+  pairs for a pair feature. `Expand` places each spec there and knows no rule.
+- **A rule that matches nothing is an error**: a `symbol` or `data` value matching no stream, a name no
+  stream has, or filters that together match none. A pair feature whose entry makes no pair is one too.
+  A `timeframe` or `kind` matching nothing beside one that does is not reported.
+- **Every bad rule is reported in one pass, by path** (`features[7] (corr).rules[0]`): decoding and shape
+  by `Load`, what a rule selects by the build. A disabled entry's rules are not read.
+- **A feature factory gets the stream table and its entry's pairs**, `_streams` and `_pairs`, which
+  `corr` checks for one bar length.
 - **Pairs stay index-based**, read through `feature.PairTable`.
 
 ## Solution
@@ -131,8 +142,11 @@ Plan: [`docs/plans/sources/main.md`](../plans/sources/main.md). Executed:
 - [`stage-3b-asset-index.md`](../plans/sources/stage-3b-asset-index.md) — assets listed by a
   `ProviderAssetIndex` registered with each provider type, and no longer by the provider. Executed
   2026-12-24.
+- [`stage-4-rules.md`](../plans/sources/stage-4-rules.md) — `rules` on each feature entry, evaluated by
+  the composition root into its specs' `At`; universes removed from config, protocol, the registry, the
+  engine and the manifest; feature errors naming their entry. Executed 2026-12-27.
 
-The data entry as implemented, and features with their `rules`, stage 4's:
+A data entry, and features with their `rules`:
 
 ```json
 "data": [{
@@ -155,7 +169,7 @@ Built from a config:
 
 ```
 data entry ──factory, inert──▶ provider asset index ──List()──▶ assets, {symbol, timeframe} each
-assets ──the entry's symbol and timeframe filters, in config──▶ direct streams ──▶ stream table (+ derived) ──each consumer's rules, in config──▶ stream and pair indices
+assets ──the entry's symbol and timeframe filters, in config──▶ direct streams ──▶ stream table (+ derived) ──each feature entry's rules, in config──▶ streams or pairs, on its specs
 direct stream ──factory, inert──▶ provider instance ──Open, by its lane at run──▶ data and error channels
 ```
 
@@ -175,8 +189,6 @@ direct stream ──factory, inert──▶ provider instance ──Open, by its
 - **Multiplexing.** One provider instance per direct stream now; one per data entry for a venue that
   multiplexes symbols on one socket, `Open` taking several assets and returning a channel pair each
   ([[data-layer]]).
-- **The selection's type.** `proto.Universe` renamed `proto.Selection`, carried on `feature.Spec`
-  in place of the universe name.
 - **`binance_historical`'s assets**, from its API: the venue's symbol list, one query
   (`/exchangeInfo`), at each timeframe it serves. Whether delisted symbols count: `*USDT` matched 800
   symbols on 2026-12-23, 538 of them trading, and the API still served the delisted ones tried.
@@ -193,20 +205,19 @@ direct stream ──factory, inert──▶ provider instance ──Open, by its
   [`stage-2-identity.md`](../plans/sources/stage-2-identity.md), implemented 2026-12-23: iteration 1
   done. Stage 3, [`stage-3-assets.md`](../plans/sources/stage-3-assets.md), and stage 3b,
   [`stage-3b-asset-index.md`](../plans/sources/stage-3b-asset-index.md), implemented 2026-12-24:
-  iteration 2 done, but for `binance_historical`'s assets. Next: the stage-4 doc (rules on consumers).
-- Stage 4 still updates: [[config]] (universes as components), [[features]] (§ Universes, § Feature
-  layer), [[protocol]] (`Universe`), [[ui]] (the Config view's universes), `docs/Architecture.md`
-  (`internal/domains/universe` and the registry's `Universes`), `configs/README.md` (§ Universes), and
-  the UI's manifest parser (`ui/src/parsers/manifest.ts`, `ui/src/model/manifest.ts`), which reads
-  `engine.universes`.
+  iteration 2 done, but for `binance_historical`'s assets. Stage 4,
+  [`stage-4-rules.md`](../plans/sources/stage-4-rules.md), implemented 2026-12-27: iteration 3, the
+  last, done.
+- To adapt in the UI, apart from this plan: its manifest parser and its Config view, which expect
+  universes ([[ui]] § Open Questions).
 
 ## Resources
 
-- `internal/config/config.go`, `cmd/instantiate.go`, `cmd/wire.go`
-- `internal/protocol/timeframe.go`, `stream.go`, `universe.go`, `provider.go`, `exporter.go`,
-  `manifest.go`, `monitor.go`
-- `internal/domains/universe/rules.go`, `internal/engine/features/expand.go`, `graph.go`,
-  `internal/protocol/feature/view.go` (`PairTable`)
+- `internal/config/config.go`, `rules.go`, `cmd/instantiate.go`, `cmd/wire.go`
+- `internal/protocol/timeframe.go`, `stream.go`, `provider.go`, `exporter.go`, `manifest.go`,
+  `monitor.go`
+- `internal/engine/features/expand.go`, `graph.go`, `internal/protocol/feature/feature.go` (`Spec`),
+  `view.go` (`PairTable`)
 - `internal/domains/provider/`, `internal/registry/`
 - `configs/all_features_1h.json`, `configs/data_logger.json`, `configs/README.md`
 - Related: [[config]], [[features]], [[protocol]], [[data-layer]], [[data-layer-v2]],

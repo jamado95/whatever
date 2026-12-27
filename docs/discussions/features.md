@@ -31,7 +31,7 @@ The feature types live in `internal/domains/features`, on the feature contract
 | `engulfing_candle` | `DirectionalMarker` (int) | Strict engulfing; documented rationale in-file. |
 | `returns` | `features.Returns{Simple, Log}` | The newest close against the close `period` `Fresh` bars before it; no value when either is not positive. |
 | `zscore` | `float64` | Over `rsi` (`zscore_50-rsi_14`). The newest of its last `period` `Fresh` `rsi` results against them, population deviation; no value when they are all equal. |
-| `corr` | `float64` | A pair feature over `returns` (`corr_100-returns_1`). The Pearson correlation of its ends' `Log` returns over their last `period` bars; no value unless both ends read `period` results in `period` bars, or when either end's are all equal. Its universe's pairs share a bar length. `data_logger` exports it in both ends' rows, keyed by the other stream's ID. |
+| `corr` | `float64` | A pair feature over `returns` (`corr_100-returns_1`). The Pearson correlation of its ends' `Log` returns over their last `period` bars; no value unless both ends read `period` results in `period` bars, or when either end's are all equal. Its entry's pairs share a bar length. `data_logger` exports it in both ends' rows, keyed by the other stream's ID. |
 
 No type rounds its output: the originals' 6-decimal rounding went in `docs/plans/v1-retirement.md`
 step 6. `ema` and `rsi` differ from the conventional values charting tools report; Decisions §
@@ -104,8 +104,8 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
   instance per `returns` variant (`corr_100-returns_1`, `corr_100-returns_5`), reading that variant
   on both of its streams.
 - **A pair feature reading history needs its ends at one bar length** (`Period × Window`), checked by
-  its factory over the entry's resolved universe, which the composition root injects as `_universe`;
-  `--validate-only` reports the pair. It computes only over exactly aligned bars: `Data` also
+  its factory over the entry's pairs, which the composition root injects as `_pairs`, with the stream
+  table as `_streams`; `--validate-only` reports the pair. It computes only over exactly aligned bars: `Data` also
   returns the bars it walked, and when both ends read `p` values in `p` bars those are the same bars;
   otherwise its result is `Gap`. A pair reading only its ends' latest values is unconstrained. Agreed
   2026-12-02, aligned reads 2026-12-03, planned in iteration 3.
@@ -131,12 +131,12 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
 
 ### Feature layer
 
-- **Expansion and binding at construction, rings at run.** The composition root injects variants and
-  resolved universes, and knows nothing of expansion. The engine's factory calls `features.Expand`,
+- **Expansion and binding at construction, rings at run.** The composition root injects variants, each
+  with the streams or pairs it runs on (`Spec.At`), and knows nothing of expansion. The engine's factory calls `features.Expand`,
   a pure function turning them and the stream table into a validated `Graph` — instances with
   composed IDs, every node bound, the pair table, the lookback — so `--validate-only` reports
   expansion and bind errors. Expansion stops at its first check stage with errors (grouping,
-  dependencies, cycles, placement, binding), reporting all of that stage's; each stage relies on
+  dependencies, cycles, then coordinates and binding), reporting all of that stage's; each stage relies on
   those before it. See § Reversed on 2026-11-11. A node needs the addresses of its inputs' views, not
   rings, so `features.New(graph)`, in `Run` beside `data.New`, only allocates the rings and builds
   the schedules; `Step(view)` runs one frame. A `Graph` runs once: it holds bound nodes and the views
@@ -144,11 +144,11 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
 - **One stream table for every layer.** The stream table is its own protocol domain
   (`proto.Streams`), built once by the composition root and injected into the data layer and the
   feature layer: a stream's index in it is its index in the data rings, the feature buffers and
-  universes ([[data-layer-v2]] § Subscriptions and the grid). Each `proto.Universe` holds the table
-  it indexes by pointer; `Expand` rejects a universe over another table.
-- **Universe selection is a component's** — a universe type registered in `reg.Universes`, `rules`
-  in `internal/domains/universe`, a pure function of its options over the stream table, independent
-  of the feature engine. See § Reversed on 2026-11-18.
+  a spec's `At` ([[data-layer-v2]] § Subscriptions and the grid). `Expand` rejects a coordinate outside
+  it.
+- **Rules are config's, and stop at the composition root** — `config.FeatureConfig.Select`, a pure
+  function of an entry's rules over the stream table. The composition root puts what they select on the
+  entry's specs; the engine knows streams, pairs and features only. See § Reversed on 2026-12-24.
 - **Views are part of the protocol layer**, in `internal/protocol/frame`. Generic, concrete rings
   (`frame.Ring[T]`, one per entry, reads stepped by `Period × Window`) in a `frame.Buffer[T]`, read
   through a `frame.View[T]` pinned at a frame: a read-only snapshot for consumers, with direct calls.
@@ -262,21 +262,22 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
 - **Memory warning.** `features.New` estimates the feature buffer's memory (results × slots × slot
   size, the dependency copies and the candle copies) and logs a warning above 1 GiB, naming the
   lookback and the composed IDs holding the most memory, a dependency's copies counted in its ID.
-  Not universes: a result is stored once per composed ID and coordinate, so universes sharing a
+  Not feature entries: a result is stored once per composed ID and coordinate, so entries sharing a
   pulled dependency cannot each be charged for it.
 
-### Universes
+### Rules
 
-- **Every feature binds to a universe**, single-stream and pair alike, so each stream has its own
-  feature set. A single-stream feature without one runs on every stream; a pair feature must name
-  one, and a universe without pairs is a validation error for it.
-- **A type may repeat across feature entries,** each with its own universe (`rsi_14` on one,
-  `rsi_21` on another). A variant ID configured twice is an error, not a union of universes. A
+- **Every feature entry selects where it runs**, by its own `rules`, single-stream and pair alike, so
+  each stream has its own feature set. Without rules a single-stream feature runs on every stream; a
+  pair feature needs rules that pair, and making no pair is an error for it.
+- **A type may repeat across feature entries,** each with its own rules (`rsi_14` on some streams,
+  `rsi_21` on others). A variant ID configured twice is an error, not a union of selections. A
   dependent composes with every variant of its dependency type, across entries.
 - **Dependencies follow their dependents.** A feature instantiates its dependency variants on its
-  own streams, also where the dependency's universe does not reach.
-- **A universe is a list of self-contained rules.** Its streams are those its rules select or name;
-  its pairs are the union of its rules' pairs. Duplicates collapse; self-pairs are excluded.
+  own streams, also where the dependency's own rules do not reach.
+- **Rules are self-contained, and an entry's add up.** Its streams are those its rules select or name;
+  its pairs are the union of its rules' pairs. Duplicates collapse; self-pairs are excluded. A
+  selection several entries use is written in each.
 - **A rule has filters and at most one pairing:**
   - none — selects the streams passing its filters;
   - `references` — each reference paired with every stream passing the filters;
@@ -292,6 +293,8 @@ Agreed 2026-10-30. Refines [[pipeline-runtime]] § Features phase, replacing its
   matches none is an error. Filters match a derived stream by its own timeframe and its source's
   data entry. Stream IDs are unique by construction, so no rule on derivations is needed.
 - **No rules over both ends of a pair.** Same-timeframe pairs come from one `*` rule per timeframe.
+- **A rule that matches nothing is an error**: a symbol or data value matching no stream, or filters
+  matching none together ([[sources]]).
 
 ### Reversed on 2026-11-03
 
@@ -349,6 +352,14 @@ Superseded by § Feature layer above; kept for context.
 | Universes in protocol: `proto.Universe`, its rules, `Universe.Resolve` | The `rules` universe type in `internal/domains/universe`, built from `reg.Universes` by the composition root | The rule language is a config format crossing no layer; only the resolved set reaches the engine, and another selection is a new factory ([[protocol]]) |
 | `ResolvedUniverse{Streams, Pairs}`, its order kept by `Resolve` | `proto.Universe{Streams, Index, Pairs}`, holding its stream table, validated by the composition root | The invariants consumers rely on hold for every universe type ([[protocol]]) |
 
+### Reversed on 2026-12-24
+
+Superseded by § Feature layer and § Rules above; replaces the universe rows of the two tables before.
+
+| Was | Now | Why |
+|---|---|---|
+| Named universes: a `universes` block, each built from `reg.Universes` into a `proto.Universe` that features name and `Expand` looks up | `rules` on each feature entry, evaluated by the composition root into its specs' `At` | An entry says where it runs, with no block, component or protocol type between; the engine needs only the streams and pairs ([[sources]]) |
+
 ## Solution
 
 Executed stages of `docs/plans/features-layer-v2/main.md`, iteration 4 of
@@ -371,7 +382,9 @@ the pair table kept by stream). Then `docs/plans/v1-retirement.md`: the original
 `Exporter`; one value test per type, and every type against a brute-force evaluation on the reference
 dataset; step 6 removed the originals' 6-decimal rounding. Then `docs/plans/ui/stage-0a-describe.md`:
 `Graph.Describe`, each composed ID's type, variant, universe, value type, dependencies and
-coordinates, for the run manifest ([[ui]]). The stages above name components as they were then.
+coordinates, for the run manifest ([[ui]]). Then `docs/plans/sources/stage-4-rules.md`: universes
+removed, each feature entry's `rules` evaluated by the composition root and each spec carrying the
+streams or pairs it runs on, `Spec.At`. The stages above name components as they were then.
 
 ### Node shape
 
@@ -389,7 +402,7 @@ coordinates, for the run manifest ([[ui]]). The stages above name components as 
 | Contract | `Feature`, `Bind[T]`, binder and `Input` handles | — | `internal/protocol/feature` |
 | Feature types | Pure maths; a factory returning a `Feature`, registered under the base ID | — | `internal/domains/features` |
 | Stream table | One entry per direct stream and derived window, each holding its symbol, timeframe and data entry; the index space of every layer | Composition root | `internal/protocol` |
-| Registry, config and universes | Type → factory; variants decoded strictly; `universes` block, `universe` per feature; universes built by their type | Config parse, composition root | `internal/registry`, `internal/config`, `internal/domains/universe` (universe types) |
+| Registry and config | Type → factory; variants decoded strictly; `rules` per feature entry, evaluated over the stream table | Config parse, composition root | `internal/registry`, `internal/config` |
 | Expansion | Variants × dependency variants × coordinates; validation; composed IDs; each variant's value type recovered; every node bound; the `Graph` | Engine construction | `internal/engine/features` (pure function) |
 | Feature engine | Allocate the rings (`frame.Buffer[T]` per composed ID), one candle copy per stream and each dependency's copies, due-pattern schedules; `Step(view)` | `Run`, then each frame | `internal/engine/features` |
 | Frame primitives | Generic rings and buffers, pinned `View[T]` | — | `internal/protocol/frame` |
@@ -460,38 +473,33 @@ zscore_50-rsi_14     frame.Buffer[float64]      [A] [B] [ ]
 corr_100-returns_1   frame.Buffer[float64]      [AB] [AC]         pair table; (A,B) stored once
 ```
 
-### Universes
+### Rules
 
-Settled syntax (`stage-2-universes.md`): built by the composition root from the `rules` type
-(`docs/plans/config-instances.md`), consumed from stage 5:
+As implemented (`docs/plans/sources/stage-4-rules.md`); more by example in `configs/README.md` § Rules:
 
 ```json
-"universes": [
-  { "name": "usdt", "type": "rules", "rules": [ { "symbol": ["*USDT"] } ] },
-  { "name": "btc_lead", "type": "rules",
+"features": [
+  { "type": "rsi", "rules": [{ "symbol": ["*USDT"] }], "variants": [{ "period": 14 }, { "period": 21 }] },
+  { "type": "zscore", "rules": [{ "symbol": ["*USDT"], "timeframe": ["1h"] }], "variants": [{ "period": 50 }] },
+  { "type": "returns", "variants": [{ "period": 1 }] },
+  { "type": "corr",
     "rules": [
       { "references": ["BTCUSDT:1h:binance"], "timeframe": ["1h"], "data": ["binance"] },
       { "pairs": [["ETHUSDT:1h:binance", "SOLUSDT:1h:binance"]] }
-    ] },
-  { "name": "majors_1h", "type": "rules",
-    "rules": [ { "pairs": "*", "symbol": ["*USDT"], "timeframe": ["1h"] } ] }
-],
-"features": [
-  { "type": "rsi", "universe": "usdt", "variants": [{ "period": 14 }, { "period": 21 }] },
-  { "type": "zscore", "variants": [{ "period": 50 }] },
-  { "type": "returns", "variants": [{ "period": 1 }] },
-  { "type": "corr", "universe": "btc_lead", "variants": [{ "period": 100 }] }
+    ],
+    "variants": [{ "period": 100 }] }
 ]
 ```
 
-`zscore` depends on `rsi` and `corr` on `returns` in code, giving `zscore_50-rsi_14`,
-`zscore_50-rsi_21` on the `usdt` streams and `corr_100-returns_1` on the `btc_lead` pairs, with
-`returns_1` pulled onto each end.
+`zscore` depends on `rsi` and `corr` on `returns` in code, giving `zscore_50-rsi_14` and
+`zscore_50-rsi_21` on the 1h USDT streams, and `corr_100-returns_1` on BTCUSDT's pairs with every other
+1h stream of `binance` and on the ETHUSDT–SOLUSDT one. A dependency also runs wherever its dependent
+does, even where its own rules leave it out.
 
 ```
-S(rule)      = streams passing the rule's filters
-pairs(rule)  = references × S(rule)  |  explicit pairs  |  every pair of S(rule)
-pairs(U)     = ∪ pairs(rule)          streams(U) = ∪ streams each rule selects or names
+S(rule)         = streams passing the rule's filters; none for explicit pairs
+pairs(rule)     = references × S(rule)  |  explicit pairs  |  every pair of S(rule)
+pairs(entry)    = ∪ pairs(rule)          streams(entry) = ∪ streams each rule selects or names
 ```
 
 ### Target architecture: layered feature engine
@@ -510,7 +518,7 @@ Market Data ─▶ Feature Engineering ─▶ Feature Vector ─▶ Strategy Log
 - **Statistical** — volatility, z-score, autocorrelation, moments. Reachable now.
 - **Market/Microstructure** — order-book and trade-flow features. Needs non-candle data — gated on
   [[data-layer]].
-- **Cross-Asset** — correlation, spread, beta, cointegration; pair features bound to universes.
+- **Cross-Asset** — correlation, spread, beta, cointegration; pair features, on the pairs their rules make.
 - **Fundamental/Alternative** — funding, on-chain, sentiment, macro; needs data sources not modelled
   today.
 
@@ -627,6 +635,8 @@ Entries name components as they were then: `docs/plans/v1-retirement.md` renamed
   registered in `reg.Features`, each with its value test, and `TestFeaturesReference` checks every
   type — `docs/plans/v1-retirement.md` step 3. Step 6 removed the 6-decimal rounding `sma`, `ema`,
   `rsi` and `vwap` kept for the regression against the originals: no type rounds.
+- Universes removed: each feature entry carries its own `rules`, which the composition root evaluates
+  into its specs' `At` — `docs/plans/sources/stage-4-rules.md` ([[sources]]).
 - Registered and working: `sma`, `ema`, `rsi`, `vwap`, `engulfing_candle`, `returns`, `zscore` and
   `corr`.
 - Every feature declares a config struct decoded strictly ([[config]]); `PeriodConfig` is shared by

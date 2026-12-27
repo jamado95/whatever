@@ -34,7 +34,7 @@ them in that order and is the only place that knows the topology.
 
 ### Dependency injection
 
-`cmd/` is a hand-written composition root, split into two phases joined by a `components` struct (`docs/plans/composition-root-split.md`). `instantiate` (`cmd/instantiate.go`) lists each data entry's assets from its provider type's index, builds the stream table from those the entry's filters match and its `derive`, then one provider per direct stream, by its index, then creates the universes, feature specs and the exporter, which it checks, from the registries. `wire` (`cmd/wire.go`) validates cross-references, then stuffs resolved instances into the engine's option map under underscore-prefixed keys (`_config`, `_streams`, `_providers`, `_features`, `_universes`, `_exporter`) and creates the engine. `build` (`cmd/main.go`) runs both and merges their errors. The engine factory type-asserts the instances back out. `_config` is the config file as loaded: the engine's `Describe()` returns it with what it built, the run manifest, which `--describe <path>` writes without running, and which `Run` hands the exporter to write beside the rows ([[ui]]).
+`cmd/` is a hand-written composition root, split into two phases joined by a `components` struct (`docs/plans/composition-root-split.md`). `instantiate` (`cmd/instantiate.go`) lists each data entry's assets from its provider type's index, builds the stream table from those the entry's filters match and its `derive`, then one provider per direct stream, by its index, then creates the feature specs, each on the streams or pairs its entry's rules select, and the exporter, which it checks, from the registries. `wire` (`cmd/wire.go`) validates cross-references, then stuffs resolved instances into the engine's option map under underscore-prefixed keys (`_config`, `_streams`, `_providers`, `_features`, `_exporter`) and creates the engine. `build` (`cmd/main.go`) runs both and merges their errors. The engine factory type-asserts the instances back out. `_config` is the config file as loaded: the engine's `Describe()` returns it with what it built, the run manifest, which `--describe <path>` writes without running, and which `Run` hands the exporter to write beside the rows ([[ui]]).
 
 The registry (`internal/registry/registry.go`) is a set of package-level, generic,
 mutex-guarded `map[string]Factory[T]`, populated by `init()` side-effect imports in `main.go`.
@@ -106,7 +106,7 @@ Option 2 is the likely answer; option 4 should happen either way.
 **One engine.** The v1 engines and the strategy contract deleted, `data_logger_v2` renamed
 `data_logger` (`docs/plans/v1-retirement.md`).
 
-**Run manifest.** The engine describes what it built — streams, universes, the feature graph — and
+**Run manifest.** The engine describes what it built — streams, the feature graph — and
 `--describe <path>` writes it with the config (`docs/plans/ui/stage-0a-describe.md`); every run's
 exporter writes it beside the rows (`docs/plans/ui/stage-0b-run-manifest.md`).
 
